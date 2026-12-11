@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package cost has the per-job cost estimate, the GitHub-hosted price
+// table and the report of "jobvm cost". See docs/design/cost-and-placement.md,
+// section 1. It has no cloud SDK imports.
+package cost
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jobvm/cli/provider"
+)
+
+// LogMessage is the message of the one log line per job. "jobvm cost"
+// finds the lines by this text.
+const LogMessage = "cost: job estimate"
+
+// MinBilledSeconds is the minimum time that Compute Engine bills for a VM.
+// Source: https://cloud.google.com/compute/vm-instance-pricing, "1-minute
+// minimum", read 2026-11-21. Other providers are similar or bill less.
+const MinBilledSeconds = 60
+
+// Rate is the price data of one VM.
+type Rate struct {
+	VMHour     float64 // USD per hour of the machine (spot or on-demand, as used)
+	DiskGBHour float64 // USD per GB-hour of the boot disk
+	DiskGB     int
+}
+
+// Hourly returns the price per hour of the VM and its boot disk.
+func (r Rate) Hourly() float64 { return r.VMHour + r.DiskGBHour*float64(r.DiskGB) }
+
+// Estimate returns the list price of the VM for its life in seconds.
+// It uses MinBilledSeconds. It returns 0 when the price is unknown.
+func Estimate(r Rate, seconds float64) float64 {
+	if seconds <= 0 || r.Hourly() <= 0 {
+		return 0
+	}
+	return r.Hourly() * math.Max(seconds, MinBilledSeconds) / 3600
+}
+
+// BilledMinutes returns the minutes that GitHub bills for a job: each job
+// is rounded up to the next whole minute.
+func BilledMinutes(seconds float64) float64 {
+	if seconds <= 0 {
+		return 0
+	}
+	return math.Ceil(seconds / 60)
+}
+
+// Job is the data of one finished VM for the estimate.
+type Job struct {
+	JobID       int64
+	VM          string
+	Repo        string // owner/name
+	Workflow    string
+	MachineType string
+	Family      string
+	Region      string
+	Arch        string // x64 or arm64
+	CPU         int
+	GPU         bool
+	Spot        bool
+	Rate        Rate
+	Created     time.Time
+	Deleted     time.Time
+	// Stopped is the power-off of a VM that was not live at the delete
+	// (GCE lastStopTimestamp). Zero: the VM ran to the delete. GCE does
+	// not bill the vCPU and memory of a TERMINATED VM, only its disks.
+	// Thus the VM part of the estimate ends at Stopped, and the disk part
+	// ends at Deleted. A time not after Created or not before Deleted
+	// does not count.
+	Stopped time.Time
+	// JobSeconds is the job run time on GitHub (started to completed),
+	// when known. The GitHub-hosted price uses it; else the VM life.
+	JobSeconds float64
+	// Unused is true for a VM that ran no job (an idle runner, the other
+	// VM of a hedge pair). Its record has no GitHub-hosted price: a job
+	// has that price once, in the record of the VM that ran it.
+	Unused bool
+}
+
+// Record computes the estimate of a job and the GitHub-hosted price for the same minutes.
+func (j Job) Record() provider.CostRecord {
+	secs := j.Deleted.Sub(j.Created).Seconds()
+	if secs < 0 {
+		secs = 0
+	}
+	run := secs
+	if j.Stopped.After(j.Created) && j.Stopped.Before(j.Deleted) {
+		run = j.Stopped.Sub(j.Created).Seconds()
+	}
+	ghSecs := j.JobSeconds
+	if ghSecs <= 0 {
+		ghSecs = run
+	}
+	rec := provider.CostRecord{
+		Time: j.Deleted, VM: j.VM, Repo: j.Repo, Workflow: j.Workflow,
+		MachineType: j.MachineType, Family: j.Family, Region: j.Region, Spot: j.Spot,
+		Seconds: secs, USD: Estimate(j.Rate, secs),
+	}
+	if run < secs {
+		// The VM part to the power-off, the disk part to the delete. Each
+		// part has the minimum billed time.
+		rec.RunSeconds = run
+		rec.USD = Estimate(Rate{VMHour: j.Rate.VMHour}, run) + Estimate(Rate{DiskGBHour: j.Rate.DiskGBHour, DiskGB: j.Rate.DiskGB}, secs)
+	}
+	if j.JobID != 0 {
+		rec.Job = strconv.FormatInt(j.JobID, 10)
+	}
+	if j.Unused {
+		rec.Unused = true
+		return rec
+	}
+	if p, ok := GitHubPerMinute(j.Arch, j.CPU, j.GPU); ok {
+		rec.GitHubMinutes = BilledMinutes(ghSecs)
+		rec.GitHubUSD = rec.GitHubMinutes * p
+	}
+	return rec
+}
+
+// LogArgs returns the slog key-value pairs of the "cost: job estimate" line.
+// FromFields reads them back.
+func LogArgs(r provider.CostRecord, hourly float64) []any {
+	return []any{
+		"job", r.Job, "vm", r.VM, "repo", r.Repo, "workflow", r.Workflow,
+		"machine_type", r.MachineType, "family", r.Family, "region", r.Region,
+		"spot", r.Spot, "seconds", round(r.Seconds, 1), "run_seconds", round(r.RunSeconds, 1), "usd", round(r.USD, 6),
+		"hourly_usd", round(hourly, 6),
+		"github_minutes", r.GitHubMinutes, "github_usd", round(r.GitHubUSD, 6),
+		"unused", r.Unused,
+	}
+}
+
+func round(v float64, digits int) float64 {
+	p := math.Pow(10, float64(digits))
+	return math.Round(v*p) / p
+}
+
+// FromFields reads a cost record from the JSON fields of a log line (for
+// example the Cloud Logging jsonPayload). ok is false when the line is not
+// a cost line.
+func FromFields(t time.Time, f map[string]any) (provider.CostRecord, bool) {
+	if msg, _ := f["message"].(string); msg != "" && msg != LogMessage {
+		return provider.CostRecord{}, false
+	}
+	if msg, _ := f["msg"].(string); msg != "" && msg != LogMessage {
+		return provider.CostRecord{}, false
+	}
+	if _, ok := f["usd"]; !ok {
+		return provider.CostRecord{}, false
+	}
+	return provider.CostRecord{
+		Time: t, Job: str(f["job"]), VM: str(f["vm"]), Repo: str(f["repo"]), Workflow: str(f["workflow"]),
+		MachineType: str(f["machine_type"]), Family: str(f["family"]), Region: str(f["region"]),
+		Spot: str(f["spot"]) == "true", Seconds: num(f["seconds"]), RunSeconds: num(f["run_seconds"]), USD: num(f["usd"]),
+		GitHubMinutes: num(f["github_minutes"]), GitHubUSD: num(f["github_usd"]),
+		Unused: str(f["unused"]) == "true",
+	}, true
+}
+
+func str(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	}
+	return fmt.Sprint(v)
+}
+
+func num(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return f
+	}
+	return 0
+}

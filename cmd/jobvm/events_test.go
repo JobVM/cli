@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jobvm/cli/internal/events"
+	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
+)
+
+func TestEventsCmd(t *testing.T) {
+	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	var gotEvent string
+	var gotSince time.Time
+	old := eventSource
+	t.Cleanup(func() { eventSource = old })
+	eventSource = func(_ context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+		if c.name != "ci" || c.project != "p1" {
+			t.Errorf("install %s project %s", c.name, c.project)
+		}
+		gotEvent, gotSince = event, since
+		return []events.Record{
+			{Time: at, Event: "vm.deleted", Reason: "no_runner", VM: "ci-5", JobID: "5"},
+			{Time: at.Add(-time.Minute), Event: "vm.deleted", Reason: "no_runner", VM: "ci-4"},
+			{Time: at.Add(-2 * time.Minute), Event: "vm.deleted", Reason: "job_done", VM: "ci-3"},
+		}, nil
+	}
+	var out bytes.Buffer
+	code, err := run(context.Background(), []string{"events", "--project", "p1", "--name", "ci", "--since", "2h", "--event", "vm.deleted", "--list", "2"}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v", code, err)
+	}
+	if gotEvent != "vm.deleted" || time.Since(gotSince) < 119*time.Minute || time.Since(gotSince) > 121*time.Minute {
+		t.Errorf("event %q since %v", gotEvent, gotSince)
+	}
+	s := out.String()
+	for _, want := range []string{"since", ": 3", "vm.deleted  no_runner  2", "vm.deleted  job_done   1", "ci-5", "ci-4"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output lacks %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "ci-3") {
+		t.Errorf("--list 2 printed 3 events:\n%s", s)
+	}
+	out.Reset()
+	if code, err := run(context.Background(), []string{"events", "--project", "p1", "--name", "ci", "--json"}, &out); err != nil || code != 0 {
+		t.Fatalf("json: %d %v", code, err)
+	}
+	var rep eventsReport
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.Read != 3 || len(rep.Counts) != 2 || rep.Counts[0].N != 2 || rep.Events != nil {
+		t.Errorf("json %+v %v", rep, err)
+	}
+	if code, err := run(context.Background(), []string{"events", "--project", "p1", "--event", "no.such"}, &out); err == nil || code != 2 {
+		t.Errorf("unknown event: %d %v", code, err)
+	}
+}
+
+func TestEventFilter(t *testing.T) {
+	f := gcpdoctor.EventFilter("ci", time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), "job.dead")
+	for _, want := range []string{`jsonPayload.jobvm_event>=1`, `jsonPayload.install="ci"`, `timestamp>="2026-11-22T00:00:00Z"`, `jsonPayload.event="job.dead"`} {
+		if !strings.Contains(f, want) {
+			t.Errorf("filter %s lacks %s", f, want)
+		}
+	}
+}

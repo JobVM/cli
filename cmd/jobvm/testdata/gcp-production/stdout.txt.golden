@@ -1,0 +1,16 @@
+jobvm init: wrote DIR for gcp
+  DIR/main.tf
+  DIR/.gitignore
+
+Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set vendor_telemetry = false in main.tf. See https://jobvm.dev/docs/telemetry.
+
+Next steps:
+1. Turn on the APIs of the install (jobvm init did not): gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com compute.googleapis.com run.googleapis.com cloudtasks.googleapis.com cloudscheduler.googleapis.com secretmanager.googleapis.com iam.googleapis.com storage.googleapis.com logging.googleapis.com iamcredentials.googleapis.com bigquery.googleapis.com bigquerydatatransfer.googleapis.com cloudquotas.googleapis.com monitoring.googleapis.com telemetry.googleapis.com cloudtrace.googleapis.com artifactregistry.googleapis.com cloudbilling.googleapis.com --project acme-ci-123; wait 1 minute
+2. jobvm doctor --provider gcp --project acme-ci-123 --region europe-west4 --stage preflight
+3. Read the production settings in main.tf. Set the lines with "# " in front that apply to you: the overflow regions, your images, the service accounts, the vCPU cap, the budget stop, the alert e-mail addresses and the license ID. Change the spend limits to your numbers.
+4. cd DIR && terraform init && terraform plan -out tfplan. Read the plan, then: terraform apply tfplan
+5. jobvm doctor --provider gcp --project acme-ci-123 --region europe-west4 --stage deployed --tf DIR
+6. No bundle upload: at start, the controller copies the cache and collector bundles of 0.1.0 from the public release (release_base_url) into the artifacts bucket. A VM that starts before the copy ends has no cache in its first job. If doctor --stage deployed still says that a bundle is missing after some minutes, upload it from the JobVM source: JOBVM_VERSION=0.1.0 cache/build-bundle.sh out gs://$(terraform -chdir=DIR output -raw artifacts_bucket)/jobvm-cache/0.1.0
+7. Open the setup page: terraform -chdir=DIR output -raw setup_url in a browser within 24 h of the apply. The page selects the owner from allowed_owners. Create the App, then install it on the repositories.
+8. jobvm doctor --provider gcp --project acme-ci-123 --region europe-west4 --stage github --repo acme/REPO
+9. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider gcp --project acme-ci-123 --region europe-west4 --stage first-job --repo acme/REPO

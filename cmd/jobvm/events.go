@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
+	"io"
+	"text/tabwriter"
+	"time"
+
+	"github.com/jobvm/cli/internal/cost"
+	"github.com/jobvm/cli/internal/events"
+	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
+)
+
+// eventSource reads the decision events of an install, newest first.
+// Tests replace it.
+var eventSource = func(ctx context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+	if c.provider != "gcp" {
+		return nil, fmt.Errorf("events supports the gcp provider; on a home lab, read the controller journal (jobvm_event lines)")
+	}
+	api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
+	if err != nil {
+		return nil, err
+	}
+	return gcpdoctor.ReadEvents(ctx, api, c.project, c.name, since, event, max)
+}
+
+var eventsUsage = docsurl.Links(`usage: jobvm events --project P [--name jobvm] [--since 24h] [--event NAME] [--list N] [--json]
+
+  The decision events of the controller (docs/events.md): the counts per
+  event and reason, and with --list the newest N events. It reads Cloud
+  Logging with your credentials (roles/logging.viewer).
+`)
+
+// eventsReport is the JSON output of jobvm events.
+type eventsReport struct {
+	Install   string          `json:"install"`
+	Since     time.Time       `json:"since"`
+	Event     string          `json:"event,omitempty"`
+	Read      int             `json:"events_read"`
+	Truncated bool            `json:"truncated"`
+	Counts    []events.Count  `json:"counts"`
+	Events    []events.Record `json:"events,omitempty"`
+}
+
+// eventsCmd is "jobvm events".
+func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("events", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.Usage = func() { fmt.Fprint(out, eventsUsage); fs.PrintDefaults() }
+	var c common
+	c.bind(fs)
+	since := fs.String("since", "24h", "period: days (7d) or a duration (36h)")
+	event := fs.String("event", "", "only this event name, for example vm.deleted")
+	list := fs.Int("list", 0, "also print the newest N events")
+	asJSON := fs.Bool("json", false, "print JSON")
+	max := fs.Int("max", 50000, "the most events to read")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	d, err := cost.ParseSince(*since)
+	if err != nil {
+		return 2, err
+	}
+	if *event != "" && !events.Known(*event) {
+		return 2, fmt.Errorf(docsurl.Links("--event %q: not an event name (see docs/events.md)"), *event)
+	}
+	if *list < 0 || *max < 1 {
+		return 2, fmt.Errorf("--list must be 0 or more, --max 1 or more")
+	}
+	if c.provider == "gcp" {
+		if err := c.check(); err != nil {
+			return 2, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	from := time.Now().Add(-d)
+	rs, err := eventSource(ctx, c, from, *event, *max)
+	if err != nil {
+		return 1, err
+	}
+	rep := eventsReport{Install: c.name, Since: from.UTC().Truncate(time.Second), Event: *event, Read: len(rs),
+		Truncated: len(rs) >= *max, Counts: events.Summarize(rs)}
+	if *list > 0 {
+		rep.Events = rs[:min(*list, len(rs))]
+	}
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return 0, enc.Encode(rep)
+	}
+	printEvents(out, rep)
+	return 0, nil
+}
+
+func printEvents(out io.Writer, rep eventsReport) {
+	fmt.Fprintf(out, "Decision events of install %s since %s: %d\n", rep.Install, rep.Since.Format(time.RFC3339), rep.Read)
+	if rep.Truncated {
+		fmt.Fprintf(out, "Note: the read stopped at %d events (the newest). Older events are not in the counts; use --max or a shorter --since.\n", rep.Read)
+	}
+	if rep.Read == 0 {
+		fmt.Fprintln(out, "No events. Check that the controller has decision events (the release after 0.1.0) and that --name is the install name.")
+		return
+	}
+	fmt.Fprintln(out)
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "EVENT\tREASON\tCOUNT")
+	for _, c := range rep.Counts {
+		fmt.Fprintf(tw, "%s\t%s\t%d\n", c.Event, c.Reason, c.N)
+	}
+	tw.Flush()
+	if len(rep.Events) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TIME (UTC)\tEVENT\tREASON\tJOB\tREPO\tRUNNER OR VM\tTRACE")
+	for _, r := range rep.Events {
+		who := r.VM
+		if who == "" {
+			who = r.Runner
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Time.UTC().Format("2006-01-02 15:04:05"), r.Event, r.Reason,
+			dash(r.JobID), dash(r.Repo), dash(who), dash(r.TraceID))
+	}
+	tw.Flush()
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

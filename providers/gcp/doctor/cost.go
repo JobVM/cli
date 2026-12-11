@@ -1,0 +1,370 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package doctor
+
+// The GCP cost sources of "jobvm cost": the "cost: job estimate" lines of
+// the controller in Cloud Logging, and the real cost from the Cloud Billing
+// export in BigQuery. All calls are read-only (a BigQuery query job only
+// reads the table).
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jobvm/cli/internal/cost"
+	"github.com/jobvm/cli/provider"
+)
+
+const bigqueryAPI = "https://bigquery.googleapis.com/bigquery/v2/"
+
+func init() {
+	provider.RegisterCost("gcp", func(ctx context.Context, project string) (provider.CostSource, error) {
+		api, err := NewHTTPAPI(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		return &CostSource{API: api}, nil
+	})
+}
+
+// MaxCostLines limits the log lines that one report reads.
+const MaxCostLines = 100000
+
+// CostSource implements provider.CostSource and provider.BillingSource.
+type CostSource struct {
+	API API
+}
+
+var (
+	_ provider.CostSource     = (*CostSource)(nil)
+	_ provider.BillingSource  = (*CostSource)(nil)
+	_ provider.RealCostSource = (*CostSource)(nil)
+)
+
+// CostFilter is the Cloud Logging filter for the cost lines of an install.
+// The cleanup and janitor tasks write the lines: on the controller
+// service, or on the tasks service (Terraform tasks_service = true).
+func CostFilter(q provider.CostQuery) string {
+	name := q.Name
+	if name == "" {
+		name = "jobvm"
+	}
+	f := fmt.Sprintf(`resource.type="cloud_run_revision" AND resource.labels.service_name=(%q OR %q) AND jsonPayload.message=%q AND timestamp>=%q`,
+		name+"-controller", name+"-tasks", cost.LogMessage, q.Since.UTC().Format(time.RFC3339))
+	if q.Repo != "" {
+		// ":" is a case-insensitive "has" match; the report filters exactly.
+		f += fmt.Sprintf(` AND jsonPayload.repo:%q`, q.Repo)
+	}
+	return f
+}
+
+// Estimates implements provider.CostSource.
+func (c *CostSource) Estimates(ctx context.Context, q provider.CostQuery) ([]provider.CostRecord, error) {
+	es, err := ReadLogs(ctx, c.API, q.Project, CostFilter(q), MaxCostLines)
+	if err != nil {
+		return nil, fmt.Errorf("read cost lines from Cloud Logging: %w", err)
+	}
+	return ParseCostEntries(es), nil
+}
+
+// ParseCostEntries turns log entries into cost records. Entries that are
+// not cost lines are left out.
+func ParseCostEntries(es []LogEntry) []provider.CostRecord {
+	var out []provider.CostRecord
+	for _, e := range es {
+		if e.JSONPayload == nil {
+			continue
+		}
+		if r, ok := cost.FromFields(e.Timestamp, e.JSONPayload); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+var tableRe = regexp.MustCompile(`^[a-z0-9:.-]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$`)
+
+// BillingSQL is the query for the real cost by day, repository and
+// workflow (VM labels) of one install. @since is a TIMESTAMP parameter.
+// A VM without the label jobvm-install belongs to the default install
+// (provider.InstallOf).
+func BillingSQL(table, install string) string {
+	label := func(k string) string {
+		return fmt.Sprintf("IFNULL((SELECT value FROM UNNEST(labels) WHERE key = '%s'), '')", k)
+	}
+	// provider.InstallID gives only [a-z0-9-]: safe in the SQL text.
+	id := provider.InstallID(install)
+	installs := fmt.Sprintf("'%s'", id)
+	if id == provider.DefaultInstall {
+		installs = fmt.Sprintf("'', '%s'", id)
+	}
+	return fmt.Sprintf(`SELECT
+  FORMAT_DATE('%%F', DATE(usage_start_time)) AS day,
+  CONCAT(%s, '/', %s) AS repo,
+  %s AS workflow,
+  SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS net_cost,
+  ANY_VALUE(currency) AS currency
+FROM `+"`%s`"+`
+WHERE usage_start_time >= @since
+  AND EXISTS (SELECT 1 FROM UNNEST(labels) WHERE key = 'jobvm' AND value = 'runner')
+  AND %s IN (%s)
+GROUP BY day, repo, workflow
+ORDER BY day, repo, workflow`, label("jobvm-owner"), label("jobvm-repo"), label("jobvm-workflow"), table,
+		label(provider.LabelInstall), installs)
+}
+
+// installFilter is the SQL list of the install label values of an
+// install. A VM without the label belongs to the default install.
+func installFilter(install string) string {
+	// provider.InstallID gives only [a-z0-9-]: safe in the SQL text.
+	id := provider.InstallID(install)
+	if id == provider.DefaultInstall {
+		return fmt.Sprintf("'', '%s'", id)
+	}
+	return fmt.Sprintf("'%s'", id)
+}
+
+// RealSQL is the query for the real cost per job from the view of
+// terraform/cost_view.tf (columns: see terraform/job_cost_view.sql).
+// @since is a TIMESTAMP parameter. The filter on export_partition (the
+// ingestion partition of the export table: the export day) limits the
+// scan; a row exported before @since has no usage after @since.
+func RealSQL(view, install string) string {
+	return fmt.Sprintf(`SELECT
+  job_id,
+  ANY_VALUE(repo) AS repo,
+  ANY_VALUE(workflow) AS workflow,
+  MIN(usage_start) AS usage_start,
+  MAX(usage_end) AS usage_end,
+  SUM(net_cost_usd) AS usd,
+  SUM(net_cost) AS net,
+  ANY_VALUE(currency) AS currency,
+  MAX(export_time) AS last_export
+FROM `+"`%s`"+`
+WHERE export_partition >= @since
+  AND usage_start >= @since
+  AND install IN (%s)
+GROUP BY job_id, IF(job_id = '', CONCAT(repo, ' ', workflow), '')
+ORDER BY usd DESC`, view, installFilter(install))
+}
+
+// RealCosts implements provider.RealCostSource: one BigQuery query on the
+// view of the real cost per job.
+func (c *CostSource) RealCosts(ctx context.Context, q provider.CostQuery) ([]provider.RealCost, error) {
+	if !tableRe.MatchString(q.BillingView) {
+		return nil, fmt.Errorf("billing view %q: want project.dataset.view", q.BillingView)
+	}
+	rows, err := c.query(ctx, q.Project, RealSQL(q.BillingView, q.Name), q.Since)
+	if err != nil {
+		return nil, fmt.Errorf("real cost query: %w", err)
+	}
+	var out []provider.RealCost
+	for _, f := range rows {
+		if len(f) < 9 {
+			continue
+		}
+		r := provider.RealCost{Job: str(f[0]), Repo: str(f[1]), Workflow: str(f[2]), Start: bqTime(f[3]), End: bqTime(f[4]),
+			USD: num64(f[5]), Net: num64(f[6]), Currency: str(f[7]), LastExport: bqTime(f[8])}
+		if r.Repo == "/" {
+			r.Repo = ""
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func str(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+func num64(v any) float64 {
+	f, _ := strconv.ParseFloat(str(v), 64)
+	return f
+}
+
+// bqTime reads a BigQuery TIMESTAMP cell: seconds since the epoch as a
+// decimal string ("1.7637696E9" or "1763769600.123456").
+func bqTime(v any) time.Time {
+	f, err := strconv.ParseFloat(str(v), 64)
+	if err != nil || f <= 0 {
+		return time.Time{}
+	}
+	sec, frac := math.Modf(f)
+	return time.Unix(int64(sec), int64(frac*1e9)).UTC()
+}
+
+type bqResponse struct {
+	JobComplete  bool   `json:"jobComplete"`
+	PageToken    string `json:"pageToken"`
+	JobReference struct {
+		ProjectID string `json:"projectId"`
+		JobID     string `json:"jobId"`
+		Location  string `json:"location"`
+	} `json:"jobReference"`
+	Rows []struct {
+		F []struct {
+			V any `json:"v"`
+		} `json:"f"`
+	} `json:"rows"`
+}
+
+// Billing implements provider.BillingSource. The repository filter
+// compares label values (lowercase, other characters as "_").
+func (c *CostSource) Billing(ctx context.Context, q provider.CostQuery) ([]provider.BillingRow, error) {
+	if !tableRe.MatchString(q.BillingTable) {
+		return nil, fmt.Errorf("--billing-table %q: want project.dataset.table", q.BillingTable)
+	}
+	rows, err := c.query(ctx, q.Project, BillingSQL(q.BillingTable, q.Name), q.Since)
+	if err != nil {
+		return nil, fmt.Errorf("billing query: %w", err)
+	}
+	var out []provider.BillingRow
+	for _, f := range rows {
+		if len(f) < 5 {
+			continue
+		}
+		row := provider.BillingRow{Day: str(f[0]), Repo: str(f[1]), Workflow: str(f[2]), USD: num64(f[3]), Currency: str(f[4])}
+		if row.Repo == "/" {
+			row.Repo = ""
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// query runs one BigQuery query with the TIMESTAMP parameter @since and
+// returns the cells of all rows. It reads all result pages.
+func (c *CostSource) query(ctx context.Context, project, sql string, since time.Time) ([][]any, error) {
+	body := map[string]any{
+		"query":         sql,
+		"useLegacySql":  false,
+		"timeoutMs":     60000,
+		"parameterMode": "NAMED",
+		"queryParameters": []any{map[string]any{
+			"name":           "since",
+			"parameterType":  map[string]string{"type": "TIMESTAMP"},
+			"parameterValue": map[string]string{"value": since.UTC().Format("2006-01-02 15:04:05")},
+		}},
+	}
+	var resp bqResponse
+	if err := c.API.Post(ctx, bigqueryAPI+"projects/"+url.PathEscape(project)+"/queries", body, &resp); err != nil {
+		return nil, err
+	}
+	var out [][]any
+	for page := 0; ; page++ {
+		if resp.JobComplete {
+			for _, r := range resp.Rows {
+				cells := make([]any, len(r.F))
+				for i, x := range r.F {
+					cells[i] = x.V
+				}
+				out = append(out, cells)
+			}
+			if resp.PageToken == "" {
+				break
+			}
+		}
+		if page > 200 {
+			return nil, errors.New("too many result pages")
+		}
+		if !resp.JobComplete {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+		}
+		ref := resp.JobReference
+		u := fmt.Sprintf("%sprojects/%s/queries/%s?timeoutMs=60000", bigqueryAPI, url.PathEscape(ref.ProjectID), url.PathEscape(ref.JobID))
+		if ref.Location != "" {
+			u += "&location=" + url.QueryEscape(ref.Location)
+		}
+		if resp.JobComplete && resp.PageToken != "" {
+			u += "&pageToken=" + url.QueryEscape(resp.PageToken)
+		}
+		resp = bqResponse{JobReference: ref}
+		if err := c.API.Get(ctx, u, &resp); err != nil {
+			return nil, fmt.Errorf("results: %w", err)
+		}
+		if resp.JobReference.JobID == "" {
+			resp.JobReference = ref
+		}
+	}
+	return out, nil
+}
+
+// billingTables are the table name prefixes of the Cloud Billing export,
+// the detailed (resource) table first.
+var billingTables = []string{"gcp_billing_export_resource_v1_", "gcp_billing_export_v1_"}
+
+// billingExport checks the BigQuery dataset of the billing export
+// (Terraform billing_export_dataset, env JOBVM_BILLING_DATASET). The
+// export itself is a setting of the billing account, not of Terraform.
+func (c *Checker) billingExport(ctx context.Context) provider.Result {
+	ds := c.F.Get("JOBVM_BILLING_DATASET", "")
+	if ds == "" {
+		if c.F.Service == nil {
+			return skip("controller env unknown")
+		}
+		return skip("no billing export dataset (Terraform billing_export_dataset is empty); jobvm cost uses the estimates only")
+	}
+	project, dataset := c.F.Project, ds
+	if p, d, ok := strings.Cut(ds, "."); ok {
+		project, dataset = p, d
+	}
+	base := bigqueryAPI + "projects/" + url.PathEscape(project) + "/datasets/" + url.PathEscape(dataset)
+	var meta struct {
+		Location string `json:"location"`
+	}
+	if err := c.API.Get(ctx, base, &meta); err != nil {
+		if IsNotFound(err) {
+			return fail("terraform apply (billing_export_dataset)", "BigQuery dataset %s.%s not found", project, dataset)
+		}
+		return apiErr("get dataset", err)
+	}
+	var tables struct {
+		Tables []struct {
+			TableReference struct {
+				TableID string `json:"tableId"`
+			} `json:"tableReference"`
+		} `json:"tables"`
+	}
+	if err := c.API.Get(ctx, base+"/tables?maxResults=1000", &tables); err != nil {
+		return apiErr("list tables", err)
+	}
+	found := ""
+	for _, prefix := range billingTables {
+		for _, t := range tables.Tables {
+			if found == "" && strings.HasPrefix(t.TableReference.TableID, prefix) {
+				found = t.TableReference.TableID
+			}
+		}
+	}
+	if found == "" {
+		return warn(fmt.Sprintf("Cloud Console > Billing > Billing export > BigQuery export > Detailed usage cost: Edit settings, project %s, dataset %s. Only a billing account admin can do this. The first data comes after some hours.", project, dataset),
+			"dataset %s.%s has no billing export table: the export is not on in the billing account", project, dataset)
+	}
+	r := pass("billing export table %s.%s.%s", project, dataset, found)
+	r.Details = append(r.Details, fmt.Sprintf("jobvm cost --project %s --billing-table %s.%s.%s", c.F.Project, project, dataset, found))
+	if c.F.Get("JOBVM_BILLING_VIEW", "") == "" && strings.HasPrefix(found, billingTables[0]) {
+		r.Details = append(r.Details, fmt.Sprintf("set billing_export_table = %q for the view of the real cost per job (jobvm cost --real)", found))
+	}
+	if !strings.HasPrefix(found, billingTables[0]) {
+		r.Details = append(r.Details, "this is the standard export; the detailed (resource) export gives the cost per VM")
+	}
+	if meta.Location != "" {
+		r.Details = append(r.Details, "dataset location "+meta.Location)
+	}
+	return r
+}

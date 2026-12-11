@@ -1,0 +1,7705 @@
+{
+ "skus": [
+  {
+   "skuId": "2922-40C5-B19F",
+   "description": "A2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31611000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "833D-F28B-BCD2",
+   "description": "A2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34773000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2390-DCAF-DA38",
+   "description": "A2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4237000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "933C-9C81-5D7F",
+   "description": "A2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4661000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A9CB-099C-53ED",
+   "description": "A3 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 25498003,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4D5F-0854-CAA6",
+   "description": "A3 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 28075850,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9633-B98B-1CFD",
+   "description": "A3 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2220340,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2E5C-FF68-D6CE",
+   "description": "A3 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2444816,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6AE1-525F-8B80",
+   "description": "Balanced PD Capacity",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "SSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 100000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E4AE-E326-889C",
+   "description": "C3 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34650000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "954C-E70D-82FA",
+   "description": "C3 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 38153120,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "071C-145A-16E0",
+   "description": "C3 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3938000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6366-A06C-112A",
+   "description": "C3 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4336130,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CEE0-1AE0-3422",
+   "description": "C3D Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 29563000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6705-5025-AB92",
+   "description": "C3D Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 32551820,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "79E9-0431-3CD3",
+   "description": "C3D Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3959000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EA79-23AA-4001",
+   "description": "C3D Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4359255,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4AA0-9497-B351",
+   "description": "C4 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34650000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "89B2-FF91-3836",
+   "description": "C4 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 38153120,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E0C4-9777-003A",
+   "description": "C4 Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 160000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8E09-4020-0F03",
+   "description": "C4 Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 176180000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E259-34D3-C50F",
+   "description": "C4 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3938000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "30AA-05BC-7BC4",
+   "description": "C4 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4336132,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B568-2638-C170",
+   "description": "C4A Arm Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 30860000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8E7B-F1D6-A69D",
+   "description": "C4A Arm Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 33979950,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3431-39A9-5749",
+   "description": "C4A Arm Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3510000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1B7E-28B4-8940",
+   "description": "C4A Arm Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3864860,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3C09-EA4A-68ED",
+   "description": "C4A Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 120000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2484-A0FB-EDD4",
+   "description": "C4A Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 132130000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "80C2-B3C5-BD5E",
+   "description": "C4D Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 32703500,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "137C-103E-F1D1",
+   "description": "C4D Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 36009800,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CFC3-253B-FE5A",
+   "description": "C4D Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 160000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "33C0-2FA3-41E7",
+   "description": "C4D Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 176176000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "159A-6F40-D544",
+   "description": "C4D Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3495578,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2EA3-55A8-64EE",
+   "description": "C4D Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3848981,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A243-259E-C94D",
+   "description": "Committed Use Discount Premium for N2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "CmtCudPremium"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 711250,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A1BE-9400-48EF",
+   "description": "Committed Use Discount Premium for N2 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "CmtCudPremium"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 783157,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "972B-1B48-9D16",
+   "description": "Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 9550000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1EB9-1221-1475",
+   "description": "Custom Extended Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 10506000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "ACBC-6999-A1C4",
+   "description": "Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 33191550,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "606D-D514-8E64",
+   "description": "Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 36511650,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "51E2-59BD-7A6E",
+   "description": "Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4446000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0F35-41DB-4950",
+   "description": "Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4894050,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6552-620B-C9D5",
+   "description": "DWS Defined Duration N1 Predefined Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31611000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AC34-EEDF-881E",
+   "description": "DWS Defined Duration N1 Predefined Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34806870,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "61C6-6F89-DCF4",
+   "description": "E2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 22902170,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "41D8-1BCA-04D7",
+   "description": "E2 Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 25193040,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8D24-CB74-5E70",
+   "description": "E2 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3069707,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "ECD0-014C-69E6",
+   "description": "E2 Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3376895,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CF4E-A0C7-E3BF",
+   "description": "E2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 21811590,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9FE0-8F60-A9F0",
+   "description": "E2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 23993370,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F449-33EC-A5EF",
+   "description": "E2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2923530,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F268-6CE7-AC16",
+   "description": "E2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3216090,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7B15-0995-7995",
+   "description": "G2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 26237620,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1A13-0D36-2832",
+   "description": "G2 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 28890250,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BE2B-1D28-59BC",
+   "description": "G2 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3073821,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BD11-038A-D3A4",
+   "description": "G2 Custom Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3384585,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D18E-3563-415F",
+   "description": "G2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 24988212,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "672F-A750-21FA",
+   "description": "G2 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 27514520,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F0A4-E3D3-33BD",
+   "description": "G2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2927448,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "FFD6-3A1B-6DD8",
+   "description": "G2 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3223414,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6A38-4AD7-FDB6",
+   "description": "Hyperdisk Balanced Capacity in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "SSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 88000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "83FF-9C17-D184",
+   "description": "Hyperdisk Balanced Capacity in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "SSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 80000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7CF3-62F6-084E",
+   "description": "Licensing Fee for Windows Server 2025 Datacenter Edition on VM",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "License",
+    "resourceGroup": "Google",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 46000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AE53-03EE-A981",
+   "description": "Memory-optimized Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34800000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8756-8763-C679",
+   "description": "Memory-optimized Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 38313450,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5CE5-087B-6C3C",
+   "description": "Micro Instance with burstable CPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "F1Micro",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 7600000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5619-DD14-5F41",
+   "description": "Micro Instance with burstable CPU running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "F1Micro",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 8600000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2E27-4F75-95CD",
+   "description": "N1 Predefined Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31611000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9431-52B1-2C4F",
+   "description": "N1 Predefined Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34773000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6C71-E844-38BC",
+   "description": "N1 Predefined Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4237000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "39F4-0112-6F39",
+   "description": "N1 Predefined Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4661000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E8A6-06D8-F69C",
+   "description": "N2 Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 9550000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6E4E-1FAC-3BA5",
+   "description": "N2 Custom Extended Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 10506000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3E94-1AB5-33F5",
+   "description": "N2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 33191550,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0976-7487-062C",
+   "description": "N2 Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 36511650,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5304-5146-9088",
+   "description": "N2 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4448850,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CA5F-A13B-29EA",
+   "description": "N2 Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4894050,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BB77-5FDA-69D9",
+   "description": "N2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31611000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9F61-45D7-D4FB",
+   "description": "N2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34773000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5B01-D157-A097",
+   "description": "N2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4237000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A109-54C1-7CB0",
+   "description": "N2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4661000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CC77-3AED-816F",
+   "description": "N2D AMD Custom Extended Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 8309000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9D38-DE1F-5156",
+   "description": "N2D AMD Custom Extended Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 9140000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "55FE-5117-DF8B",
+   "description": "N2D AMD Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 28877100,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6672-F702-DDC4",
+   "description": "N2D AMD Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31765650,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CED4-7119-A546",
+   "description": "N2D AMD Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3870300,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3914-87EF-A9CA",
+   "description": "N2D AMD Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4257750,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A03E-E620-7389",
+   "description": "N2D AMD Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 27502000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9201-F0D0-15DA",
+   "description": "N2D AMD Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 30253000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5535-6D2D-4B50",
+   "description": "N2D AMD Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3686000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0A3A-4D14-E11B",
+   "description": "N2D AMD Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4055000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2BC4-B10A-2F24",
+   "description": "N4 Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 8745975,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A95F-5A8B-D527",
+   "description": "N4 Custom Extended Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 9630193,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "FA18-A991-6424",
+   "description": "N4 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 32750000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "49F4-13F3-079C",
+   "description": "N4 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 36061030,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F609-4A77-958D",
+   "description": "N4 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3717000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6C54-CCBB-6C52",
+   "description": "N4 Custom Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4092789,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1C3C-9EBD-240F",
+   "description": "N4 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31190000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "79CA-B6A3-8BA7",
+   "description": "N4 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34343310,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "36D5-78B0-A4D9",
+   "description": "N4 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3540000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6828-A0F1-21CC",
+   "description": "N4 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3897894,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7A6D-F74C-B0A3",
+   "description": "Nvidia H100 80GB GPU attached to Spot Preemptible VMs running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "5",
+         "nanos": 833900000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0C14-D702-D6D0",
+   "description": "Nvidia H100 80GB GPU attached to Spot Preemptible VMs running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "5",
+         "nanos": 239700000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D4E2-451A-15B9",
+   "description": "Nvidia H100 80GB GPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "9",
+         "nanos": 796550569,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8023-3EB7-95C6",
+   "description": "Nvidia H100 80GB GPU running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "10",
+         "nanos": 786980000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AEC2-3D5C-61BF",
+   "description": "Nvidia L4 GPU attached to Spot Preemptible VMs running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 335200000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8C07-C10E-086F",
+   "description": "Nvidia L4 GPU attached to Spot Preemptible VMs running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 351500000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A88A-5A60-E821",
+   "description": "Nvidia L4 GPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 560040239,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AF48-297E-CF43",
+   "description": "Nvidia L4 GPU running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 616660300,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "39D4-516A-0317",
+   "description": "Nvidia Tesla A100 GPU attached to Spot Preemptible VMs running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "1",
+         "nanos": 660200000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0BEC-93C3-3036",
+   "description": "Nvidia Tesla A100 GPU attached to Spot Preemptible VMs running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 531000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "039F-D0DA-4055",
+   "description": "Nvidia Tesla A100 GPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "2",
+         "nanos": 933908000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "50D9-B0E2-1064",
+   "description": "Nvidia Tesla A100 GPU running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "GPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "2",
+         "nanos": 933908000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0FE3-CAB9-E7E3",
+   "description": "Regional Balanced PD Capacity",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "SSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 200000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "62AF-A39E-269B",
+   "description": "SSD backed Local Storage",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "LocalSSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 80000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E725-3CC5-D4BE",
+   "description": "SSD backed Local Storage attached to Spot Preemptible VMs",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 47800000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B188-61DD-52E4",
+   "description": "SSD backed PD Capacity",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "SSD",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 170000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "82AF-89FC-240D",
+   "description": "Small Instance with 1 VCPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "G1Small",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 25700000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0DA7-1812-F2F5",
+   "description": "Small Instance with 1 VCPU running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "G1Small",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 28500000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5B9B-3A78-9B7E",
+   "description": "Sole Tenancy Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 31611000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1D7D-A195-292F",
+   "description": "Sole Tenancy Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 34773000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3178-715E-CFB6",
+   "description": "Spot Preemptible A2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 17890000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D505-4AC1-C356",
+   "description": "Spot Preemptible A2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 6280000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "65A3-16DB-D57A",
+   "description": "Spot Preemptible A2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2397000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4894-4C80-B7F3",
+   "description": "Spot Preemptible A2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 844000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EEE5-1DA5-D9CF",
+   "description": "Spot Preemptible A3 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 15200000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1688-B9BC-F6AE",
+   "description": "Spot Preemptible A3 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 13640000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F619-87C3-D3BA",
+   "description": "Spot Preemptible A3 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1322000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B88B-B341-3C9F",
+   "description": "Spot Preemptible A3 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1185000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4F6C-A177-846C",
+   "description": "Spot Preemptible C3 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12930000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "25F2-B923-526C",
+   "description": "Spot Preemptible C3 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 15780000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EBA2-EC70-D742",
+   "description": "Spot Preemptible C3 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1467000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F584-C257-B7DC",
+   "description": "Spot Preemptible C3 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1795000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "DCB1-2557-F8CB",
+   "description": "Spot Preemptible C3D Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 6750000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "10E4-543A-84B6",
+   "description": "Spot Preemptible C3D Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 10060000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F33C-AA89-DE6D",
+   "description": "Spot Preemptible C3D Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 908000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "408F-2164-9E9C",
+   "description": "Spot Preemptible C3D Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1346000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F8D5-5FD0-DFD1",
+   "description": "Spot Preemptible C4 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 20740000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9B79-E35F-C0B0",
+   "description": "Spot Preemptible C4 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 13740000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B3CD-2048-BC06",
+   "description": "Spot Preemptible C4 Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 95800000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0AD3-C420-D7CF",
+   "description": "Spot Preemptible C4 Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 63400000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6DF6-6CCD-40BB",
+   "description": "Spot Preemptible C4 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2357000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C15A-33C7-5109",
+   "description": "Spot Preemptible C4 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1561000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F7F5-A97E-ABE4",
+   "description": "Spot Preemptible C4A Arm Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 16730000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "867F-42DD-8BBE",
+   "description": "Spot Preemptible C4A Arm Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 14400000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "99F8-1896-9379",
+   "description": "Spot Preemptible C4A Arm Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1905000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AEE1-7ED5-B4DC",
+   "description": "Spot Preemptible C4A Arm Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1639000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0408-475D-DAB6",
+   "description": "Spot Preemptible C4A Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 65200000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "92A4-C126-1F93",
+   "description": "Spot Preemptible C4A Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 56000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "98F9-9C75-24C5",
+   "description": "Spot Preemptible C4D Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 13760000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EAC4-DC75-4C62",
+   "description": "Spot Preemptible C4D Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 21590000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "54D1-AA60-1A9F",
+   "description": "Spot Preemptible C4D Instance Local SSD running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 67400000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1C12-5559-259B",
+   "description": "Spot Preemptible C4D Instance Local SSD running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "LocalSSD",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 105700000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "06A4-288A-B3FF",
+   "description": "Spot Preemptible C4D Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1472000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "270C-3406-D134",
+   "description": "Spot Preemptible C4D Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2309000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C1E6-3CA5-CE59",
+   "description": "Spot Preemptible Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 5119000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "18D8-515F-69D0",
+   "description": "Spot Preemptible Custom Extended Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 5906000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4A30-9DBE-ECEA",
+   "description": "Spot Preemptible Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 16980000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2512-2E18-008D",
+   "description": "Spot Preemptible Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 19580000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AFAD-A1BD-4F9C",
+   "description": "Spot Preemptible Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2275000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B30F-1A46-C1FA",
+   "description": "Spot Preemptible Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2625000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "457C-B609-B4AA",
+   "description": "Spot Preemptible E2 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12850000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1B35-7EB3-EEE9",
+   "description": "Spot Preemptible E2 Custom Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 13050000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CDC5-098F-D0F0",
+   "description": "Spot Preemptible E2 Custom Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1724000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D45F-2D53-1247",
+   "description": "Spot Preemptible E2 Custom Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1750000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F179-E1EA-D97A",
+   "description": "Spot Preemptible E2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12440000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5FAA-2D1B-B96D",
+   "description": "Spot Preemptible E2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12230000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9B1F-1E62-4061",
+   "description": "Spot Preemptible E2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1666000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3A30-24A2-2E3A",
+   "description": "Spot Preemptible E2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1642000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EC45-055B-A1E0",
+   "description": "Spot Preemptible G2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 15700000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F7C7-39A1-0051",
+   "description": "Spot Preemptible G2 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 16470000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "68E2-2B10-686E",
+   "description": "Spot Preemptible G2 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1839000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4176-1844-9F46",
+   "description": "Spot Preemptible G2 Custom Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1929000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "59A6-9C49-BDDB",
+   "description": "Spot Preemptible G2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 14950000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B3C3-FF6A-7D9F",
+   "description": "Spot Preemptible G2 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 15680000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BF80-650A-78E6",
+   "description": "Spot Preemptible G2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1751000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8835-5C9D-BAEB",
+   "description": "Spot Preemptible G2 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1837000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D04B-B3CA-49CB",
+   "description": "Spot Preemptible Micro Instance with burstable CPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "F1Micro",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 684000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "00D4-D26B-0176",
+   "description": "Spot Preemptible Micro Instance with burstable CPU running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "F1Micro",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 774000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D498-1ECA-87C1",
+   "description": "Spot Preemptible N1 Predefined Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 16170000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "04D9-CEFB-F0AA",
+   "description": "Spot Preemptible N1 Predefined Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18650000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "5451-0A15-0123",
+   "description": "Spot Preemptible N1 Predefined Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2167000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "10A0-7F67-697B",
+   "description": "Spot Preemptible N1 Predefined Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "N1Standard",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2500000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "02A8-4680-9F4C",
+   "description": "Spot Preemptible N2 Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 5730000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6BEB-D8D9-EFC4",
+   "description": "Spot Preemptible N2 Custom Extended Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2240000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "75F9-48A9-60C5",
+   "description": "Spot Preemptible N2 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18910000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EB45-91A7-F2E5",
+   "description": "Spot Preemptible N2 Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 7450000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BCE4-4AB0-B7F2",
+   "description": "Spot Preemptible N2 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2536000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "052B-A569-574F",
+   "description": "Spot Preemptible N2 Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 996000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2856-91B1-406A",
+   "description": "Spot Preemptible N2 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18010000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6462-90BF-DCBB",
+   "description": "Spot Preemptible N2 Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 7100000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6276-ABCE-E764",
+   "description": "Spot Preemptible N2 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2415000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C702-28A4-2E92",
+   "description": "Spot Preemptible N2 Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 948000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "72D8-081D-66A9",
+   "description": "Spot Preemptible N2D AMD Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4399000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D7CC-99F9-9B2C",
+   "description": "Spot Preemptible N2D AMD Custom Extended Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 5484000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "024D-A256-0327",
+   "description": "Spot Preemptible N2D AMD Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 14590000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1BF1-596A-3028",
+   "description": "Spot Preemptible N2D AMD Custom Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 19060000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "693A-E38D-D63E",
+   "description": "Spot Preemptible N2D AMD Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1955000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6C56-AA83-58E2",
+   "description": "Spot Preemptible N2D AMD Custom Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2555000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0434-AD25-7163",
+   "description": "Spot Preemptible N2D AMD Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 13900000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1F58-9664-EE67",
+   "description": "Spot Preemptible N2D AMD Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18150000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AFA5-CB36-99F6",
+   "description": "Spot Preemptible N2D AMD Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1862000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A5A6-F3B0-4706",
+   "description": "Spot Preemptible N2D AMD Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2433000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "775F-7AA0-C8CC",
+   "description": "Spot Preemptible N4 Custom Extended Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 5018000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "12D4-5E90-7E75",
+   "description": "Spot Preemptible N4 Custom Extended Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1258000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CF24-D0DB-D7D2",
+   "description": "Spot Preemptible N4 Custom Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 19650000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BA2E-2739-4BAA",
+   "description": "Spot Preemptible N4 Custom Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4920000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A280-9600-B3B8",
+   "description": "Spot Preemptible N4 Custom Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2230000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "BB47-0A3E-3808",
+   "description": "Spot Preemptible N4 Custom Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 559000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7111-B06C-1D2F",
+   "description": "Spot Preemptible N4 Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18710000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CD45-8525-5FD0",
+   "description": "Spot Preemptible N4 Instance Core running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4690000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C074-F5DE-C6CD",
+   "description": "Spot Preemptible N4 Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2124000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D390-CCDD-2811",
+   "description": "Spot Preemptible N4 Instance Ram running in Belgium",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 532000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "CFA2-8CBE-B7E7",
+   "description": "Spot Preemptible Small Instance with 1 VCPU running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "G1Small",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2313000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "1D5D-C070-F429",
+   "description": "Spot Preemptible Small Instance with 1 VCPU running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "G1Small",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2565000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E199-F647-CA44",
+   "description": "Spot Preemptible T2A Arm Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 14090000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EA81-716E-0AA9",
+   "description": "Spot Preemptible T2A Arm Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1923000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "E7FF-A0FB-FA82",
+   "description": "Spot Preemptible T2D AMD Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 16500000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "AE7B-BBE9-38CB",
+   "description": "Spot Preemptible T2D AMD Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18150000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "48AB-89F5-9112",
+   "description": "Spot Preemptible T2D AMD Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2212000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B682-EE21-D0D1",
+   "description": "Spot Preemptible T2D AMD Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2433000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D973-5D65-BAB2",
+   "description": "Storage PD Capacity",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Storage",
+    "resourceGroup": "PDStandard",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1",
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "currencyCode": "USD"
+        }
+       },
+       {
+        "startUsageAmount": 30,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 40000000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7F42-2C35-6872",
+   "description": "T2A Arm Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 24900000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C5C1-548B-71FE",
+   "description": "T2A Arm Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3400000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EFE6-E23C-19CB",
+   "description": "T2D AMD Instance Core running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 27502000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "985B-2944-7653",
+   "description": "T2D AMD Instance Core running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 30253000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "FB05-036A-8982",
+   "description": "T2D AMD Instance Ram running in Americas",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3686000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "0FAA-E6E0-A064",
+   "description": "T2D AMD Instance Ram running in EMEA",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 4055000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "EB4C-E3B4-A788",
+   "description": "N4A Custom Extended Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 6770000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F179-06F3-16EC",
+   "description": "N4A Custom Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 27783000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A451-CB1D-EAF4",
+   "description": "N4A Custom Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3161000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "36AC-06EF-9B3D",
+   "description": "N4A Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 26460000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2F59-FB4B-2285",
+   "description": "N4A Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3010000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6DD8-C2A8-A106",
+   "description": "N4A Sole Tenancy Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 26460000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B886-AF6E-CD45",
+   "description": "N4D Custom Extended Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 7450000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8A10-99BE-FF42",
+   "description": "N4D Custom Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 30566000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8A21-4947-3302",
+   "description": "N4D Custom Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3476000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "FF75-7D01-4303",
+   "description": "N4D Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 29110000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "19B3-529B-52CC",
+   "description": "N4D Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 3310000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "9C4E-8F20-C6C7",
+   "description": "Spot Preemptible N4A Custom Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 9020000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D120-F06D-F92A",
+   "description": "Spot Preemptible N4A Custom Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1027000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B5D7-38FA-2F64",
+   "description": "Spot Preemptible N4A Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 8590000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A125-CFF7-1C93",
+   "description": "Spot Preemptible N4A Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 978000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F9B9-5EA5-932E",
+   "description": "Spot Preemptible N4D Custom Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18280000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "7DEF-8556-A283",
+   "description": "Spot Preemptible N4D Custom Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2080000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "D3A9-FA60-688D",
+   "description": "Spot Preemptible N4D Instance Core running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "CPU",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 17410000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "3581-AC70-6B1B",
+   "description": "Spot Preemptible N4D Instance Ram running in Iowa",
+   "category": {
+    "serviceDisplayName": "Compute Engine",
+    "resourceFamily": "Compute",
+    "resourceGroup": "RAM",
+    "usageType": "Preemptible"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-27T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1981000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

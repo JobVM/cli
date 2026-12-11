@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package doctor
+
+// The overflow regions check (docs/multi-region.md). An install with
+// JOBVM_OVERFLOW_REGIONS launches a job in an overflow region when the
+// home region has no quota or capacity. Each overflow region needs an
+// entry in JOBVM_REGIONS with a subnet, the instance templates of the
+// region (when the install uses templates), egress, and quota.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
+	"strings"
+
+	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/provider"
+)
+
+// OverflowRegions returns the overflow regions of the install, in order.
+func (f *Facts) OverflowRegions() []string { return splitList(f.Get("JOBVM_OVERFLOW_REGIONS", "")) }
+
+// regionDefs reads JOBVM_REGIONS.
+func (f *Facts) regionDefs() (map[string]provider.Region, error) {
+	js := f.Get("JOBVM_REGIONS", "")
+	if js == "" {
+		return nil, nil
+	}
+	var m map[string]provider.Region
+	if err := json.Unmarshal([]byte(js), &m); err != nil {
+		return nil, fmt.Errorf("JOBVM_REGIONS: %w", err)
+	}
+	return m, nil
+}
+
+// ForRegion returns a copy of the facts for another region (the quota
+// report of an overflow region).
+func (f *Facts) ForRegion(region string) *Facts {
+	g := *f
+	g.Region = region
+	return &g
+}
+
+func shortLink(s string) string {
+	if i := strings.Index(s, "projects/"); i >= 0 {
+		return s[i:]
+	}
+	return s
+}
+
+func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
+	names := c.F.OverflowRegions()
+	if len(names) == 0 {
+		return skip("no overflow regions (overflow_regions is empty)")
+	}
+	defs, err := c.F.regionDefs()
+	if err != nil {
+		return fail("check JOBVM_REGIONS (Terraform overflow_regions)", "%v", err)
+	}
+	usesTemplates := c.F.Get("JOBVM_INSTANCE_TEMPLATE_X64", "") != "" || c.F.Get("JOBVM_INSTANCE_TEMPLATE_ARM64", "") != ""
+	r := provider.Result{Status: provider.Pass}
+	var bad, short []string
+	worse := func(region string, s provider.Status, line string) {
+		r.Status = core.Worse(r.Status, s)
+		r.Details = append(r.Details, string(s)+" "+region+": "+line)
+		switch s {
+		case provider.Fail:
+			if len(bad) == 0 || bad[len(bad)-1] != region {
+				bad = append(bad, region)
+			}
+		case provider.Warn:
+			if len(short) == 0 || short[len(short)-1] != region {
+				short = append(short, region)
+			}
+		}
+	}
+	for _, name := range names {
+		def, ok := defs[name]
+		if !ok {
+			worse(name, provider.Fail, "not in JOBVM_REGIONS: the controller refuses to start")
+			continue
+		}
+		if name == c.F.Region {
+			worse(name, provider.Fail, "the home region is in the overflow list")
+			continue
+		}
+		// Subnet.
+		var s subnet
+		switch {
+		case def.Subnetwork == "":
+			worse(name, provider.Warn, "no subnet: the VMs use the default network")
+		default:
+			err := c.API.Get(ctx, computeAPI+shortLink(def.Subnetwork), &s)
+			switch {
+			case err != nil && IsNotFound(err):
+				worse(name, provider.Fail, "subnet "+shortLink(def.Subnetwork)+" not found")
+			case err != nil:
+				worse(name, provider.Warn, "subnet: "+core.Trunc(err.Error(), 100))
+			case !strings.Contains(shortLink(s.SelfLink), "/regions/"+name+"/"):
+				worse(name, provider.Fail, "subnet "+s.Name+" is not in "+name)
+			default:
+				line := fmt.Sprintf("subnet %s %s", s.Name, s.IPCidrRange)
+				if !s.PrivateIPGoogleAccess {
+					worse(name, provider.Warn, line+", no Private Google Access")
+				} else {
+					r.Details = append(r.Details, "PASS "+name+": "+line+", Private Google Access on")
+				}
+			}
+		}
+		// Templates: one per arch, in the region.
+		for _, t := range []struct{ arch, path string }{{"x64", def.TemplateX64}, {"arm64", def.TemplateArm64}} {
+			if t.path == "" {
+				if usesTemplates {
+					worse(name, provider.Warn, "no "+t.arch+" instance template: the controller sends the full VM request")
+				}
+				continue
+			}
+			p := shortLink(t.path)
+			if !strings.Contains(p, "/regions/"+name+"/") {
+				worse(name, provider.Fail, t.arch+" template "+p+" is not in "+name+"; the controller does not use it")
+				continue
+			}
+			var tmpl struct {
+				Name string `json:"name"`
+			}
+			if err := c.API.Get(ctx, computeAPI+p, &tmpl); err != nil {
+				if IsNotFound(err) {
+					worse(name, provider.Fail, t.arch+" template "+p+" not found")
+				} else {
+					worse(name, provider.Warn, t.arch+" template: "+core.Trunc(err.Error(), 100))
+				}
+				continue
+			}
+			r.Details = append(r.Details, "PASS "+name+": "+t.arch+" template "+tmpl.Name)
+		}
+		// Egress: Cloud NAT is regional. self_nat: gcp.egress and
+		// gcp.egress-nat check the routes and the NAT VMs of each region.
+		if c.egressMode() == "nat" && s.Name != "" {
+			switch n := c.regionNAT(ctx, name, s); {
+			case n == nil:
+				worse(name, provider.Fail, "no Cloud NAT covers "+s.Name+": the VMs cannot reach GitHub")
+			default:
+				ports := n.MinPortsPerVM
+				if ports == 0 {
+					ports = 64
+				}
+				if p := n.timeWaitProblem(ports); p != "" {
+					worse(name, provider.Warn, p+"; run terraform apply (the module sets tcp_time_wait_timeout_sec = 30)")
+				}
+			}
+		}
+		// Quota: the same need as the home region (the worst case: the
+		// whole peak moves to this region).
+		rep, err := QuotaReportOf(ctx, c.API, c.F.ForRegion(name), c.now, false)
+		if err != nil {
+			worse(name, provider.Warn, "quotas: "+core.Trunc(err.Error(), 100))
+			continue
+		}
+		for _, l := range rep.Lines {
+			switch l.Status {
+			case provider.Fail, provider.Warn:
+				worse(name, l.Status, l.Text())
+			case provider.Skip:
+				// A limit that the Cloud Quotas API did not give.
+				r.Details = append(r.Details, "SKIP "+name+": "+l.Text())
+			}
+		}
+		if rep.Status == provider.Pass {
+			r.Details = append(r.Details, "PASS "+name+": quotas fit the planned peak")
+		}
+	}
+	switch r.Status {
+	case provider.Pass:
+		r.Reason = fmt.Sprintf("%d overflow region(s) ready: %s", len(names), strings.Join(names, ", "))
+	case provider.Fail:
+		r.Reason = "overflow region not ready: " + strings.Join(bad, ", ")
+		r.Fix = docsurl.Links("set overflow_regions in Terraform and apply (it makes the subnet, the NAT and the templates); see docs/multi-region.md")
+	default:
+		r.Reason = "overflow region with warnings: " + strings.Join(short, ", ")
+		r.Fix = docsurl.Links("jobvm quota plan shows the quota of each overflow region; see docs/multi-region.md")
+	}
+	return r
+}
+
+// regionNAT returns the Cloud NAT gateway in the region that covers the
+// subnet, or nil.
+func (c *Checker) regionNAT(ctx context.Context, region string, s subnet) *nat {
+	var routers struct {
+		Items []struct {
+			Network string `json:"network"`
+			Nats    []nat  `json:"nats"`
+		} `json:"items"`
+	}
+	proj := netProject(s.SelfLink)
+	if proj == "" {
+		proj = c.F.Project
+	}
+	if err := c.API.Get(ctx, fmt.Sprintf("%sprojects/%s/regions/%s/routers", computeAPI, proj, region), &routers); err != nil {
+		return nil
+	}
+	for _, rt := range routers.Items {
+		if !sameLink(rt.Network, s.Network) {
+			continue
+		}
+		for _, n := range rt.Nats {
+			if strings.HasPrefix(n.SourceSubnetworkIPRangesToNat, "ALL_SUBNETWORKS") {
+				return &n
+			}
+			for _, sn := range n.Subnetworks {
+				if sameLink(sn.Name, s.SelfLink) || lastPart(sn.Name) == s.Name {
+					return &n
+				}
+			}
+		}
+	}
+	return nil
+}

@@ -1,0 +1,509 @@
+{
+ "skus": [
+  {
+   "skuId": "F62F-4B66-9291",
+   "description": "Commitment - dollar based v1: Cloud Run us-central1 for 1 year",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "h",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 8300000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "C353-7339-401F",
+   "description": "Delayed Jobs CPU in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12600,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "B489-BBDA-7AC0",
+   "description": "Delayed Jobs CPU in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 12600,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A33B-25E1-7651",
+   "description": "Delayed Jobs Memory in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1400,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "6C9C-40D1-37F0",
+   "description": "Delayed Jobs Memory in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 1400,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "72BD-0AE2-8A8F",
+   "description": "Jobs CPU in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "257B-2A84-3396",
+   "description": "Jobs CPU in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "56BC-892D-86F5",
+   "description": "Jobs Memory in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "8A79-9F45-5F32",
+   "description": "Jobs Memory in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "2DA5-55D3-E679",
+   "description": "Requests",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "currencyCode": "USD"
+        }
+       },
+       {
+        "startUsageAmount": 2000000,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 400,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4C19-DF1E-81AB",
+   "description": "Services CPU (Instance-based billing) in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "011E-3072-CBDB",
+   "description": "Services CPU (Instance-based billing) in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 18000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "4856-B847-F1EB",
+   "description": "Services CPU (Request-based billing)",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1",
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 24000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "A1D5-F449-FAFC",
+   "description": "Services Memory (Instance-based billing) in europe-west1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "F6D2-B591-E54F",
+   "description": "Services Memory (Instance-based billing) in us-central1",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2000,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "skuId": "02A2-9231-36A6",
+   "description": "Services Memory (Request-based billing)",
+   "category": {
+    "serviceDisplayName": "Cloud Run",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "Compute",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west1",
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "effectiveTime": "2026-11-22T08:00:00Z",
+     "pricingExpression": {
+      "usageUnit": "GiBy.s",
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "units": "0",
+         "nanos": 2500,
+         "currencyCode": "USD"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

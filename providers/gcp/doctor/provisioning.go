@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package doctor
+
+// gcp.provisioning: the launch brake and the jobs that got no runner
+// after all retries (internal/provision, docs/architecture.md "Launch
+// brake" and "Provisioning failures"). The check reads two state objects
+// of the state bucket. It never writes.
+
+import (
+	"context"
+	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
+	"time"
+
+	"github.com/jobvm/cli/internal/provision"
+	"github.com/jobvm/cli/provider"
+)
+
+// provisionWindow is the time in which a provisioning failure gives WARN.
+const provisionWindow = 24 * time.Hour
+
+func (c *Checker) provisioning(ctx context.Context) provider.Result {
+	if c.F.Service == nil {
+		return skip("controller env unknown")
+	}
+	bucket := c.F.Get("JOBVM_STATE_BUCKET", "")
+	if bucket == "" {
+		return skip("no JOBVM_STATE_BUCKET: the brake and the failure list are in the memory of each instance")
+	}
+	st := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}
+	env := envName(c.F.Env["JOBVM_ENV"])
+	now := c.now()
+	b, err := provision.ReadBrake(ctx, st, env)
+	if err != nil {
+		return apiErr("launch brake state", err)
+	}
+	fs, err := provision.ReadFailures(ctx, st, env)
+	if err != nil {
+		return apiErr("provisioning failure state", err)
+	}
+	recent := provision.Since(fs, now.Add(-provisionWindow))
+	var details []string
+	for i, f := range recent {
+		if i == 5 {
+			details = append(details, fmt.Sprintf("... and %d more", len(recent)-5))
+			break
+		}
+		d := fmt.Sprintf("%s job %d (%s): %s", f.At.UTC().Format(time.RFC3339), f.JobID, f.Repo, f.Reason)
+		if f.Detail != "" {
+			d += ", " + f.Detail
+		}
+		if f.CheckRun != "" {
+			d += ", check run " + f.CheckRun
+		}
+		details = append(details, d)
+	}
+	if !b.LastAssign.IsZero() {
+		details = append(details, "last job assignment: "+b.LastAssign.UTC().Format(time.RFC3339))
+	}
+	var res provider.Result
+	switch {
+	case b.On:
+		res = warn("check https://www.githubstatus.com and the runner VM logs; the brake goes off at the next job assignment",
+			"launch brake ON since %s: %d new VMs got no job from GitHub; new launches wait (one probe VM at a time)",
+			b.Since.UTC().Format(time.RFC3339), b.Launches)
+	case len(recent) > 0:
+		res = warn("read the reason of each job; for quota run `jobvm quota`, for capacity allow more zones or families; "+
+			docsurl.Links("add the App permission \"checks: write\" to show a check run on the commit (docs/github-apps.md)"),
+			"%d jobs got no runner after all retries in the last 24 h (newest: job %d, %s)", len(recent), recent[0].JobID, recent[0].Reason)
+	default:
+		res = pass("launch brake off; no provisioning failure in the last 24 h (brake trips so far: %d)", b.Trips)
+	}
+	res.Details = details
+	return res
+}

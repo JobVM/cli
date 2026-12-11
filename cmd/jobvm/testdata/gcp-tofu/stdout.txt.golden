@@ -1,0 +1,17 @@
+jobvm init: wrote DIR for gcp
+  DIR/main.tf
+  DIR/.gitignore
+
+Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set vendor_telemetry = false in main.tf. See https://jobvm.dev/docs/telemetry.
+
+Next steps:
+1. Turn on the APIs of the install (jobvm init did not): gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com compute.googleapis.com run.googleapis.com cloudtasks.googleapis.com cloudscheduler.googleapis.com secretmanager.googleapis.com iam.googleapis.com storage.googleapis.com logging.googleapis.com iamcredentials.googleapis.com bigquery.googleapis.com bigquerydatatransfer.googleapis.com cloudquotas.googleapis.com monitoring.googleapis.com telemetry.googleapis.com cloudtrace.googleapis.com artifactregistry.googleapis.com cloudbilling.googleapis.com --project acme-ci-123; wait 1 minute
+2. Store the token without showing it: gh auth token | gcloud secrets create jobvm-github-token --data-file=- --project=acme-ci-123
+3. Build and push the controller image (from the JobVM source) when it is not in the registry (the check pre.gcp.controller-image tells). When the repository jobvm does not exist, first: gcloud artifacts repositories create jobvm --repository-format=docker --location=us-central1 --project=acme-ci-123. Then: docker build --build-arg JOBVM_VERSION=MODULE_VERSION -t us-central1-docker.pkg.dev/acme-ci-123/jobvm/controller:latest controller/ && docker push us-central1-docker.pkg.dev/acme-ci-123/jobvm/controller:latest
+4. jobvm doctor --provider gcp --project acme-ci-123 --region us-central1 --stage preflight --controller-image us-central1-docker.pkg.dev/acme-ci-123/jobvm/controller:latest
+5. cd DIR && tofu init && tofu plan -out tfplan. Read the plan, then: tofu apply tfplan
+6. jobvm doctor --provider gcp --project acme-ci-123 --region us-central1 --stage deployed --tf DIR
+7. Upload the cache bundle: JOBVM_VERSION=MODULE_VERSION cache/build-bundle.sh out gs://$(tofu -chdir=DIR output -raw artifacts_bucket)/jobvm-cache/MODULE_VERSION
+8. Add a repository webhook: URL from tofu -chdir=DIR output -raw webhook_url, event Workflow jobs, secret from the webhook_secret_id secret.
+9. jobvm doctor --provider gcp --project acme-ci-123 --region us-central1 --stage github --repo acme/REPO
+10. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider gcp --project acme-ci-123 --region us-central1 --stage first-job --repo acme/REPO

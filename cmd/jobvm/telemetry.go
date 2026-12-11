@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/license"
+	jobusage "github.com/jobvm/cli/internal/usage"
+	"github.com/jobvm/cli/internal/vendortel"
+	"github.com/jobvm/cli/provider"
+)
+
+var telemetryUsage = docsurl.Links(`usage: jobvm telemetry show    --project P [--region R] [--name jobvm]
+       jobvm telemetry history --project P [--region R] [--name jobvm] [--json]
+       (home lab: --provider homelab [--env-file /etc/jobvm/jobvm.env])
+
+  show     the exact payload of the next daily vendor telemetry send, the
+           setting (on or off) and the time of the next send. The counts of
+           a day that has not ended still grow until the send.
+  history  the last 30 payloads that the controller sent, the newest first.
+
+  Vendor telemetry is one summary each day to license.jobvm.dev with
+  counts and one random install ID: no names, no logs, no IP addresses,
+  no costs. Turn it off with the Terraform variable
+  vendor_telemetry = false (home lab: JOBVM_VENDOR_TELEMETRY=false). See
+  docs/telemetry.md.
+`)
+
+// telemetryCmd is "jobvm telemetry": show and history.
+func telemetryCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(out, telemetryUsage)
+		return 2, nil
+	}
+	sub := args[0]
+	if sub != "show" && sub != "history" {
+		return 2, fmt.Errorf("unknown telemetry command %q (show, history)", sub)
+	}
+	fs := flag.NewFlagSet("telemetry "+sub, flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.Usage = func() { fmt.Fprint(out, telemetryUsage); fs.PrintDefaults() }
+	var c common
+	c.bind(fs)
+	asJSON := fs.Bool("json", false, "print JSON (history)")
+	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2, err
+	}
+	if fs.NArg() != 0 {
+		return 2, errors.New("jobvm telemetry takes no arguments")
+	}
+	if c.provider == "gcp" {
+		if err := c.check(); err != nil {
+			return 2, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	st, env, _, err := usageTarget(ctx, c, *envFile)
+	if err != nil {
+		return 1, err
+	}
+	if sub == "history" {
+		return telemetryHistory(ctx, st, env, *asJSON, out)
+	}
+	return telemetryShow(ctx, st, env, out)
+}
+
+func cliIdentity(st provider.StateStore, env string) vendortel.Identity {
+	return func(ctx context.Context) (string, string, error) {
+		s, err := license.Read(ctx, st, env, license.DefaultVerifier(), time.Now(), "") // only the IDs; no project check
+		if err != nil {
+			return "", "", err
+		}
+		lid := ""
+		if s.Lease != nil {
+			lid = s.Lease.LicenseID
+		}
+		return s.InstallID, lid, nil
+	}
+}
+
+func telemetryShow(ctx context.Context, st provider.StateStore, env string, out io.Writer) (int, error) {
+	jm := func(ctx context.Context, month string) (int64, error) {
+		m, err := jobusage.ReadMonth(ctx, st, env, month)
+		return m.Jobs, err
+	}
+	n, err := vendortel.ShowNext(ctx, st, env, cliIdentity(st, env), jm, time.Now())
+	if err != nil {
+		return 1, err
+	}
+	f := n.State.Facts
+	switch {
+	case n.State.Facts.Provider == "":
+		fmt.Fprintln(out, "vendor telemetry: the controller did not write its state yet (it does at the first janitor tick)")
+	case f.On:
+		fmt.Fprintln(out, "vendor telemetry: on (Terraform vendor_telemetry = false turns it off)")
+	default:
+		fmt.Fprintf(out, "vendor telemetry: off (%s); the controller sends nothing\n", f.Off)
+	}
+	if !n.At.IsZero() {
+		fmt.Fprintf(out, "next send: %s (a random time in the UTC day), payload of the day %s\n", n.At.UTC().Format(time.RFC3339), n.Day)
+	}
+	if n.State.LastResult != "" {
+		fmt.Fprintf(out, "last result: %s %s (day %s)\n", n.State.LastResult, n.State.LastCode, orNone(n.State.LastDay))
+	}
+	if n.Err != nil {
+		fmt.Fprintf(out, "no valid payload yet: %v\n", n.Err)
+		return 1, nil
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, n.Body, "", "  "); err != nil {
+		return 1, err
+	}
+	fmt.Fprintln(out, "payload (POST "+vendortel.DefaultURL+" unless vendor_telemetry_url is set):")
+	fmt.Fprintln(out, pretty.String())
+	fmt.Fprintln(out, schemaLine(n.Payload.Schema()))
+	return 0, nil
+}
+
+// schemaLine tells the schema version of the payload, and what an older
+// server gets (docs/telemetry.md).
+func schemaLine(v string) string {
+	switch v {
+	case "1.3":
+		return "schema v1.3 (family_sizes, capacity); a server without v1.3 gets the v1.2 form of the same day"
+	case "1.2":
+		return "schema v1.2; a server without v1.2 gets the v1.1 form of the same day"
+	}
+	return "schema v1.1"
+}
+
+func telemetryHistory(ctx context.Context, st provider.StateStore, env string, asJSON bool, out io.Writer) (int, error) {
+	h, err := vendortel.History(ctx, st, env)
+	if err != nil {
+		return 1, err
+	}
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if h == nil {
+			h = []vendortel.Record{}
+		}
+		return 0, enc.Encode(h)
+	}
+	if len(h) == 0 {
+		fmt.Fprintln(out, "no payload sent yet")
+		return 0, nil
+	}
+	for _, r := range h {
+		fmt.Fprintf(out, "#%d %s day %s: %s %s\n%s\n\n", r.Seq, r.SentAt.UTC().Format(time.RFC3339), r.Day, r.Result, r.Code, r.Payload)
+	}
+	return 0, nil
+}

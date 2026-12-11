@@ -1,0 +1,739 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jobvm/cli/internal/docsurl"
+	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/release"
+	jobvmversion "github.com/jobvm/cli/internal/version"
+	"github.com/jobvm/cli/provider"
+	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
+)
+
+// changelog is the public form of CHANGELOG.md (the repository root):
+// the release sections without internal words, links to internal docs or
+// the "Unreleased" draft. scripts/release-notes.sh --no-draft makes it
+// with the rules of docs/release-notes.md. CHANGELOG.md stays the
+// internal source. The public CLI binary embeds this file, and
+// jobvm upgrade prints its sections. TestChangelogCopy checks that the
+// file is up to date and has no internal words.
+//
+//go:generate bash ../../../scripts/release-notes.sh --no-draft --out changelog.md
+//go:embed changelog.md
+var changelog string
+
+// Release is one version section of CHANGELOG.md.
+type Release struct {
+	Version string
+	Date    string
+	Body    string // the section text without the heading
+	Notes   string // the "### Upgrade notes" part, or ""
+}
+
+var reRelease = regexp.MustCompile(`^## \[([^\]]+)\](?: - (\S+))?\s*$`)
+
+// ParseChangelog returns the version sections, newest first. It skips
+// "Unreleased" and the internal sections (see internalSection).
+func ParseChangelog(text string) []Release {
+	var out []Release
+	var cur *Release
+	var body []string
+	flush := func() {
+		if cur == nil {
+			return
+		}
+		cur.Body = strings.TrimSpace(strings.Join(body, "\n"))
+		cur.Notes = subsection(cur.Body, "Upgrade notes")
+		if !strings.EqualFold(cur.Version, "unreleased") && !internalSection(cur.Version) {
+			out = append(out, *cur)
+		}
+	}
+	for _, l := range strings.Split(text, "\n") {
+		if m := reRelease.FindStringSubmatch(l); m != nil {
+			flush()
+			cur, body = &Release{Version: m[1], Date: m[2]}, nil
+			continue
+		}
+		if cur != nil {
+			if strings.HasPrefix(l, "[") && strings.Contains(l, "]: http") {
+				continue // a link reference at the end of the file
+			}
+			body = append(body, l)
+		}
+	}
+	flush()
+	return out
+}
+
+// internalSection tells if a section name is an internal version: a
+// version that was never public, for example "0.1.0-internal" (decision
+// A1 of 2026-11-30). CHANGELOG.md keeps it; scripts/release-notes.sh
+// and jobvm upgrade skip it. The name parses as a pre-release, so the
+// rule must come before the version compare.
+func internalSection(v string) bool {
+	return strings.HasSuffix(strings.ToLower(v), "-internal")
+}
+
+// subsection returns the text under "### name" up to the next "### ".
+func subsection(body, name string) string {
+	var out []string
+	in := false
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(l, "### ") {
+			if in {
+				break
+			}
+			in = strings.EqualFold(strings.TrimSpace(l[4:]), name)
+			continue
+		}
+		if in {
+			out = append(out, l)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// between returns the releases after from, up to and with to, newest
+// first. An empty from returns all releases up to to.
+func between(rs []Release, from, to string) []Release {
+	tv, err := jobvmversion.Parse(to)
+	if err != nil {
+		return nil
+	}
+	fv, ferr := jobvmversion.Parse(from)
+	var out []Release
+	for _, r := range rs {
+		rv, err := jobvmversion.Parse(r.Version)
+		if err != nil || jobvmversion.Compare(rv, tv) > 0 {
+			continue
+		}
+		if ferr == nil && jobvmversion.Compare(rv, fv) <= 0 {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Upgrade check results.
+const (
+	upOK    = "OK"
+	upWarn  = "WARN"
+	upBlock = "BLOCK"
+)
+
+type upCheck struct{ Status, Text string }
+
+// upgradeOpts are the inputs of "jobvm upgrade".
+type upgradeOpts struct {
+	c               common
+	To              string
+	DryRun          bool
+	ControllerImage string
+	Dir             string // the Terraform root that jobvm init wrote
+	AllowDowngrade  bool
+	Changelog       string // CHANGELOG.md text
+}
+
+func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	var o upgradeOpts
+	o.c.bind(fs)
+	fs.StringVar(&o.To, "to", "", "the target release version, for example 0.2.0 (required)")
+	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan and the steps; change no file")
+	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image of the target version (default: the current image path with the tag TO)")
+	fs.StringVar(&o.Dir, "dir", "", "the Terraform root (jobvm init folder). Without --dry-run, the command updates its main.tf (a local file only)")
+	fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "allow a target version lower than the installed version (a rollback)")
+	clPath := fs.String("changelog", "", "read the release notes of this file (CHANGELOG.md or docs/release-notes.md) instead of the copy in the binary")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if o.To == "" || fs.NArg() > 0 {
+		return 2, errors.New("usage: jobvm upgrade --to VERSION [--dry-run] [--dir DIR] [--controller-image IMAGE] --project P")
+	}
+	if _, err := jobvmversion.Parse(o.To); err != nil {
+		return 2, fmt.Errorf("--to: %w", err)
+	}
+	o.To = strings.TrimPrefix(o.To, "v")
+	if err := o.c.check(); err != nil {
+		return 2, err
+	}
+	o.Changelog = changelog
+	if *clPath != "" {
+		b, err := os.ReadFile(*clPath)
+		if err != nil {
+			return 2, err
+		}
+		o.Changelog = string(b)
+	}
+	api, err := gcpAPI(ctx, o.c)
+	if err != nil {
+		return 2, err
+	}
+	return runUpgrade(ctx, api, &http.Client{Timeout: 15 * time.Second}, o, out)
+}
+
+// targetImage returns the image path with the tag to. A digest reference
+// gives "".
+func targetImage(cur, to string) string {
+	if cur == "" || strings.Contains(cur, "@") {
+		return ""
+	}
+	slash := strings.LastIndex(cur, "/")
+	if i := strings.LastIndex(cur, ":"); i > slash {
+		cur = cur[:i]
+	}
+	return cur + ":" + to
+}
+
+// swapFolder replaces the version folder of a bundle path.
+func swapFolder(path, prefix, to string) string {
+	head, rest, ok := strings.Cut(path, "/"+prefix+"/")
+	if !ok {
+		return ""
+	}
+	_, file, _ := strings.Cut(rest, "/")
+	return head + "/" + prefix + "/" + to + "/" + file
+}
+
+// upgradePlan is what runUpgrade found and prints.
+type upgradePlan struct {
+	From, To  string
+	Versions  gcpdoctor.Versions
+	Releases  []Release
+	Checks    []upCheck
+	Image     string
+	CachePath string // the target cache bundle path, "" when the cache is off
+	OtelPath  string // the target collector bundle path, "" when not used
+	TFChanges []string
+	TFNew     string // the new main.tf, "" for no change
+	// Public is true when the install uses the public controller image:
+	// main.tf has no controller_image line, so the module version pins
+	// the image (terraform/release.tf). Then no image build is necessary.
+	Public bool
+	// CopyFrom is the release location (release_base_url) when the
+	// controller of the target version copies the missing bundles at
+	// start. "" when the bundles need an upload.
+	CopyFrom string
+	// Repo is the GitHub repository (OWNER/NAME) of the release assets
+	// for the bundle step. "" for a dev build: then the step gives the
+	// build scripts of the JobVM source.
+	Repo string
+}
+
+// The public release links (decision A18). The GitHub release of jobvm/cli
+// has the release notes and the CLI archives of each version. The site
+// page lists all versions with links to these releases.
+const (
+	releaseTagURL = "https://github.com/jobvm/cli/releases/tag/v"
+	releasesPage  = "https://jobvm.dev/releases"
+)
+
+// releaseNotesURL is the GitHub release of version v in jobvm/cli.
+func releaseNotesURL(v string) string { return releaseTagURL + v }
+
+// defaultReleaseRepo has the release assets of each JobVM version
+// (release_base_url, terraform/release.tf).
+const defaultReleaseRepo = "jobvm/terraform-google-jobvm"
+
+// releaseRepo gives the GitHub repository of a release_base_url of the
+// form https://github.com/OWNER/NAME/releases/download. For another URL
+// (a mirror folder) or no URL, it gives the default repository.
+func releaseRepo(base string) string {
+	r, ok := strings.CutPrefix(strings.TrimSuffix(base, "/"), "https://github.com/")
+	if !ok {
+		return defaultReleaseRepo
+	}
+	r, ok = strings.CutSuffix(r, release.GitHubSuffix)
+	if !ok || strings.Count(r, "/") != 1 {
+		return defaultReleaseRepo
+	}
+	return r
+}
+
+// usesPublicImage tells if an install uses the public controller image.
+// With the main.tf of the install, the answer is "no controller_image
+// line". Without main.tf, the answer comes from the image of the service:
+// the public image on ghcr.io, a mirror, or the proxy repository
+// (gcpdoctor.ClassifyImage).
+func usesPublicImage(mainTF string, haveTF bool, image string) bool {
+	if haveTF {
+		for _, l := range strings.Split(mainTF, "\n") {
+			if reCtlImage.MatchString(l) {
+				return false
+			}
+		}
+		return true
+	}
+	return gcpdoctor.ClassifyImage(image).Public
+}
+
+func (p *upgradePlan) add(status, format string, a ...any) {
+	p.Checks = append(p.Checks, upCheck{status, fmt.Sprintf(format, a...)})
+}
+
+func (p *upgradePlan) blocked() bool {
+	for _, c := range p.Checks {
+		if c.Status == upBlock {
+			return true
+		}
+	}
+	return false
+}
+
+func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgradeOpts, out io.Writer) (int, error) {
+	f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: o.c.name, Project: o.c.project, Region: o.c.region})
+	if f.Service == nil {
+		return 2, fmt.Errorf("read the Cloud Run service %s: %v", f.ServiceName(), f.ServiceErr)
+	}
+	p := &upgradePlan{To: o.To, Versions: gcpdoctor.ReadVersions(ctx, hc, f)}
+	v := p.Versions
+	p.From = v.Release()
+
+	// 1. The versions now.
+	tv, _ := jobvmversion.Parse(o.To)
+	fv, ferr := jobvmversion.Parse(p.From)
+	switch {
+	case ferr != nil:
+		p.add(upWarn, "the installed version is unknown (%q): an install before 0.1.0 or a dev build; the plan assumes all changes up to %s", p.From, o.To)
+	case jobvmversion.Compare(tv, fv) < 0:
+		if o.AllowDowngrade {
+			p.add(upWarn, "%s is lower than the installed %s: this is a rollback (%s, Rollback)", o.To, p.From, docsurl.URL("docs/upgrade.md"))
+		} else {
+			p.add(upBlock, "%s is lower than the installed %s; give --allow-downgrade for a rollback", o.To, p.From)
+		}
+	case jobvmversion.Compare(tv, fv) == 0:
+		p.add(upOK, "the install is at %s already; the steps repair the parts that differ", o.To)
+	default:
+		p.add(upOK, "upgrade %s to %s", p.From, o.To)
+	}
+	if m := v.Mismatch(); len(m) > 0 {
+		p.add(upWarn, "the parts of the install differ now: %s (release %s)", strings.Join(m, ", "), p.From)
+	}
+
+	// 2. The release notes.
+	all := ParseChangelog(o.Changelog)
+	found := false
+	for _, r := range all {
+		if jobvmversion.Same(r.Version, o.To) {
+			found = true
+		}
+	}
+	if !found {
+		p.add(upBlock, "the release notes have no section for %s; use a jobvm CLI of that version or --changelog", o.To)
+	}
+	if ferr == nil && jobvmversion.Compare(tv, fv) < 0 {
+		p.Releases = between(all, o.To, p.From) // the changes that the rollback takes away
+	} else if ferr == nil {
+		p.Releases = between(all, p.From, o.To)
+	} else {
+		p.Releases = between(all, "", o.To)
+	}
+	if n := len(p.Releases); n > 1 {
+		p.add(upWarn, "the upgrade crosses %d releases; read the upgrade notes of each one", n)
+	}
+	if ferr == nil && (tv.Major != fv.Major || (tv.Major == 0 && tv.Minor != fv.Minor)) {
+		p.add(upWarn, "a change of the %s version: it can contain changes that are not compatible", map[bool]string{true: "major", false: "minor (0.x)"}[tv.Major != fv.Major])
+	}
+
+	// 3. The bundles must be in the bucket before the controller changes.
+	// A new controller sends the new bundle path to each new VM.
+	if v.CacheBundlePath != "" {
+		p.CachePath = swapFolder(v.CacheBundlePath, "jobvm-cache", o.To)
+		if v.CacheBundle != "" && !jobvmversion.Same(v.CacheBundle, p.From) && p.From != "" {
+			p.add(upWarn, "cache_bundle_version is pinned to %s; set it to \"\" so that it follows jobvm_version", v.CacheBundle)
+		}
+	}
+	if v.OtelcolPath != "" {
+		p.OtelPath = swapFolder(v.OtelcolPath, "jobvm-otelcol", o.To)
+		if v.Otelcol != "" && !jobvmversion.Same(v.Otelcol, p.From) && p.From != "" {
+			p.add(upWarn, "vm_otelcol_version is pinned to %s; set it to \"\" so that it follows jobvm_version", v.Otelcol)
+		}
+	}
+	// A release install (release_base_url, JOBVM_RELEASE_BASE_URL) gets
+	// the bundles from the release: at start, the controller of o.To
+	// copies the missing bundles of its version (bundlemirror.go). A dev
+	// CLI or a dev install has no such release: then the upload is a must.
+	base := f.Get("JOBVM_RELEASE_BASE_URL", "")
+	if base != "" && releaseCLI() && p.From != jobvmversion.Dev {
+		p.CopyFrom = base
+	}
+	// A release CLI gives the release assets of o.To for the bundle step.
+	// A dev build (a dev CLI or the target dev) has no release: then the
+	// step gives the build scripts of the JobVM source.
+	if releaseCLI() && o.To != jobvmversion.Dev {
+		p.Repo = releaseRepo(base)
+	}
+	rel := &release.Source{BaseURL: p.CopyFrom, Client: hc}
+	for _, b := range []struct{ name, lack, path string }{
+		{"cache bundle", "no cache", p.CachePath}, {"collector bundle", "no jobvm-otelcol", p.OtelPath},
+	} {
+		if b.path == "" {
+			continue
+		}
+		for _, arch := range []string{"x64", "arm64"} {
+			obj := strings.ReplaceAll(b.path, "{arch}", arch)
+			bk, name, _ := strings.Cut(strings.TrimPrefix(obj, "gs://"), "/")
+			ok, err := gcpdoctor.ObjectExists(ctx, api, bk, name)
+			switch {
+			case err != nil:
+				p.add(upWarn, "%s %s: cannot read %s: %v", b.name, arch, obj, err)
+			case ok:
+				p.add(upOK, "%s %s of %s is in the bucket", b.name, arch, o.To)
+			default:
+				relPath, copies := releasePath(name)
+				if p.CopyFrom == "" || bk != v.ArtifactsBucket || !copies {
+					p.add(upBlock, "%s %s of %s is not in the bucket (%s); upload it before the controller (step 1)", b.name, arch, o.To, obj)
+					continue
+				}
+				if err := rel.Head(ctx, o.To, relPath); err != nil {
+					p.add(upWarn, "%s %s of %s is not in the bucket (%s); the copy will fail: %v; upload it before the controller (step 1)", b.name, arch, o.To, obj, err)
+					continue
+				}
+				p.add(upWarn, "%s %s of %s is not in the bucket (%s); the controller of %s copies it from %s after the apply; a VM that starts before the copy ends has %s in its first job",
+					b.name, arch, o.To, obj, o.To, rel.URL(o.To, relPath), b.lack)
+			}
+		}
+	}
+
+	// 4. The controller image. The Terraform root comes first: without a
+	// controller_image line, the module version pins the public image.
+	var tfText string
+	var tfErr error
+	if o.Dir != "" {
+		var b []byte
+		b, tfErr = os.ReadFile(filepath.Join(o.Dir, "main.tf"))
+		tfText = string(b)
+	}
+	p.Public = o.ControllerImage == "" && usesPublicImage(tfText, o.Dir != "" && tfErr == nil, v.Image)
+	p.Image = o.ControllerImage
+	if p.Image == "" && !p.Public {
+		p.Image = targetImage(v.Image, o.To)
+	}
+	switch {
+	case p.Public:
+		// The module release pins the public image of its version by
+		// digest (terraform/release.tf, controller_image_digest). The CLI
+		// does not know that digest.
+		p.Image = ""
+		p.add(upOK, "the module version pins the controller image (the public image v%s, by digest); no image build (doctor gcp.versions checks the version after the apply)", o.To)
+	case p.Image == "":
+		p.add(upBlock, "the current image %q has no tag to replace; give --controller-image", v.Image)
+	case p.Image == v.Image && p.From != o.To:
+		p.add(upWarn, "the image path %s does not change; Terraform then makes no new revision. Use a new tag for each version", p.Image)
+	default:
+		p.add(upOK, "controller image %s (the CLI does not read the image; doctor gcp.versions checks the version after the apply)", p.Image)
+	}
+
+	// 5. The Terraform root.
+	if o.Dir != "" {
+		path := filepath.Join(o.Dir, "main.tf")
+		if tfErr != nil {
+			p.add(upBlock, "read %s: %v", path, tfErr)
+		} else {
+			img := p.Image
+			if p.Public {
+				img = "" // the module version pins the image: no line to set
+			}
+			nt, changes, notes := rewriteMainTF(tfText, o.To, img)
+			p.TFChanges = changes
+			for _, n := range notes {
+				p.add(upWarn, "%s: %s", path, n)
+			}
+			if nt != tfText {
+				p.TFNew = nt
+			}
+		}
+	}
+
+	writeUpgrade(out, p, o)
+	if p.blocked() {
+		return 1, nil
+	}
+	if o.Dir != "" && p.TFNew != "" && !o.DryRun {
+		path := filepath.Join(o.Dir, "main.tf")
+		if err := os.WriteFile(path, []byte(p.TFNew), 0o644); err != nil {
+			return 2, err
+		}
+		fmt.Fprintf(out, "\nUpdated %s. Run step 3 now (terraform plan, then apply).\n", path)
+	}
+	return 0, nil
+}
+
+func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
+	w := func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) }
+	v := p.Versions
+	from := p.From
+	if from == "" {
+		from = "unknown"
+	}
+	w("jobvm upgrade: %s on %s/%s, %s -> %s", o.c.name, o.c.project, o.c.region, from, p.To)
+	w("")
+	w("Installed parts:")
+	for _, part := range v.Parts() {
+		w("  %-17s %s", part[0], part[1])
+	}
+	if v.ControllerErr != "" {
+		w("  controller: %s", v.ControllerErr)
+	}
+	w("  image             %s", v.Image)
+	w("")
+	if len(p.Releases) > 0 {
+		w("Release notes:")
+		for _, r := range p.Releases {
+			if r.Notes != "" {
+				w("")
+				w("  %s upgrade notes:", r.Version)
+				for _, l := range strings.Split(r.Notes, "\n") {
+					w("    %s", l)
+				}
+			}
+		}
+		for _, r := range p.Releases {
+			w("")
+			w("  ## %s %s", r.Version, r.Date)
+			for _, l := range strings.Split(r.Body, "\n") {
+				w("    %s", l)
+			}
+		}
+		w("")
+		w("  The release of %s: %s", p.To, releaseNotesURL(p.To))
+		w("  All versions: %s", releasesPage)
+		w("")
+	}
+	w("Checks:")
+	for _, c := range p.Checks {
+		w("  %-5s %s", c.Status, c.Text)
+	}
+	w("")
+	flags := "--project " + o.c.project + " --region " + o.c.region
+	if o.c.name != "jobvm" {
+		flags += " --name " + o.c.name
+	}
+	tfdir := o.Dir
+	if tfdir == "" {
+		tfdir = "DIR"
+	}
+	w("Steps (in this order):")
+	if p.CopyFrom != "" && (p.CachePath != "" || p.OtelPath != "") {
+		w("1. Bundles of %s: no upload is necessary. After step 3, the controller of %s copies the missing bundles from %s into the artifacts bucket.", p.To, p.To, p.CopyFrom)
+		w("   A VM that starts before the copy ends has no cache in its first job. To prevent this, or when a check says that the copy will fail, upload the bundles first:")
+	} else {
+		w("1. Upload the bundles of %s. Upload first: running VMs keep the old folder, and new VMs get the new folder only after step 3.", p.To)
+	}
+	if p.Repo != "" {
+		writeReleaseBundleSteps(w, p)
+	} else {
+		writeSourceBundleSteps(w, p)
+	}
+	if p.CachePath == "" && p.OtelPath == "" {
+		w("   (no bundles: the cache and jobvm-otelcol are off)")
+	}
+	img := p.Image
+	if img == "" {
+		img = "IMAGE"
+	}
+	if p.Public {
+		if p.Image == "" {
+			img = "the public image v" + p.To
+		}
+		w("2. No image build: the module version pins the controller image (%s). Step 3 sets the version.", img)
+	} else if p.Repo != "" {
+		// docs/upgrade.md, step 3: a copy of the public image of the
+		// release (one digest, signed), or a build from the JobVM source.
+		w("2. Copy the public controller image of v%s to your registry:", p.To)
+		w("   crane copy %s:v%s %s", gcpdoctor.PublicImageRepo, p.To, img)
+		w("   Or, in the JobVM source at the tag v%s, build and push it:", p.To)
+		w("   docker build --build-arg JOBVM_VERSION=%s -t %s controller/ && docker push %s", p.To, img, img)
+	} else {
+		w("2. Build and push the controller image (in the JobVM source):")
+		w("   docker build --build-arg JOBVM_VERSION=%s -t %s controller/ && docker push %s", p.To, img, img)
+	}
+	w("3. Update the Terraform root and apply it:")
+	if len(p.TFChanges) > 0 {
+		verb := "jobvm upgrade (without --dry-run) makes these changes in"
+		if !o.DryRun {
+			verb = "this run makes these changes in"
+		}
+		w("   %s %s/main.tf:", verb, tfdir)
+		for _, c := range p.TFChanges {
+			w("     %s", c)
+		}
+	} else if p.Public {
+		w("   in the module block: source ...?ref=v%s, jobvm_version = %q", p.To, p.To)
+	} else {
+		w("   in the module block: source ...?ref=v%s, controller_image = %q, jobvm_version = %q", p.To, img, p.To)
+	}
+	w("   terraform -chdir=%s init -upgrade && terraform -chdir=%s plan -out tfplan", core.ShellQuote(tfdir), core.ShellQuote(tfdir))
+	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths). Then:")
+	w("   terraform -chdir=%s apply tfplan", core.ShellQuote(tfdir))
+	w("4. Verify:")
+	w("   jobvm doctor %s --stage deployed --only gcp.versions,gcp.cache,gcp.run", flags)
+	w("   jobvm doctor %s", flags)
+	w("   Run one job, then: jobvm logs %s --full <job-id>", flags)
+	if p.From != "" && p.From != jobvmversion.Dev {
+		w("Rollback: jobvm upgrade %s --to %s --allow-downgrade. Keep the bundle folders of %s in the bucket until you do not need a rollback.", flags, p.From, p.From)
+	} else {
+		w("Rollback: apply the old Terraform root with the old image %s again. Keep the old bundle folders in the bucket.", v.Image)
+	}
+	if p.blocked() {
+		w("")
+		w("BLOCKED: fix the BLOCK items first. Nothing was changed.")
+	} else if o.DryRun {
+		w("")
+		w("Dry run: nothing was changed.")
+	}
+}
+
+// writeReleaseBundleSteps gives the commands that copy the bundles of
+// p.To from the release assets into the bucket, with a SHA-256 check
+// against SHA256SUMS (docs/upgrade.md, step 2).
+func writeReleaseBundleSteps(w func(string, ...any), p *upgradePlan) {
+	type bundle struct {
+		dir   string
+		files []string
+	}
+	var bs []bundle
+	for _, path := range []string{p.CachePath, p.OtelPath} {
+		if path == "" {
+			continue
+		}
+		b := bundle{dir: strings.TrimSuffix(path, lastSeg(path))}
+		for _, arch := range []string{"x64", "arm64"} {
+			b.files = append(b.files, strings.ReplaceAll(lastSeg(path), "{arch}", arch))
+		}
+		bs = append(bs, b)
+	}
+	if len(bs) == 0 {
+		return
+	}
+	dl := fmt.Sprintf("   gh release download v%s --repo %s", p.To, p.Repo)
+	for _, b := range bs {
+		for _, f := range b.files {
+			dl += fmt.Sprintf(" --pattern '%s'", f)
+		}
+	}
+	w("   # the release assets of v%s, with a check against SHA256SUMS", p.To)
+	w("%s --pattern 'SHA256SUMS'", dl)
+	w("   sha256sum --ignore-missing -c SHA256SUMS")
+	for _, b := range bs {
+		w("   gcloud storage cp %s %s", strings.Join(b.files, " "), b.dir)
+	}
+}
+
+// writeSourceBundleSteps gives the build scripts of the JobVM source. A
+// dev build has no release assets.
+func writeSourceBundleSteps(w func(string, ...any), p *upgradePlan) {
+	w("   git checkout v%s   # in the JobVM source", p.To)
+	if p.CachePath != "" {
+		w("   JOBVM_VERSION=%s cache/build-bundle.sh out %s", p.To, strings.TrimSuffix(p.CachePath, "/"+lastSeg(p.CachePath)))
+	}
+	if p.OtelPath != "" {
+		flavor := ""
+		if f, ok := strings.CutPrefix(lastSeg(p.OtelPath), "jobvm-otelcol-"); ok && !strings.HasPrefix(f, "{arch}") {
+			flavor = "-f " + strings.TrimSuffix(f, "-{arch}.tar.gz") + " "
+		}
+		w("   JOBVM_VERSION=%s otelcol/build.sh %sout %s", p.To, flavor, strings.TrimSuffix(p.OtelPath, "/"+lastSeg(p.OtelPath)))
+	}
+}
+
+func lastSeg(s string) string { return s[strings.LastIndex(s, "/")+1:] }
+
+// releasePath maps a bucket object KIND/VERSION/FILE to the release file
+// KIND/FILE, as the controller copy does (bundlemirror.go). The second
+// result is false when the controller does not copy the object.
+func releasePath(object string) (string, bool) {
+	parts := strings.Split(object, "/")
+	if len(parts) != 3 || (parts[0] != "jobvm-cache" && parts[0] != "jobvm-otelcol") || parts[1] == jobvmversion.Dev {
+		return "", false
+	}
+	return parts[0] + "/" + parts[2], true
+}
+
+var (
+	reSourceRef = regexp.MustCompile(`^(\s*source\s*=\s*")([^"]*)(")`)
+	reCtlImage  = regexp.MustCompile(`^(\s*controller_image\s*=\s*")([^"]*)(")`)
+	reVersion   = regexp.MustCompile(`^(\s*)(#\s*)?jobvm_version\s*=.*$`)
+	reRefParam  = regexp.MustCompile(`([?&]ref=)[^&"]*`)
+)
+
+// rewriteMainTF sets the module source ref, controller_image and
+// jobvm_version in the module "jobvm" block of a main.tf that jobvm init
+// wrote. It returns the new text, the changes, and notes for the parts it
+// could not change.
+func rewriteMainTF(src, to, image string) (string, []string, []string) {
+	lines := strings.Split(src, "\n")
+	var changes, notes []string
+	start, end := -1, -1
+	for i, l := range lines {
+		if start < 0 && strings.HasPrefix(strings.TrimSpace(l), `module "jobvm"`) {
+			start = i
+		} else if start >= 0 && l == "}" {
+			end = i
+			break
+		}
+	}
+	if start < 0 || end < 0 {
+		return src, nil, []string{`no module "jobvm" block; change the module yourself`}
+	}
+	setVersion, imageLine := false, -1
+	for i := start + 1; i < end; i++ {
+		l := lines[i]
+		if m := reSourceRef.FindStringSubmatch(l); m != nil {
+			if !reRefParam.MatchString(m[2]) {
+				notes = append(notes, fmt.Sprintf("the module source %q has no ?ref=; check out v%s in that source yourself", m[2], to))
+				continue
+			}
+			ns := reRefParam.ReplaceAllString(m[2], "${1}v"+to)
+			if ns != m[2] {
+				lines[i] = m[1] + ns + m[3] + l[len(m[0]):]
+				changes = append(changes, fmt.Sprintf("source = %q", ns))
+			}
+			continue
+		}
+		if m := reCtlImage.FindStringSubmatch(l); m != nil {
+			imageLine = i
+			if image != "" && m[2] != image {
+				lines[i] = m[1] + image + m[3] + l[len(m[0]):]
+				changes = append(changes, fmt.Sprintf("controller_image = %q", image))
+			}
+			continue
+		}
+		if m := reVersion.FindStringSubmatch(l); m != nil && !setVersion {
+			nl := m[1] + fmt.Sprintf("jobvm_version = %q", to)
+			if nl != l {
+				lines[i] = nl
+				changes = append(changes, fmt.Sprintf("jobvm_version = %q", to))
+			}
+			setVersion = true
+		}
+	}
+	if !setVersion {
+		at := imageLine
+		if at < 0 {
+			at = start
+		}
+		indent := "  "
+		lines = append(lines[:at+1], append([]string{indent + fmt.Sprintf("jobvm_version    = %q", to)}, lines[at+1:]...)...)
+		changes = append(changes, fmt.Sprintf("jobvm_version = %q", to))
+	}
+	if imageLine < 0 && image != "" {
+		notes = append(notes, "no controller_image line in the module block")
+	}
+	return strings.Join(lines, "\n"), changes, notes
+}

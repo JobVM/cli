@@ -1,0 +1,19 @@
+JobVM CLI: licenses
+
+This repository and the jobvm binary contain code under two licenses:
+
+- The files in internal/license/: Elastic License 2.0
+  (SPDX: Elastic-2.0). The text is in LICENSES/Elastic-2.0.txt.
+- All other files: Apache License, Version 2.0 (SPDX: Apache-2.0).
+  The text is in LICENSES/Apache-2.0.txt.
+
+SPDX license expression of the jobvm binary: Apache-2.0 AND Elastic-2.0
+
+Each Go file states its license in an SPDX-License-Identifier line. The
+jobvm binary is built from all these files. Thus it contains code under
+both licenses, and each part stays under its own license. The Elastic
+License 2.0 does not let you remove or go around the license key
+function of internal/license/.
+
+NOTICE has the details. THIRD_PARTY_NOTICES.txt has the licenses of the
+Go standard library and of the third-party Go modules in the binary.

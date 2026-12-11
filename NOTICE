@@ -1,0 +1,30 @@
+JobVM CLI
+Copyright 2026 The JobVM Authors
+
+This product includes software developed by The JobVM Authors.
+
+Licenses of the source files:
+
+- The files in internal/license/ are under the Elastic License 2.0
+  (SPDX: Elastic-2.0). The text is in LICENSES/Elastic-2.0.txt.
+- All other files, also docs/ai/, are under the Apache License,
+  Version 2.0 (SPDX: Apache-2.0). The text is in
+  LICENSES/Apache-2.0.txt.
+
+Each Go file states its license in an SPDX-License-Identifier line. A file
+that is not Go code (an embedded file or a file in a testdata folder) has
+the license of the Go package in the same folder.
+
+Licenses of the jobvm binary:
+
+The jobvm binary in each release archive is built from all these files.
+Thus it contains code under the Apache License 2.0 and code under the
+Elastic License 2.0 (internal/license/). Each part stays under its own
+license. The Elastic License 2.0 does not let you remove or go around
+the license key function of internal/license/.
+
+The binary also contains the Go standard library and third-party Go
+modules under their own licenses. THIRD_PARTY_NOTICES.txt has the name,
+the version and the license text of each one.
+
+This repository is a generated mirror. Each commit is one JobVM release.

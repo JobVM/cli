@@ -1,0 +1,336 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jobvm/cli/internal/optimizewire"
+)
+
+// fakeConsole is the optimizer tool API of a controller console
+// (POST /console/api/optimize/v1/TOOL). It holds two findings, one of
+// the repository acme/secret.
+type fakeConsole struct {
+	mu    sync.Mutex
+	recs  map[string]*optimizewire.Record
+	calls []string
+}
+
+const fakeToken = "console-token-1"
+
+func newFakeConsole(t *testing.T) *fakeConsole {
+	t.Helper()
+	f := &fakeConsole{recs: map[string]*optimizewire.Record{}}
+	for _, r := range []optimizewire.Record{
+		{Finding: optimizewire.Finding{ID: "f-0123456789ab", Rule: "rightsize", Kind: "downsize", Title: "A smaller VM",
+			Scope:    optimizewire.Scope{Repo: "acme/web", Workflow: "ci", Job: "build"},
+			Evidence: []optimizewire.Evidence{{Name: "cpu_p95", Value: 20, Unit: "%"}},
+			Saving:   optimizewire.Saving{USD30d: 12.5, Minutes30d: 0, Basis: "measured", Method: "list prices"},
+			Change:   optimizewire.Change{Kind: "label", Where: "runs-on", From: "cpu=8", To: "cpu=4"}, Confidence: "high"},
+			Status: optimizewire.StatusNew, Active: true},
+		{Finding: optimizewire.Finding{ID: "f-ba9876543210", Rule: "flaky", Kind: "flaky", Title: "A flaky job",
+			Scope: optimizewire.Scope{Repo: "acme/secret"}, Confidence: "low"}, Status: optimizewire.StatusNew, Active: true},
+	} {
+		f.recs[r.ID] = &r
+	}
+	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(srv.Close)
+	old := optimizeTarget
+	t.Cleanup(func() { optimizeTarget = old })
+	optimizeTarget = func(context.Context, common, string) (*consoleAPI, error) {
+		return &consoleAPI{Base: srv.URL, Token: fakeToken, HTTP: srv.Client()}, nil
+	}
+	return f
+}
+
+func writeJSONTest(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (f *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+fakeToken {
+		writeJSONTest(w, 401, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "no"}})
+		return
+	}
+	tool, ok := strings.CutPrefix(r.URL.Path, "/console/api/optimize/v1/")
+	if !ok || r.Method != http.MethodPost {
+		http.NotFound(w, r)
+		return
+	}
+	b, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, tool)
+	env := func(data any) optimizewire.Envelope {
+		return optimizewire.Envelope{Tool: tool, APIVersion: optimizewire.APIVersion, Provenance: optimizewire.Provenance{Source: "findings_store"}, Data: data}
+	}
+	switch tool {
+	case "status":
+		var in struct{ ID, Status, Reason string }
+		_ = json.Unmarshal(b, &in)
+		rec := f.recs[in.ID]
+		if rec == nil {
+			writeJSONTest(w, 404, map[string]any{"error": map[string]string{"code": "invalid_argument", "message": "optimize: not found"}})
+			return
+		}
+		rec.History = append(rec.History, optimizewire.HistoryItem{At: time.Now(), From: rec.Status, To: in.Status, By: "api", Reason: in.Reason})
+		rec.Status = in.Status
+		writeJSONTest(w, 200, rec)
+	case "list_findings":
+		var in struct {
+			Status string `json:"status"`
+			Limit  int    `json:"limit"`
+		}
+		_ = json.Unmarshal(b, &in)
+		var l optimizewire.FindingList
+		for _, id := range []string{"f-0123456789ab", "f-ba9876543210"} {
+			if rec := f.recs[id]; in.Status == "" || rec.Status == in.Status {
+				l.Total++
+				l.Findings = append(l.Findings, *rec)
+			}
+		}
+		e := env(l)
+		asOf := time.Date(2026, 11, 27, 9, 30, 0, 0, time.UTC)
+		e.Freshness = &optimizewire.Freshness{AsOf: &asOf, Stale: true, Refreshing: true}
+		writeJSONTest(w, 200, e)
+	case "get_finding":
+		var in struct{ ID string }
+		_ = json.Unmarshal(b, &in)
+		rec := f.recs[in.ID]
+		if rec == nil {
+			writeJSONTest(w, 404, map[string]any{"error": optimizewire.ToolError{Code: "not_found", Message: "no finding"}})
+			return
+		}
+		writeJSONTest(w, 200, env(optimizewire.FindingDetail{Record: *rec}))
+	case "propose_change":
+		writeJSONTest(w, 200, env(optimizewire.ProposeResult{Result: "rejected", FailedChecks: []string{"file_not_checked"}}))
+	default:
+		writeJSONTest(w, 404, map[string]any{"error": optimizewire.ToolError{Code: "unknown_tool", Message: "no tool"}})
+	}
+}
+
+func TestOptimizeCommand(t *testing.T) {
+	f := newFakeConsole(t)
+	var out bytes.Buffer
+	code, err := run(context.Background(), []string{"optimize", "--project", "p1"}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d err %v\n%s", code, err, out.String())
+	}
+	s := out.String()
+	for _, want := range []string{"rightsize/downsize", "acme/web / ci / build", "cpu=8 -> cpu=4", "new", "2 open findings",
+		"the findings are of 2026-11-27 09:30 UTC. The controller runs the rules now"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output lacks %q:\n%s", want, s)
+		}
+	}
+	out.Reset()
+	if code, err := run(context.Background(), []string{"optimize", "--project", "p1", "--json"}, &out); err != nil || code != 0 {
+		t.Fatalf("json: %d %v", code, err)
+	}
+	var rep struct {
+		Total     int                     `json:"total"`
+		Freshness *optimizewire.Freshness `json:"freshness"`
+		Findings  []optimizewire.Record   `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || len(rep.Findings) != 2 || rep.Total != 2 || rep.Freshness == nil || !rep.Freshness.Refreshing {
+		t.Fatalf("json %v: %s", err, out.String())
+	}
+	id := rep.Findings[0].ID
+
+	out.Reset()
+	if code, err := run(context.Background(), []string{"optimize", "dismiss", id, "--project", "p1", "--reason", "a benchmark"}, &out); err != nil || code != 0 {
+		t.Fatalf("dismiss: %d %v", code, err)
+	}
+	out.Reset()
+	if code, err := run(context.Background(), []string{"optimize", "show", id, "--project", "p1"}, &out); err != nil || code != 0 {
+		t.Fatalf("show: %d %v", code, err)
+	}
+	if s := out.String(); !strings.Contains(s, "dismissed") || !strings.Contains(s, "a benchmark") || !strings.Contains(s, "Evidence") {
+		t.Errorf("show:\n%s", s)
+	}
+	out.Reset()
+	if code, err := run(context.Background(), []string{"optimize", "--project", "p1", "--status", "dismissed"}, &out); err != nil || code != 0 ||
+		!strings.Contains(out.String(), "rightsize/downsize") || strings.Contains(out.String(), "flaky/flaky") {
+		t.Errorf("status filter: %d %v\n%s", code, err, out.String())
+	}
+	if code, _ := run(context.Background(), []string{"optimize", "accept", "f-zz", "--project", "p1"}, &out); code == 0 {
+		t.Error("a bad id passed")
+	}
+	if code, err := run(context.Background(), []string{"optimize", "show", "f-000000000000", "--project", "p1"}, &out); code != 1 || err == nil || !strings.Contains(err.Error(), "not_found") {
+		t.Errorf("unknown finding: %d %v", code, err)
+	}
+	if code, _ := run(context.Background(), []string{"optimize", "--project", "p1", "--status", "open"}, &out); code != 2 {
+		t.Errorf("bad status: %d", code)
+	}
+	if strings.Join(f.calls, ",") != "list_findings,list_findings,status,get_finding,list_findings,get_finding" {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestOptimizeAPIErrors(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler()) // the console is off
+	defer srv.Close()
+	a := &consoleAPI{Base: srv.URL, Token: "x", HTTP: srv.Client()}
+	if _, err := a.Call(context.Background(), "list_findings", map[string]any{}); err == nil || !strings.Contains(err.Error(), "enable_console") {
+		t.Errorf("console off: %v", err)
+	}
+	f := newFakeConsole(t)
+	_ = f
+	a, _ = optimizeTarget(context.Background(), common{}, "")
+	a.Token = "wrong"
+	if _, err := a.Call(context.Background(), "list_findings", map[string]any{}); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "wrong") {
+		t.Errorf("bad token: %v", err)
+	}
+	for u, ok := range map[string]bool{"https://ctl.example.run.app": true, "http://127.0.0.1:8080": true, "http://localhost:1": true,
+		"http://ctl.example.com": false, "ftp://x": false, "nohost": false} {
+		if err := checkConsoleURL(u); (err == nil) != ok {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}
+
+func mcpRun(t *testing.T, s *mcpServer, lines ...string) []map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), strings.NewReader(strings.Join(lines, "\n")+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var msgs []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if l == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("bad line %q: %v", l, err)
+		}
+		msgs = append(msgs, m)
+	}
+	return msgs
+}
+
+func TestMCPServer(t *testing.T) {
+	newFakeConsole(t)
+	a, _ := optimizeTarget(context.Background(), common{}, "")
+	s := &mcpServer{Call: (&mcpGuard{API: a, Scope: optimizewire.ScopePropose}).Call, Version: "test"}
+	msgs := mcpRun(t, s,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_findings","arguments":{"limit":5}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_finding","arguments":{"id":"f-000000000000"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"nope"}`,
+		`not json`,
+		`{"jsonrpc":"2.0","id":6,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"status","arguments":{"id":"f-0123456789ab","status":"fixed"}}}`,
+	)
+	if len(msgs) != 8 {
+		t.Fatalf("want 8 answers, got %d: %v", len(msgs), msgs)
+	}
+	init := msgs[0]["result"].(map[string]any)
+	if init["protocolVersion"] != "2025-06-18" || init["serverInfo"].(map[string]any)["name"] != "jobvm-optimize" {
+		t.Errorf("initialize %v", init)
+	}
+	tools := msgs[1]["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 5 {
+		t.Errorf("tools %v", tools)
+	}
+	res := msgs[2]["result"].(map[string]any)
+	sc := res["structuredContent"].(map[string]any)
+	if res["isError"] != false || sc["tool"] != "list_findings" || sc["api_version"] != "v1" {
+		t.Errorf("call %v", res)
+	}
+	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, `"api_version":"v1"`) {
+		t.Errorf("text %s", text)
+	}
+	if r := msgs[3]["result"].(map[string]any); r["isError"] != true {
+		t.Errorf("tool error %v", r)
+	}
+	if e := msgs[4]["error"].(map[string]any); e["code"].(float64) != -32601 {
+		t.Errorf("unknown method %v", e)
+	}
+	if e := msgs[5]["error"].(map[string]any); e["code"].(float64) != -32700 {
+		t.Errorf("parse error %v", e)
+	}
+	if msgs[6]["id"].(float64) != 6 {
+		t.Errorf("ping %v", msgs[6])
+	}
+	// "status" is a path of the REST face, not a tool: no status change
+	// through MCP.
+	if e, ok := msgs[7]["error"].(map[string]any); !ok || e["code"].(float64) != -32602 {
+		t.Errorf("status as a tool %v", msgs[7])
+	}
+	// An unknown protocol version gets the newest version of the server.
+	msgs = mcpRun(t, s, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`)
+	if v := msgs[0]["result"].(map[string]any)["protocolVersion"]; v != mcpVersions[0] {
+		t.Errorf("version %v", v)
+	}
+}
+
+func TestMCPCommand(t *testing.T) {
+	f := newFakeConsole(t)
+	var out bytes.Buffer
+	if code, err := run(context.Background(), []string{"mcp", "--print-schema"}, &out); err != nil || code != 0 {
+		t.Fatalf("schema: %d %v", code, err)
+	}
+	var schema struct {
+		APIVersion string `json:"api_version"`
+		Tools      []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &schema); err != nil || schema.APIVersion != "v1" || len(schema.Tools) != 5 {
+		t.Fatalf("schema %v: %s", err, out.String())
+	}
+	oldIn := mcpStdin
+	t.Cleanup(func() { mcpStdin = oldIn })
+	mcpStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_findings","arguments":{}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"propose_change","arguments":{}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_finding","arguments":{"id":"f-ba9876543210"}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query_jobs","arguments":{"repo":"acme/secret"}}}` + "\n")
+	out.Reset()
+	auditFile := t.TempDir() + "/audit.jsonl"
+	if code, err := run(context.Background(), []string{"mcp", "--project", "p1", "--scope", "read", "--exclude", "acme/secret", "--audit", auditFile}, &out); err != nil || code != 0 {
+		t.Fatalf("mcp: %d %v", code, err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[0], "rightsize") || strings.Contains(lines[0], "acme/secret") || !strings.Contains(lines[0], `\"total\":1`) {
+		t.Errorf("list:\n%s", out.String())
+	}
+	if len(lines) == 4 && (!strings.Contains(lines[1], `"isError":true`) || !strings.Contains(lines[1], "denied")) {
+		t.Errorf("propose with scope read:\n%s", lines[1])
+	}
+	if len(lines) == 4 && (!strings.Contains(lines[2], `"isError":true`) || !strings.Contains(lines[2], "not_found")) {
+		t.Errorf("finding of an excluded repository:\n%s", lines[2])
+	}
+	if len(lines) == 4 && (!strings.Contains(lines[3], `"isError":true`) || !strings.Contains(lines[3], "excluded")) {
+		t.Errorf("jobs of an excluded repository:\n%s", lines[3])
+	}
+	// The scope and the exclude list stop calls in the CLI: the console
+	// got only the list and the get.
+	if strings.Join(f.calls, ",") != "list_findings,get_finding" {
+		t.Errorf("console calls %v", f.calls)
+	}
+	b, err := os.ReadFile(auditFile)
+	if err != nil || strings.Count(string(b), `"event":"optimizer.tool_call"`) != 4 || !strings.Contains(string(b), `"reason":"denied"`) {
+		t.Errorf("audit %v:\n%s", err, b)
+	}
+	if code, _ := run(context.Background(), []string{"mcp", "--project", "p1", "--scope", "admin"}, &out); code != 2 {
+		t.Errorf("bad scope: %d", code)
+	}
+}

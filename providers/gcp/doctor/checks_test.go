@@ -1,0 +1,549 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package doctor
+
+import (
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jobvm/cli/provider"
+)
+
+func TestHealthyInstallPasses(t *testing.T) {
+	srv := statusServer(t, 200)
+	c := checker(t, healthy(srv.URL), srv, nil)
+	for _, ch := range c.Checks() {
+		r := ch.Run(context.Background())
+		if ch.ID == "gcp.capacity-advice" && r.Status == provider.Skip {
+			continue // the healthy install has no capacity advice setting (advice_test.go)
+		}
+		if ch.ID == "gcp.project-records" && r.Status == provider.Skip {
+			continue // the healthy install has no project_records setting (projectrecords_test.go)
+		}
+		if ch.ID == "gcp.worker-pools" && r.Status == provider.Skip {
+			continue // the healthy install has no worker pool
+		}
+		if ch.ID == "gcp.provisioning" && r.Status == provider.Skip {
+			continue // the healthy install has no state bucket (provisioning_test.go has the state)
+		}
+		if ch.ID == "gcp.pool-advisor" && r.Status == provider.Skip {
+			continue // the healthy install has no state bucket (pooladvisor_test.go has the advice)
+		}
+		if ch.ID == "gcp.cost-accuracy" && r.Status == provider.Skip {
+			continue // the healthy install has no billing view (costaccuracy_test.go)
+		}
+		if ch.ID == "gcp.state-lifecycle" && r.Status == provider.Skip {
+			continue // the healthy install has no state bucket (statelifecycle_test.go)
+		}
+		if ch.ID == "gcp.insights-coverage" && r.Status == provider.Skip {
+			continue // the healthy install has no insights dataset (insights_test.go)
+		}
+		if (ch.ID == "gcp.job-usage" || ch.ID == "gcp.license" || ch.ID == "gcp.quota-headroom") && r.Status == provider.Warn && strings.Contains(r.Reason, "no JOBVM_STATE_BUCKET") {
+			continue // the healthy install has no state bucket (usage_test.go has the state)
+		}
+		if r.Status != provider.Pass {
+			t.Errorf("%s: %s %s %v", ch.ID, r.Status, r.Reason, r.Details)
+		}
+	}
+}
+
+func TestAPIs(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", usageAPI+"projects/p1/services", map[string]any{"services": []any{map[string]any{"config": map[string]any{"name": "compute.googleapis.com"}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.apis"), provider.Fail, "cloudtasks.googleapis.com")
+	f.set("GET", usageAPI+"projects/p1/services", &HTTPError{Code: 403, Msg: "denied"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.apis"), provider.Skip, "no permission")
+}
+
+func TestRun(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", runAPI+"projects/p1/locations/us-central1/services/jobvm-controller", &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.run"), provider.Fail, "not found")
+
+	f = healthy(srv.URL)
+	f.set("GET", runAPI+"projects/p1/locations/us-central1/services/jobvm-controller", map[string]any{
+		"uri": "https://other", "urls": []string{"https://other"},
+		"terminalCondition": map[string]any{"state": "CONDITION_FAILED", "message": "image not found"},
+		"template":          map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"name": "JOBVM_SERVICE_URL", "value": "https://wrong"}}}}},
+	})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.run")
+	want(t, r, provider.Fail, "image not found")
+	want(t, r, provider.Fail, "missing env")
+	want(t, r, provider.Fail, "not a URL of the service")
+	want(t, r, provider.Fail, "any GitHub owner")
+}
+
+func TestRunPublicRepos(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL, map[string]any{"name": "JOBVM_ALLOWED_PUBLIC_REPOS", "value": ""})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.run"), provider.Pass, "")
+	f = healthy(srv.URL, map[string]any{"name": "JOBVM_ALLOWED_PUBLIC_REPOS", "value": "acme/oss"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.run"), provider.Warn, "acme/oss")
+}
+
+func TestRunStatus(t *testing.T) {
+	srv := statusServer(t, 503)
+	want(t, runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.run-status"), provider.Fail, "HTTP 503")
+	srv2 := statusServer(t, 200)
+	want(t, runCheck(t, checker(t, healthy(srv2.URL), srv2, nil), "gcp.run-status"), provider.Pass, "HTTP 200")
+}
+
+// TestServiceAccountsNarrowCompute: with narrow_compute_iam, the two
+// custom roles replace roles/compute.instanceAdmin.v1. The named role
+// counts only with a condition.
+func TestServiceAccountsNarrowCompute(t *testing.T) {
+	srv := statusServer(t, 200)
+	policy := func(named map[string]any) map[string]any {
+		return map[string]any{"bindings": []any{
+			map[string]any{"role": "projects/p1/roles/jobvm_controller_compute", "members": []string{"serviceAccount:" + ctlSA}},
+			named,
+			map[string]any{"role": "roles/cloudtasks.enqueuer", "members": []string{"serviceAccount:" + ctlSA}},
+			map[string]any{"role": "roles/logging.logWriter", "members": []string{"serviceAccount:" + ctlSA, "serviceAccount:" + runSA}},
+		}}
+	}
+	f := healthy(srv.URL)
+	f.set("POST", crmAPI+"projects/p1:getIamPolicy", policy(map[string]any{
+		"role": "projects/p1/roles/jobvm_controller_compute_named", "members": []string{"serviceAccount:" + ctlSA},
+		"condition": map[string]any{"title": "jobvm resources"}}))
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.sa-controller"), provider.Pass, "narrow Compute IAM")
+
+	f = healthy(srv.URL)
+	f.set("POST", crmAPI+"projects/p1:getIamPolicy", policy(map[string]any{
+		"role": "projects/p1/roles/jobvm_controller_compute_named", "members": []string{"serviceAccount:" + ctlSA}}))
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.sa-controller")
+	want(t, r, provider.Fail, "roles/compute.instanceAdmin.v1")
+	want(t, r, provider.Fail, "only one of the custom roles")
+}
+
+func TestServiceAccounts(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("POST", crmAPI+"projects/p1:getIamPolicy", map[string]any{"bindings": []any{
+		map[string]any{"role": "roles/logging.logWriter", "members": []string{"serviceAccount:" + ctlSA, "serviceAccount:" + runSA}},
+		map[string]any{"role": "roles/editor", "members": []string{"serviceAccount:" + runSA}},
+	}})
+	f.set("POST", iamAPI+"projects/p1/serviceAccounts/"+runSA+":getIamPolicy", map[string]any{})
+	c := checker(t, f, srv, nil)
+	r := runCheck(t, c, "gcp.sa-controller")
+	want(t, r, provider.Fail, "roles/compute.instanceAdmin.v1")
+	want(t, r, provider.Fail, "no serviceAccountUser on "+runSA)
+	want(t, runCheck(t, c, "gcp.sa-runner"), provider.Fail, "roles/editor")
+
+	f = healthy(srv.URL)
+	f.set("GET", iamAPI+"projects/p1/serviceAccounts/"+runSA, &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.sa-runner"), provider.Fail, "not found")
+	f.set("GET", iamAPI+"projects/p1/serviceAccounts/"+ctlSA, map[string]any{"email": ctlSA, "disabled": true})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.sa-controller"), provider.Fail, "disabled")
+}
+
+func TestTasks(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", tasksAPI+queue, map[string]any{"state": "PAUSED"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks"), provider.Fail, "PAUSED")
+
+	f = healthy(srv.URL)
+	f.set("POST", crmAPI+"projects/p1:getIamPolicy", map[string]any{})
+	f.set("POST", tasksAPI+queue+":getIamPolicy", map[string]any{})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks"), provider.Fail, "cannot enqueue")
+	// A queue-level grant is enough.
+	f.set("POST", tasksAPI+queue+":getIamPolicy", map[string]any{"bindings": []any{
+		map[string]any{"role": "roles/cloudtasks.enqueuer", "members": []string{"serviceAccount:" + ctlSA}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks"), provider.Pass, "can enqueue")
+
+	f = healthy(srv.URL)
+	f.set("GET", tasksAPI+queue+"/tasks", map[string]any{"tasks": []any{map[string]any{
+		"name": queue + "/tasks/launch-7-a1", "createTime": ts(time.Hour), "dispatchCount": 5,
+		"lastAttempt": map[string]any{"responseStatus": map[string]any{"code": 13, "message": "HTTP 500"}}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks"), provider.Warn, "launch-7-a1: 5 tries")
+}
+
+// TestTasksCompletion: the completion queues (Cause C,
+// docs/research/cleanup-delay-2026-11-28.md).
+func TestTasksCompletion(t *testing.T) {
+	srv := statusServer(t, 200)
+	want(t, runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.tasks-completion"), provider.Pass, "1 completion queues RUNNING")
+
+	// An older Terraform module: no env var, the fallback to the launch queues.
+	f := healthy(srv.URL, map[string]any{"name": "JOBVM_TASKS_COMPLETION_QUEUE", "value": ""})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Warn, "use the launch queues")
+
+	f = healthy(srv.URL)
+	f.set("GET", tasksAPI+doneQueue, &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Fail, "jobvm-tasks-done not found")
+
+	f = healthy(srv.URL)
+	f.set("GET", tasksAPI+doneQueue, map[string]any{"state": "PAUSED"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Fail, "PAUSED")
+
+	f = healthy(srv.URL)
+	f.set("POST", crmAPI+"projects/p1:getIamPolicy", map[string]any{})
+	f.set("POST", tasksAPI+doneQueue+":getIamPolicy", map[string]any{})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Fail, "cannot enqueue")
+	f.set("POST", tasksAPI+doneQueue+":getIamPolicy", map[string]any{"bindings": []any{
+		map[string]any{"role": "roles/cloudtasks.enqueuer", "members": []string{"serviceAccount:" + ctlSA}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Pass, "can enqueue")
+
+	f = healthy(srv.URL)
+	f.set("GET", tasksAPI+doneQueue+"/tasks", map[string]any{"tasks": []any{map[string]any{
+		"name": doneQueue + "/tasks/cleanup-7", "createTime": ts(time.Hour), "dispatchCount": 4}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks-completion"), provider.Warn, "1 retried 3+ times")
+}
+
+func TestSecrets(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", secretsAPI+"projects/p1/secrets/jobvm-github-token/versions", map[string]any{})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.secrets"), provider.Fail, "jobvm-github-token has no enabled version")
+	f = healthy(srv.URL)
+	f.set("POST", secretsAPI+"projects/p1/secrets/jobvm-webhook-secret:getIamPolicy", map[string]any{})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.secrets"), provider.Fail, "controller cannot read it")
+	f.set("GET", secretsAPI+"projects/p1/secrets/jobvm-webhook-secret/versions", &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.secrets"), provider.Fail, "not found")
+}
+
+func TestCredential(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	enc := func(s string) map[string]any {
+		return map[string]any{"payload": map[string]any{"data": base64.StdEncoding.EncodeToString([]byte(s))}}
+	}
+	f.set("GET", secretsAPI+"projects/p1/secrets/jobvm-github-token/versions/latest:access", enc("ghp_x\n"))
+	c := checker(t, f, srv, nil)
+	cred, err := c.F.Credential(context.Background(), f)
+	if err != nil || cred.Kind != "token" || cred.Token != "ghp_x" {
+		t.Fatalf("token: %+v %v", cred.Kind, err)
+	}
+	// Manifest mode with the empty "{}" config: no credential yet.
+	delete(c.F.Secrets, "GITHUB_TOKEN")
+	c.F.Secrets["JOBVM_GITHUB_APP"] = SecretRef{Secret: "jobvm-github-app", Version: "latest"}
+	f.set("GET", secretsAPI+"projects/p1/secrets/jobvm-github-app/versions/latest:access", enc("{}"))
+	cred, err = c.F.Credential(context.Background(), f)
+	if err != nil || cred.Kind != "none" || !strings.Contains(cred.Source, "setup not done") {
+		t.Fatalf("empty app: %+v %v", cred.Source, err)
+	}
+	f.set("GET", secretsAPI+"projects/p1/secrets/jobvm-github-app/versions/latest:access", enc(`{"app_id":5,"private_key":"PEM"}`))
+	cred, _ = c.F.Credential(context.Background(), f)
+	if cred.Kind != "app" || cred.AppID != 5 {
+		t.Fatalf("app: %+v", cred.Kind)
+	}
+}
+
+func TestSubnet(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+sub, map[string]any{"name": "jobvm-runners", "network": net, "privateIpGoogleAccess": false})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.subnet"), provider.Warn, "no Private Google Access")
+	f.set("GET", computeAPI+sub, &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.subnet"), provider.Fail, "not found")
+}
+
+// TestEgressNATTimeWait: the answers have the fields of a routers.list
+// read (tcpTimeWaitTimeoutSec, effectiveTcpTimeWaitTimeoutSec). A gateway
+// that Terraform made without the value has 120 s (provider default).
+func TestEgressNATTimeWait(t *testing.T) {
+	srv := statusServer(t, 200)
+	routers := computeAPI + "projects/p1/regions/us-central1/routers"
+	gw := func(extra map[string]any) map[string]any {
+		n := map[string]any{"name": "jobvm", "sourceSubnetworkIpRangesToNat": "ALL_SUBNETWORKS_ALL_IP_RANGES",
+			"minPortsPerVm": 1024, "enableDynamicPortAllocation": false, "natIpAllocateOption": "AUTO_ONLY"}
+		for k, v := range extra {
+			n[k] = v
+		}
+		return map[string]any{"items": []any{map[string]any{"name": "jobvm", "network": net, "nats": []any{n}}}}
+	}
+
+	// The module value: PASS.
+	f := healthy(srv.URL)
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.egress")
+	want(t, r, provider.Pass, "1024 per VM, TIME_WAIT 30 s")
+	want(t, r, provider.Pass, "TCP TIME_WAIT 30 s")
+
+	// 120 s (an install that did not apply the new module): WARN, terraform apply.
+	f.set("GET", routers, gw(map[string]any{"tcpTimeWaitTimeoutSec": 120, "effectiveTcpTimeWaitTimeoutSec": 120}))
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.egress")
+	want(t, r, provider.Warn, "TCP TIME_WAIT timeout is 120 s")
+	want(t, r, provider.Warn, "more than 1024 new connections")
+	if !strings.Contains(r.Fix, "terraform apply") || !strings.Contains(r.Fix, "tcp_time_wait_timeout_sec = 30") {
+		t.Errorf("fix %q", r.Fix)
+	}
+
+	// No value in the read: WARN with the API default.
+	f.set("GET", routers, gw(nil))
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Warn, "not set (API default 120 s)")
+
+	// Only the effective value (a gateway that gcloud made): it counts.
+	f.set("GET", routers, gw(map[string]any{"effectiveTcpTimeWaitTimeoutSec": 30}))
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Pass, "TIME_WAIT 30 s")
+
+	// A shorter value than the module: PASS.
+	f.set("GET", routers, gw(map[string]any{"tcpTimeWaitTimeoutSec": 20}))
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Pass, "TIME_WAIT 20 s")
+
+	// Dynamic ports and 120 s: both problems in one WARN.
+	f.set("GET", routers, gw(map[string]any{"enableDynamicPortAllocation": true, "tcpTimeWaitTimeoutSec": 120}))
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.egress")
+	want(t, r, provider.Warn, "dynamic ports")
+	want(t, r, provider.Warn, "TIME_WAIT timeout is 120 s")
+
+	// egress = existing (the NAT of the user): the fix is a gcloud command, not terraform apply.
+	f.set("GET", routers, gw(map[string]any{"tcpTimeWaitTimeoutSec": 120}))
+	c := checker(t, f, srv, nil)
+	c.F.Env["JOBVM_EGRESS"] = "existing"
+	r = runCheck(t, c, "gcp.egress")
+	want(t, r, provider.Warn, "TIME_WAIT timeout is 120 s")
+	if !strings.Contains(r.Fix, "--tcp-time-wait-timeout=30s") || strings.Contains(r.Fix, "terraform") {
+		t.Errorf("fix %q", r.Fix)
+	}
+}
+
+func TestEgressNAT(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/regions/us-central1/routers", map[string]any{"items": []any{map[string]any{
+		"name": "r", "network": net, "nats": []any{map[string]any{"name": "n",
+			"sourceSubnetworkIpRangesToNat": "LIST_OF_SUBNETWORKS", "subnetworks": []any{map[string]any{"name": "https://www.googleapis.com/compute/v1/" + sub}},
+			"enableDynamicPortAllocation": true}}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Warn, "dynamic ports")
+	f.set("GET", computeAPI+"projects/p1/regions/us-central1/routers", map[string]any{"items": []any{map[string]any{
+		"name": "r", "network": net, "nats": []any{map[string]any{"name": "n", "sourceSubnetworkIpRangesToNat": "ALL_SUBNETWORKS_ALL_IP_RANGES"}}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Warn, "64 ports")
+	f.set("GET", computeAPI+"projects/p1/regions/us-central1/routers", map[string]any{})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.egress"), provider.Fail, "no Cloud NAT")
+	c := checker(t, f, srv, nil)
+	c.F.Env["JOBVM_EXTERNAL_IP"] = "true"
+	want(t, runCheck(t, c, "gcp.egress"), provider.Pass, "external IP")
+}
+
+func TestEgressProxy(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
+		"zones/us-central1-a": map[string]any{"instances": []any{map[string]any{
+			"name": "proxy", "zone": "zones/us-central1-a", "status": "RUNNING", "tags": map[string]any{"items": []string{"proxy"}},
+			"networkInterfaces": []any{map[string]any{"networkIP": "10.64.0.2", "network": net}}}}}}})
+	proxyEnv := func() *Checker {
+		c := checker(t, f, srv, nil)
+		c.F.Env["JOBVM_HTTP_PROXY"] = "http://10.64.0.2:3128"
+		return c
+	}
+	want(t, runCheck(t, proxyEnv(), "gcp.egress"), provider.Fail, "no firewall rule")
+	f.set("GET", computeAPI+"projects/p1/global/firewalls", map[string]any{"items": []any{map[string]any{
+		"name": "proxy-in", "network": net, "direction": "INGRESS", "sourceRanges": []string{"10.64.0.0/16"},
+		"targetTags": []string{"proxy"}, "allowed": []any{map[string]any{"IPProtocol": "tcp", "ports": []string{"3000-4000"}}}}}})
+	want(t, runCheck(t, proxyEnv(), "gcp.egress"), provider.Pass, "rule proxy-in")
+	c := proxyEnv()
+	c.F.Env["JOBVM_HTTP_PROXY"] = "http://10.64.0.9:3128"
+	want(t, runCheck(t, c, "gcp.egress"), provider.Warn, "not a VM")
+	c.F.Env["JOBVM_HTTP_PROXY"] = "::bad"
+	want(t, runCheck(t, c, "gcp.egress"), provider.Fail, "not valid")
+	// Proxy egress without Private Google Access is a failure.
+	f.set("GET", computeAPI+sub, map[string]any{"name": "jobvm-runners", "network": net, "privateIpGoogleAccess": false})
+	want(t, runCheck(t, proxyEnv(), "gcp.subnet"), provider.Fail, "proxy egress")
+}
+
+func TestFirewall(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/global/firewalls", map[string]any{"items": []any{
+		map[string]any{"name": "allow-ssh", "network": net, "direction": "INGRESS", "sourceRanges": []string{"0.0.0.0/0"},
+			"allowed": []any{map[string]any{"IPProtocol": "tcp", "ports": []string{"22"}}}},
+		map[string]any{"name": "other-tag", "network": net, "direction": "INGRESS", "sourceRanges": []string{"0.0.0.0/0"},
+			"targetTags": []string{"web"}, "allowed": []any{map[string]any{"IPProtocol": "tcp"}}},
+		map[string]any{"name": "other-net", "network": "x/global/networks/y", "direction": "INGRESS", "sourceRanges": []string{"0.0.0.0/0"},
+			"allowed": []any{map[string]any{"IPProtocol": "all"}}},
+	}})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.firewall")
+	want(t, r, provider.Fail, "allow-ssh: allows tcp:22")
+	if strings.Contains(strings.Join(r.Details, " "), "other-") {
+		t.Errorf("rules for other tags or networks reported: %v", r.Details)
+	}
+	f.set("GET", computeAPI+"projects/p1/global/firewalls", map[string]any{"items": []any{
+		map[string]any{"name": "deny-out", "network": net, "direction": "EGRESS", "destinationRanges": []string{"0.0.0.0/0"},
+			"denied": []any{map[string]any{"IPProtocol": "all"}}, "priority": 1000}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.firewall"), provider.Warn, "deny-out")
+}
+
+func TestImages(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/global/images/family/a", map[string]any{"name": "a-1", "status": "READY", "architecture": "X86_64", "creationTimestamp": ts(time.Hour)})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.images"), provider.Fail, "wrong arch")
+	f = healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/global/images/family/x", map[string]any{"name": "x-1", "status": "READY", "architecture": "X86_64", "creationTimestamp": ts(60 * 24 * time.Hour)})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.images"), provider.Warn, "older than")
+	f.set("GET", computeAPI+"projects/p1/global/images/family/x", &HTTPError{Code: 404, Msg: "family not found"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.images"), provider.Fail, "family not found")
+}
+
+func TestCache(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", storageAPI+"b/cb", map[string]any{"iamConfiguration": map[string]any{"publicAccessPrevention": "inherited"}})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.cache")
+	want(t, r, provider.Fail, "public access prevention")
+	f.set("GET", storageAPI+"b/cb", map[string]any{"iamConfiguration": map[string]any{"publicAccessPrevention": "enforced"}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.cache"), provider.Warn, "no age rule")
+	// Expiry by last access: a daysSinceCustomTime rule and the age cap.
+	f.set("GET", storageAPI+"b/cb", map[string]any{"iamConfiguration": map[string]any{"publicAccessPrevention": "enforced"},
+		"lifecycle": map[string]any{"rule": []any{
+			map[string]any{"action": map[string]any{"type": "Delete"}, "condition": map[string]any{"age": 1, "matchesPrefix": []string{"actions-cache/_uploads/"}}},
+			map[string]any{"action": map[string]any{"type": "Delete"}, "condition": map[string]any{"daysSinceCustomTime": 7}},
+			map[string]any{"action": map[string]any{"type": "Delete"}, "condition": map[string]any{"age": 30}},
+		}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.cache"), provider.Pass, "7d after the last access, all after 30d")
+	f = healthy(srv.URL)
+	f.set("GET", storageAPI+"b/ab/o/jobvm-cache%2F0.1.0%2Fjobvm-cache-arm64.tar.gz", &HTTPError{Code: 404})
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.cache")
+	want(t, r, provider.Warn, "bundle arm64: missing")
+	// No release_base_url: no copy, so the fix is the manual upload only.
+	if !strings.HasPrefix(r.Fix, "cache/build-bundle.sh out gs://ab/jobvm-cache/0.1.0") || strings.Contains(r.Fix, "copies") {
+		t.Errorf("fix without release_base_url: %q", r.Fix)
+	}
+	// With release_base_url: the copy comes first, the upload is the fallback.
+	f = healthy(srv.URL, map[string]any{"name": "JOBVM_RELEASE_BASE_URL", "value": "https://rel.example/r"})
+	f.set("GET", storageAPI+"b/ab/o/jobvm-cache%2F0.1.0%2Fjobvm-cache-arm64.tar.gz", &HTTPError{Code: 404})
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.cache")
+	want(t, r, provider.Warn, "bundle arm64: missing")
+	copyAt := strings.Index(r.Fix, "copies the bundles of its version from https://rel.example/r")
+	upAt := strings.Index(r.Fix, "cache/build-bundle.sh out gs://ab/jobvm-cache/0.1.0")
+	if copyAt < 0 || upAt < copyAt || !strings.Contains(r.Fix, "first job") {
+		t.Errorf("fix with release_base_url: %q", r.Fix)
+	}
+	c := checker(t, f, srv, nil)
+	delete(c.F.Env, "JOBVM_CACHE_BUCKET")
+	want(t, runCheck(t, c, "gcp.cache"), provider.Skip, "cache is off")
+}
+
+func vm(name, status string, age time.Duration, subnet string) map[string]any {
+	return map[string]any{"name": name, "zone": "https://x/zones/us-central1-a", "status": status,
+		"creationTimestamp": ts(age), "machineType": "zones/us-central1-a/machineTypes/n2d-standard-2",
+		"labels":            map[string]string{"jobvm": "runner", "jobvm-owner": "acme", "jobvm-repo": "app", "jobvm-workflow": "ci"},
+		"scheduling":        map[string]any{"provisioningModel": "SPOT"},
+		"networkInterfaces": []any{map[string]any{"subnetwork": "https://www.googleapis.com/compute/v1/" + subnet}}}
+}
+
+func TestVMs(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	other := "projects/p1/regions/us-central1/subnetworks/other"
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
+		"zones/us-central1-a": map[string]any{"instances": []any{
+			vm("jobvm-1", "RUNNING", 10*time.Minute, sub),
+			vm("jobvm-2", "TERMINATED", time.Hour, sub),
+			vm("jobvm-3", "TERMINATED", time.Hour, other),
+		}}}})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.vms")
+	want(t, r, provider.Warn, "jobvm-2: powered off")
+	want(t, r, provider.Warn, "1 runners in other subnets")
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
+		"zones/us-central1-a": map[string]any{"instances": []any{vm("jobvm-4", "RUNNING", 9*time.Hour, sub)}}}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.vms"), provider.Fail, "older than max-hours")
+
+	rs, err := ListRunners(context.Background(), f, proj, reg)
+	if err != nil || len(rs) != 1 || rs[0].Repo != "app" || !rs[0].Spot || rs[0].MachineType != "n2d-standard-2" {
+		t.Fatalf("ListRunners: %+v %v", rs, err)
+	}
+}
+
+func TestJanitor(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	u := schedulerAPI + "projects/p1/locations/us-central1/jobs/jobvm-janitor"
+	f.set("GET", u, map[string]any{"state": "ENABLED", "lastAttemptTime": ts(time.Minute), "status": map[string]any{"code": 5},
+		"httpTarget": map[string]any{"uri": srv.URL + "/tasks/janitor"}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.janitor"), provider.Fail, "NOT_FOUND")
+	f.set("GET", u, map[string]any{"state": "ENABLED", "lastAttemptTime": ts(2 * time.Hour), "httpTarget": map[string]any{"uri": srv.URL + "/tasks/janitor"}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.janitor"), provider.Warn, "last ran")
+	f.set("GET", u, map[string]any{"state": "PAUSED"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.janitor"), provider.Fail, "PAUSED")
+	f.set("GET", u, map[string]any{"state": "ENABLED", "lastAttemptTime": ts(time.Minute), "httpTarget": map[string]any{"uri": "https://old/tasks/janitor"}})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.janitor"), provider.Fail, "janitor calls https://old")
+	f.set("GET", u, &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.janitor"), provider.Fail, "not found")
+}
+
+func TestErrors(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	var es []any
+	for i := range 6 {
+		es = append(es, map[string]any{"timestamp": ts(time.Duration(i) * time.Minute), "severity": "ERROR",
+			"jsonPayload": map[string]any{"message": "task: failure", "err": "launch job 1234567" + string(rune('0'+i)) + ": boom"}})
+	}
+	es = append(es,
+		map[string]any{"timestamp": ts(3 * time.Hour), "severity": "WARNING", "jsonPayload": map[string]any{"message": "no capacity, try next",
+			"err": `launcher: no capacity: googleapi: Error 403: FORBIDDEN: errors:{code:"QUOTA_EXCEEDED" message:"Quota 'N2D_CPUS' exceeded.  Limit: 16.0 in region us-central1."}`}},
+		map[string]any{"timestamp": ts(2 * time.Hour), "severity": "ERROR", "httpRequest": map[string]any{"status": 500, "requestUrl": "https://x/tasks/launch"}})
+	f.set("POST", loggingAPI+"entries:list", map[string]any{"entries": es})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.errors")
+	want(t, r, provider.Fail, "6 errors in 1h, 7 in 24h, 1 warnings")
+	want(t, r, provider.Fail, "6x (1h: 6) E task: failure: launch job N: boom")
+	want(t, r, provider.Fail, "Quota 'N2D_CPUS' exceeded")
+	want(t, r, provider.Fail, "HTTP 500 /tasks/launch")
+}
+
+func TestTerraform(t *testing.T) {
+	srv := statusServer(t, 200)
+	dir := t.TempDir()
+	state := `{"outputs":{
+	  "webhook_url":{"value":"` + srv.URL + `/webhook","type":"string"},
+	  "cache_bucket":{"value":"other-bucket","type":"string"},
+	  "setup_url":{"value":"https://x/setup?token=SECRET","type":"string","sensitive":true}}}`
+	if err := os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := healthy(srv.URL)
+	fx := Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
+	if _, ok := fx.TFOutputs["setup_url"]; ok {
+		t.Fatal("a sensitive output was read")
+	}
+	c := &Checker{API: f, F: fx, HTTP: srv.Client(), Now: func() time.Time { return now }}
+	want(t, runCheck(t, c, "gcp.terraform"), provider.Fail, "cache_bucket: state other-bucket, live cb")
+	os.WriteFile(filepath.Join(dir, ".terraform.tfstate.lock.info"), []byte("{}"), 0o600)
+	os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte(`{"outputs":{}}`), 0o600)
+	fx = Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
+	c.F = fx
+	want(t, runCheck(t, c, "gcp.terraform"), provider.Warn, "locked")
+}
+
+func TestDoctorDiscover(t *testing.T) {
+	srv := statusServer(t, 200)
+	d := &Doctor{API: healthy(srv.URL), HTTP: srv.Client(), Now: func() time.Time { return now }}
+	inst, checks, err := d.Discover(context.Background(), provider.DoctorOptions{Project: proj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ControllerURL != srv.URL || inst.RunnerScope != "repo" || len(inst.Owners) != 1 || len(checks) < 16 {
+		t.Fatalf("install %+v, %d checks", inst, len(checks))
+	}
+	if _, _, err := d.Discover(context.Background(), provider.DoctorOptions{}); err == nil {
+		t.Fatal("no project: want an error")
+	}
+	if _, err := provider.NewDoctor("gcp"); err != nil {
+		t.Fatal("gcp doctor is not registered")
+	}
+}
+
+func TestSerialAndFind(t *testing.T) {
+	f := newFake()
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
+		"zones/us-central1-b": map[string]any{"instances": []any{vm("jobvm-9", "RUNNING", time.Minute, sub)}}}})
+	f.set("GET", computeAPI+"projects/p1/zones/us-central1-a/instances/jobvm-9/serialPort", map[string]any{"contents": "a\nb\n"})
+	zone, err := FindVM(context.Background(), f, proj, reg, "jobvm-9")
+	if err != nil || zone != "us-central1-a" {
+		t.Fatalf("FindVM: %q %v", zone, err)
+	}
+	out, err := SerialOutput(context.Background(), f, proj, zone, "jobvm-9")
+	if err != nil || out != "a\nb\n" {
+		t.Fatalf("SerialOutput: %q %v", out, err)
+	}
+}

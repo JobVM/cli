@@ -1,0 +1,32 @@
+# JobVM controller for a home lab. Written by jobvm init.
+#
+#   docker build -t jobvm-controller:homelab controller/   # in the JobVM source
+#   INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
+#
+# The key and token files are mounted read-only. See https://jobvm.dev/docs/homelab.
+
+services:
+  controller:
+    image: jobvm-controller:homelab
+    restart: unless-stopped
+    env_file: jobvm.env
+    environment:
+      JOBVM_LISTEN: 0.0.0.0:8080
+      JOBVM_INCUS_SOCKET: /var/lib/incus/unix.socket
+      JOBVM_JOURNAL: /home/nonroot/tasks.jsonl
+    group_add:
+      - "${INCUS_ADMIN_GID:?set INCUS_ADMIN_GID to the gid of the incus-admin group}"
+    volumes:
+      - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket
+      - /etc/jobvm:/etc/jobvm:ro
+      - jobvm-state:/home/nonroot
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  jobvm-state:

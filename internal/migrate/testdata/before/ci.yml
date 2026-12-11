@@ -1,0 +1,37 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest # the standard runner
+    steps:
+      - uses: actions/checkout@v6
+  test:
+    runs-on: "ubuntu-22.04"
+    steps:
+      - run: |
+          echo "runs-on: ubuntu-latest"
+          make test
+  arm:
+    runs-on: 'ubuntu-24.04-arm'
+    steps:
+      - run: make arm
+  matrix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: make
+  mac:
+    runs-on: macos-14
+    steps:
+      - run: make mac
+  big:
+    runs-on: ubuntu-latest-16-cores
+    steps:
+      - run: make big
+  done:
+    runs-on: jobvm/cpu=4
+    steps:
+      - run: true

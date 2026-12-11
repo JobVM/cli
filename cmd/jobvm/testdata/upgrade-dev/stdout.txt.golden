@@ -1,0 +1,47 @@
+jobvm upgrade: jobvm on p1/us-central1, 0.1.0 -> 0.2.0
+
+Installed parts:
+  controller        0.1.0
+  module            0.1.0
+  cache bundle      0.1.0
+  collector bundle  0.1.0
+  image             us-central1-docker.pkg.dev/p1/jobvm/controller:0.1.0
+
+Release notes:
+
+  ## 0.2.0 2026-12-10
+    ### Added
+    
+    - Feature B.
+
+  The release of 0.2.0: https://github.com/jobvm/cli/releases/tag/v0.2.0
+  All versions: https://jobvm.dev/releases
+
+Checks:
+  OK    upgrade 0.1.0 to 0.2.0
+  WARN  a change of the minor (0.x) version: it can contain changes that are not compatible
+  BLOCK cache bundle x64 of 0.2.0 is not in the bucket (gs://art/jobvm-cache/0.2.0/jobvm-cache-x64.tar.gz); upload it before the controller (step 1)
+  BLOCK cache bundle arm64 of 0.2.0 is not in the bucket (gs://art/jobvm-cache/0.2.0/jobvm-cache-arm64.tar.gz); upload it before the controller (step 1)
+  BLOCK collector bundle x64 of 0.2.0 is not in the bucket (gs://art/jobvm-otelcol/0.2.0/jobvm-otelcol-x64.tar.gz); upload it before the controller (step 1)
+  BLOCK collector bundle arm64 of 0.2.0 is not in the bucket (gs://art/jobvm-otelcol/0.2.0/jobvm-otelcol-arm64.tar.gz); upload it before the controller (step 1)
+  OK    controller image us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0 (the CLI does not read the image; doctor gcp.versions checks the version after the apply)
+
+Steps (in this order):
+1. Upload the bundles of 0.2.0. Upload first: running VMs keep the old folder, and new VMs get the new folder only after step 3.
+   git checkout v0.2.0   # in the JobVM source
+   JOBVM_VERSION=0.2.0 cache/build-bundle.sh out gs://art/jobvm-cache/0.2.0
+   JOBVM_VERSION=0.2.0 otelcol/build.sh out gs://art/jobvm-otelcol/0.2.0
+2. Build and push the controller image (in the JobVM source):
+   docker build --build-arg JOBVM_VERSION=0.2.0 -t us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0 controller/ && docker push us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0
+3. Update the Terraform root and apply it:
+   in the module block: source ...?ref=v0.2.0, controller_image = "us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0", jobvm_version = "0.2.0"
+   terraform -chdir=DIR init -upgrade && terraform -chdir=DIR plan -out tfplan
+   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths). Then:
+   terraform -chdir=DIR apply tfplan
+4. Verify:
+   jobvm doctor --project p1 --region us-central1 --stage deployed --only gcp.versions,gcp.cache,gcp.run
+   jobvm doctor --project p1 --region us-central1
+   Run one job, then: jobvm logs --project p1 --region us-central1 --full <job-id>
+Rollback: jobvm upgrade --project p1 --region us-central1 --to 0.1.0 --allow-downgrade. Keep the bundle folders of 0.1.0 in the bucket until you do not need a rollback.
+
+BLOCKED: fix the BLOCK items first. Nothing was changed.

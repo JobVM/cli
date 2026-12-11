@@ -1,0 +1,17 @@
+jobvm init: wrote DIR for homelab
+Preview: the home-lab provider is built and unit-tested, but it has not run on a real Incus host yet (https://jobvm.dev/docs/homelab).
+  DIR/jobvm.env
+  DIR/docker-compose.yml
+  DIR/.gitignore
+
+Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set JOBVM_VENDOR_TELEMETRY=false in jobvm.env. See https://jobvm.dev/docs/telemetry.
+
+Next steps:
+1. Review DIR/jobvm.env. Keep it mode 0600. Turn knobs on by removing the "# " in front.
+2. Create the GitHub App by hand (https://jobvm.dev/docs/homelab, step 4) and save its key as /etc/jobvm/github-app.pem. Never paste the key into chat.
+3. Build the runner image on the Incus host: images/incus/build-incus.sh
+4. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage preflight
+5. Start the controller: cd DIR && docker compose up -d (or the systemd unit in deploy/homelab)
+6. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage deployed
+7. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage github --repo acme/REPO
+8. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage first-job --repo acme/REPO

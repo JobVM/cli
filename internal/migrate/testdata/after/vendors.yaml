@@ -1,0 +1,39 @@
+name: vendors
+on: push
+jobs:
+  blacksmith:
+    runs-on: jobvm/cpu=4
+    steps:
+      - run: make
+  runson:
+    runs-on: jobvm/runner=2cpu-linux-x64
+    steps:
+      - run: make
+  runson-array:
+    runs-on: jobvm/cpu=4/ram=16
+    steps:
+      - run: make
+  block:
+    runs-on:
+      # the vendor label
+      - jobvm/arch=arm64/cpu=8 # 8 vCPU
+    steps:
+      - run: make
+  group:
+    runs-on:
+      group: big-runners
+      labels: [ubuntu-latest]
+    steps:
+      - run: make
+  group-flow:
+    runs-on: { group: big-runners, labels: ubuntu-latest }
+    steps:
+      - run: make
+  profile:
+    runs-on: namespace-profile-linux
+    steps:
+      - run: make
+  depot:
+    runs-on: jobvm/arch=arm64/cpu=8
+    steps:
+      - run: make

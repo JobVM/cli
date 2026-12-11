@@ -1,0 +1,451 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
+	"io"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/optimizewire"
+)
+
+var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--status S] [--all] [--json] [--console-url URL]
+       jobvm optimize show ID --project P [--json]
+       jobvm optimize accept|dismiss|fixed|reopen ID --project P [--reason TEXT]
+
+  The optimizer findings (docs/optimize.md): deterministic rules over the
+  job data of the install (right-sizing, cache health, duration
+  regression, queue time, spot preemptions, idle VMs, docker and
+  compiler caches, disk pressure, egress), each with the evidence, the
+  expected saving for 30 days and a suggested change. The controller
+  runs the rules and keeps the findings. This command reads them and
+  changes their status through the console API, so the install needs
+  enable_console = true. On GCP, the CLI reads the console URL from the
+  Cloud Run service and the console token from Secret Manager
+  (secret NAME-console-token) with your Google credentials. Or set
+  --console-url and JOBVM_CONSOLE_TOKEN. JobVM changes no workflow and
+  no setting: you make the change.
+`)
+
+var mcpUsage = docsurl.Links(`usage: jobvm mcp --project P [--name jobvm] [--scope read|propose] [--exclude owner/name,...] [--audit FILE] [--console-url URL]
+       jobvm mcp --print-schema
+
+  The optimizer tool API as an MCP server on stdio (docs/optimize.md):
+  list_findings, get_finding, query_jobs, get_workflow_file and
+  propose_change. Each tool call goes to the console API of the
+  controller (enable_console = true), which runs the rules and reads the
+  workflow files with its GitHub App. propose_change only validates a
+  patch and stores it for a person to review; no tool writes to GitHub.
+  Each tool call writes the audit event optimizer.tool_call as a JSON line
+  to --audit (default: stderr).
+`)
+
+// mcpStdin is the input of jobvm mcp. Tests replace it.
+var mcpStdin io.Reader = os.Stdin
+
+// optimizeReport is the JSON output of jobvm optimize.
+type optimizeReport struct {
+	Install string `json:"install"`
+	// Total is the number of findings that match. The API returns at
+	// most optimizewire.MaxListFindings of them.
+	Total     int  `json:"total"`
+	Truncated bool `json:"truncated"`
+	// Freshness is the age of the findings (the controller runs the
+	// rules in the background). Nil: an older controller.
+	Freshness *optimizewire.Freshness `json:"freshness,omitempty"`
+	Findings  []optimizewire.Record   `json:"findings"`
+}
+
+var statusVerbs = map[string]string{"accept": optimizewire.StatusAccepted, "dismiss": optimizewire.StatusDismissed,
+	"fixed": optimizewire.StatusFixed, "reopen": optimizewire.StatusNew}
+
+// bindOld keeps the flags of the local rules run (before the console
+// API). They have no effect now; a set flag prints a note.
+func bindOld(fs *flag.FlagSet) (since *string, dry *bool) {
+	since = fs.String("since", "", "no effect: the controller sets the rules window (14 days)")
+	dry = fs.Bool("dry-run", false, "no effect: the CLI never runs the rules; the controller runs them")
+	return since, dry
+}
+
+// optimizeCmd is "jobvm optimize".
+func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	verb, id := "list", ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		verb, args = args[0], args[1:]
+		if verb != "list" {
+			if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+				fmt.Fprint(out, optimizeUsage)
+				return 2, fmt.Errorf("optimize %s: want a finding ID", verb)
+			}
+			id, args = args[0], args[1:]
+		}
+	}
+	if verb != "list" && verb != "show" && statusVerbs[verb] == "" {
+		fmt.Fprint(out, optimizeUsage)
+		return 2, fmt.Errorf("optimize: unknown command %q", verb)
+	}
+	if id != "" && !optimizewire.ValidID(id) {
+		return 2, fmt.Errorf("optimize: %q is not a finding ID (f- and 12 hex characters)", id)
+	}
+	fs := flag.NewFlagSet("optimize", flag.ContinueOnError)
+	fs.SetOutput(out)
+	fs.Usage = func() { fmt.Fprint(out, optimizeUsage); fs.PrintDefaults() }
+	var c common
+	c.bind(fs)
+	since, dry := bindOld(fs)
+	status := fs.String("status", "", "only this status: "+strings.Join(optimizewire.Statuses, ", "))
+	all := fs.Bool("all", false, "also the findings that the last run did not find (gone)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	reason := fs.String("reason", "", "the reason of a status change (stays in the findings store)")
+	consoleURL := fs.String("console-url", "", "the controller URL (default: JOBVM_CONSOLE_URL, or the Cloud Run service URL)")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if *status != "" && !slices.Contains(optimizewire.Statuses, *status) {
+		return 2, fmt.Errorf("--status: want one of %s", strings.Join(optimizewire.Statuses, ", "))
+	}
+	if c.provider == "gcp" {
+		if err := c.check(); err != nil {
+			return 2, err
+		}
+	}
+	if *since != "" || *dry {
+		fmt.Fprintln(os.Stderr, docsurl.Links("Note: --since and --dry-run have no effect: the controller runs the rules (docs/optimize.md)."))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	a, err := optimizeTarget(ctx, c, *consoleURL)
+	if err != nil {
+		return 1, err
+	}
+	switch verb {
+	case "show":
+		env, err := a.Call(ctx, "get_finding", map[string]string{"id": id})
+		if err != nil {
+			return 1, err
+		}
+		var d optimizewire.FindingDetail
+		if _, err := envelopeData(env, &d); err != nil {
+			return 1, err
+		}
+		if *asJSON {
+			return 0, writeIndented(out, d)
+		}
+		printFinding(out, &d.Record, d.Proposals)
+		return 0, nil
+	case "list":
+	default:
+		r, err := a.SetStatus(ctx, id, statusVerbs[verb], *reason)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(out, "%s: status %s.\n", r.ID, r.Status)
+		return 0, nil
+	}
+	env, err := a.Call(ctx, "list_findings", map[string]any{"status": *status, "include_inactive": *all, "limit": optimizewire.MaxListFindings})
+	if err != nil {
+		return 1, err
+	}
+	var l optimizewire.FindingList
+	rep := optimizeReport{Install: c.name}
+	if rep.Truncated, err = envelopeData(env, &l); err != nil {
+		return 1, err
+	}
+	rep.Total, rep.Findings = l.Total, l.Findings
+	var fr struct {
+		Freshness *optimizewire.Freshness `json:"freshness"`
+	}
+	if json.Unmarshal(env, &fr) == nil {
+		rep.Freshness = fr.Freshness
+	}
+	if *asJSON {
+		return 0, writeIndented(out, rep)
+	}
+	printOptimize(out, rep)
+	return 0, nil
+}
+
+func writeIndented(out io.Writer, v any) error {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func changeText(ch optimizewire.Change) string {
+	switch {
+	case ch.From != "" && ch.To != "":
+		return ch.From + " -> " + ch.To
+	case ch.To != "":
+		return ch.To
+	case ch.Where != "":
+		return ch.Kind + ": " + ch.Where
+	}
+	return ch.Kind
+}
+
+func printOptimize(out io.Writer, rep optimizeReport) {
+	fmt.Fprintf(out, "Optimizer findings of install %s (the controller runs the rules and keeps the findings)\n", rep.Install)
+	if f := rep.Freshness; f != nil {
+		switch {
+		case f.Refreshing && f.AsOf == nil:
+			fmt.Fprintln(out, "Note: the controller runs the rules for the first time now. Run the command again in one or two minutes.")
+		case f.Refreshing:
+			fmt.Fprintf(out, "Note: the findings are of %s UTC. The controller runs the rules now; run the command again in one or two minutes.\n", f.AsOf.UTC().Format("2006-01-02 15:04"))
+		case f.Stale && f.AsOf != nil:
+			fmt.Fprintf(out, "Note: the findings are of %s UTC.\n", f.AsOf.UTC().Format("2006-01-02 15:04"))
+		}
+		if f.Error != "" {
+			fmt.Fprintf(out, "Note: the last rules run failed: %s\n", f.Error)
+		}
+	}
+	if rep.Truncated {
+		fmt.Fprintf(out, "Note: the API returns at most %d findings; %d match. Use --status.\n", optimizewire.MaxListFindings, rep.Total)
+	}
+	if len(rep.Findings) == 0 {
+		fmt.Fprintln(out, "No findings. The rules need the events job.timeline, job.usage and cache.op of the window.")
+		return
+	}
+	fmt.Fprintln(out)
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tRULE/KIND\tSCOPE\tUSD/30D\tMIN/30D\tBASIS\tCONFIDENCE\tSTATUS\tCHANGE")
+	var usd, min float64
+	open := 0
+	for _, r := range rep.Findings {
+		st := r.Status
+		if !r.Active {
+			st += " (gone)"
+		}
+		fmt.Fprintf(tw, "%s\t%s/%s\t%s\t%.2f\t%.0f\t%s\t%s\t%s\t%s\n", r.ID, r.Rule, r.Kind, r.Scope.String(), r.Saving.USD30d, r.Saving.Minutes30d,
+			r.Saving.Basis, r.Confidence, st, changeText(r.Change))
+		if r.Active && (r.Status == optimizewire.StatusNew || r.Status == optimizewire.StatusAccepted) {
+			open++
+			usd += r.Saving.USD30d
+			min += r.Saving.Minutes30d
+		}
+	}
+	tw.Flush()
+	fmt.Fprintln(out)
+	fmt.Fprintf(out, "%d open findings: about %.2f USD and %.0f minutes per 30 days. \"jobvm optimize show ID\" prints the evidence and the change.\n", open, usd, min)
+}
+
+func printFinding(out io.Writer, r *optimizewire.Record, ps []optimizewire.Proposal) {
+	fmt.Fprintf(out, "%s: %s\n", r.ID, r.Title)
+	fmt.Fprintf(out, "Rule %s, kind %s, scope %s, confidence %s, status %s", r.Rule, r.Kind, r.Scope.String(), r.Confidence, r.Status)
+	if !r.Active {
+		fmt.Fprint(out, " (not in the last run)")
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, r.Detail)
+	fmt.Fprintln(out, "\nEvidence:")
+	for _, e := range r.Evidence {
+		fmt.Fprintf(out, "  %s: %g %s\n", e.Name, e.Value, e.Unit)
+	}
+	if c := r.Commits; c != nil {
+		fmt.Fprintf(out, "  commits: last fast %s, first slow %s (%s)\n", c.Base, c.Head, c.Branch)
+	}
+	fmt.Fprintf(out, "\nSaving: %.2f USD and %.0f minutes per 30 days (%s): %s.\n", r.Saving.USD30d, r.Saving.Minutes30d, r.Saving.Basis, r.Saving.Method)
+	fmt.Fprintf(out, "\nSuggested change (%s): %s\n%s\n", r.Change.Kind, changeText(r.Change), r.Change.Text)
+	if o := r.Outcome; o != nil {
+		fmt.Fprintf(out, "\nOutcome: %s. %s p50 %g before (%d jobs), %g after (%d jobs); 90 %% interval of the change %g to %g.\n",
+			o.Verdict, o.Metric, o.BeforeP50, o.BeforeN, o.AfterP50, o.AfterN, o.Low, o.High)
+	}
+	if len(r.History) > 0 {
+		fmt.Fprintln(out, "\nHistory:")
+		for _, h := range r.History {
+			fmt.Fprintf(out, "  %s %s -> %s by %s %s\n", h.At.UTC().Format("2006-01-02 15:04"), h.From, h.To, h.By, h.Reason)
+		}
+	}
+	for _, p := range ps {
+		fmt.Fprintf(out, "\nProposal %s by %s (%s), %s, confidence %s, file checked %v:\n  %s\n", p.ID, p.Caller, p.Face,
+			p.CreatedAt.UTC().Format("2006-01-02 15:04"), p.Confidence, p.FileChecked, p.Explanation)
+		for _, e := range p.Patch.Edits {
+			fmt.Fprintf(out, "  %s %s: %q -> %q\n", p.Patch.Path, e.YAMLPath, e.Old, e.New)
+		}
+	}
+}
+
+// mcpGuard is the part of the guardrails of the tool API that jobvm mcp
+// adds in front of the console API: the --scope and the --exclude of the
+// session, the tool allow-list, and the audit event of each call. The
+// controller applies all other guardrails (docs/optimize.md,
+// "Guardrails").
+type mcpGuard struct {
+	API     *consoleAPI
+	Scope   string
+	Exclude []string
+	Caller  string
+	Emit    func(ctx context.Context, ev events.Event)
+}
+
+func toolErr(code, format string, a ...any) *optimizewire.ToolError {
+	return &optimizewire.ToolError{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+// toolName keeps a tool name short and plain for the audit event.
+func toolName(s string) string {
+	if len(s) > 40 || strings.ContainsFunc(s, func(r rune) bool { return !(r == '_' || r >= 'a' && r <= 'z') }) {
+		return "other"
+	}
+	return s
+}
+
+func (g *mcpGuard) excluded(repo string) bool { return repo != "" && slices.Contains(g.Exclude, repo) }
+
+// Call implements toolCall.
+func (g *mcpGuard) Call(ctx context.Context, tool string, args json.RawMessage) (env json.RawMessage, err error) {
+	sum := sha256.Sum256(args)
+	defer func() {
+		reason := events.CallOK
+		var te *optimizewire.ToolError
+		switch {
+		case errors.As(err, &te) && te.Code == "limit":
+			reason = events.CallLimit
+		case errors.As(err, &te) && te.Code == "denied":
+			reason = events.Denied
+		case err != nil:
+			reason = events.Error
+		}
+		if g.Emit != nil {
+			g.Emit(ctx, events.Event{Name: events.OptimizerToolCall, Reason: reason, Details: map[string]any{
+				"tool": toolName(tool), "face": "mcp", "caller": g.Caller, "args_sha256": hex.EncodeToString(sum[:8]), "result_bytes": len(env)}})
+		}
+	}()
+	if !slices.ContainsFunc(optimizewire.Tools(), func(t optimizewire.ToolSpec) bool { return t.Name == tool }) {
+		return nil, toolErr("unknown_tool", "no tool %q", toolName(tool))
+	}
+	if tool == "propose_change" && g.Scope != optimizewire.ScopePropose {
+		return nil, toolErr("denied", "the scope %q cannot propose; it needs %q", g.Scope, optimizewire.ScopePropose)
+	}
+	if len(strings.TrimSpace(string(args))) == 0 || strings.TrimSpace(string(args)) == "null" {
+		args = json.RawMessage("{}")
+	}
+	var in struct {
+		Repo  string `json:"repo"`
+		Patch struct {
+			Repo string `json:"repo"`
+		} `json:"patch"`
+	}
+	_ = json.Unmarshal(args, &in) // the controller checks the arguments
+	if g.excluded(in.Repo) || g.excluded(in.Patch.Repo) {
+		return nil, toolErr("denied", "the repository is excluded")
+	}
+	env, err = g.API.post(ctx, tool, args)
+	if err != nil || len(g.Exclude) == 0 {
+		return env, err
+	}
+	return g.filter(tool, env)
+}
+
+// filter removes the findings of the excluded repositories from an
+// answer.
+func (g *mcpGuard) filter(tool string, env json.RawMessage) (json.RawMessage, error) {
+	var e map[string]json.RawMessage
+	if err := json.Unmarshal(env, &e); err != nil {
+		return nil, fmt.Errorf("optimizer API: bad answer: %w", err)
+	}
+	switch tool {
+	case "get_finding":
+		var d optimizewire.FindingDetail
+		if err := json.Unmarshal(e["data"], &d); err != nil {
+			return nil, fmt.Errorf("optimizer API: bad answer data: %w", err)
+		}
+		if g.excluded(d.Record.Scope.Repo) {
+			return nil, toolErr("not_found", "no finding %q", d.Record.ID)
+		}
+	case "list_findings":
+		var l optimizewire.FindingList
+		if err := json.Unmarshal(e["data"], &l); err != nil {
+			return nil, fmt.Errorf("optimizer API: bad answer data: %w", err)
+		}
+		keep := l.Findings[:0]
+		for _, r := range l.Findings {
+			if g.excluded(r.Scope.Repo) {
+				l.Total--
+				continue
+			}
+			keep = append(keep, r)
+		}
+		l.Findings = keep
+		b, err := json.Marshal(l)
+		if err != nil {
+			return nil, err
+		}
+		e["data"] = b
+		return json.Marshal(e)
+	}
+	return env, nil
+}
+
+// mcpCmd is "jobvm mcp".
+func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr) // stdout is the protocol
+	fs.Usage = func() { fmt.Fprint(os.Stderr, mcpUsage); fs.PrintDefaults() }
+	var c common
+	c.bind(fs)
+	scope := fs.String("scope", optimizewire.ScopePropose, "read (the read tools) or propose (also propose_change)")
+	exclude := fs.String("exclude", "", "repositories that the tools never show or read (a comma list of owner/name)")
+	audit := fs.String("audit", "", "a file for the audit events (JSON lines); default: stderr")
+	since, _ := bindOld(fs)
+	schema := fs.Bool("print-schema", false, "print the tool list and exit")
+	consoleURL := fs.String("console-url", "", "the controller URL (default: JOBVM_CONSOLE_URL, or the Cloud Run service URL)")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	if *schema {
+		return 0, writeIndented(out, map[string]any{"api_version": optimizewire.APIVersion, "mcp_versions": mcpVersions, "tools": optimizewire.Tools()})
+	}
+	if *scope != optimizewire.ScopeRead && *scope != optimizewire.ScopePropose {
+		return 2, fmt.Errorf("--scope: want read or propose, got %q", *scope)
+	}
+	if c.provider == "gcp" {
+		if err := c.check(); err != nil {
+			return 2, err
+		}
+	}
+	if *since != "" {
+		fmt.Fprintln(os.Stderr, docsurl.Links("Note: --since has no effect: the controller sets the rules window (docs/optimize.md)."))
+	}
+	var w io.Writer = os.Stderr
+	if *audit != "" {
+		f, err := os.OpenFile(*audit, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return 1, err
+		}
+		defer f.Close()
+		w = f
+	}
+	em := &events.Emitter{Log: slog.New(slog.NewJSONHandler(w, nil)), Install: c.name}
+	var ex []string
+	for _, r := range strings.Split(*exclude, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			ex = append(ex, r)
+		}
+	}
+	a, err := optimizeTarget(ctx, c, *consoleURL)
+	if err != nil {
+		return 1, err
+	}
+	caller := "cli"
+	if u := firstEnv("USER", "LOGNAME"); u != "" {
+		caller = "cli:" + u
+	}
+	g := &mcpGuard{API: a, Scope: *scope, Exclude: ex, Caller: caller, Emit: em.Emit}
+	s := &mcpServer{Call: g.Call, Version: versionString()}
+	return 0, s.Serve(ctx, mcpStdin, out)
+}

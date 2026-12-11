@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestAgentLines(t *testing.T) {
+	serial := "Nov 21 08:19:14 jobvm-9 google_metadata_script_runner[812]: startup-script: 2026-11-21T08:19:14Z jobvm-agent: boot: 4.63s since kernel start\r\n" +
+		"[   1.2] kernel line\n" +
+		"startup-script: 2026-11-21T08:19:20Z jobvm-agent: runner exit code 0 after 12s\n"
+	got := agentLines(serial, false)
+	want := []string{
+		"2026-11-21T08:19:14Z jobvm-agent: boot: 4.63s since kernel start",
+		"2026-11-21T08:19:20Z jobvm-agent: runner exit code 0 after 12s",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q", got)
+	}
+	if n := len(agentLines(serial, true)); n != 3 {
+		t.Errorf("all: %d lines", n)
+	}
+}
+
+// TestHelpExitCode: -h gives exit code 0 and no error for each command.
+// Until 2026-11-27 most commands gave "flag: help requested" and code 2.
+func TestHelpExitCode(t *testing.T) {
+	for _, args := range [][]string{{"cost", "-h"}, {"events", "-h"}, {"doctor", "-h"}, {"status", "-h"},
+		{"timeline", "--help"}, {"rightsize", "-h"}, {"version", "-h"}, {"install", "-h"}} {
+		var out bytes.Buffer
+		if code, err := run(context.Background(), args, &out); code != 0 || err != nil {
+			t.Errorf("%v: code %d, err %v", args, code, err)
+		}
+	}
+}
+
+func TestVMName(t *testing.T) {
+	if n, j := vmName("jobvm", "136785847660"); n != "jobvm-136785847660" || j != "136785847660" {
+		t.Error(n, j)
+	}
+	if n, j := vmName("jobvm", "jobvm-42"); n != "jobvm-42" || j != "42" {
+		t.Error(n, j)
+	}
+	if n, j := vmName("jobvm-byo", "42"); n != "jobvm-byo-42" || j != "42" {
+		t.Error(n, j)
+	}
+	if n, j := vmName("jobvm-byo", "jobvm-byo-42-a2"); n != "jobvm-byo-42-a2" || j != "42" {
+		t.Error(n, j)
+	}
+	if quoteNum("42") != "42" || quoteNum("s1-x") != `"s1-x"` {
+		t.Error("quoteNum")
+	}
+}
+
+func TestRunCommands(t *testing.T) {
+	var b bytes.Buffer
+	if code, err := run(context.Background(), []string{"version"}, &b); code != 0 || err != nil || !strings.HasPrefix(b.String(), "jobvm ") {
+		t.Errorf("version: %d %v %q", code, err, b.String())
+	}
+	if code, err := run(context.Background(), []string{"nope"}, &b); code != 2 || err == nil {
+		t.Error("unknown command accepted")
+	}
+	if _, err := run(context.Background(), []string{"doctor", "--project", "", "--repo", "bad"}, &b); err == nil {
+		t.Error("bad --repo accepted")
+	}
+}

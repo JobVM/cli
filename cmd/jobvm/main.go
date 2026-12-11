@@ -1,0 +1,694 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Command jobvm writes, inspects and checks a JobVM install.
+//
+//	jobvm install --project P --owner O [--region R] [--dir D] [--yes] [--approve-apply] [--state-bucket B] [--fit-quotas]
+//	jobvm init    [--yes --provider gcp|homelab --project P --region R --owner O --auth app|token]
+//	jobvm doctor  --project P [--region R] [--name jobvm] [--repo owner/name] [--stage S] [--json]
+//	jobvm status  --project P [--region R] [--name jobvm] [--repo owner/name]
+//	jobvm logs    --project P [--full [--out FILE]] <job-id|job-url|vm-name>
+//	jobvm upgrade --project P --to VERSION [--dry-run] [--dir DIR] [--controller-image IMAGE]
+//	jobvm quota   plan|request|status --project P [--region R] [--max-vms N]
+//	jobvm cost    --project P [--since 7d] [--repo owner/name] [--by repo|workflow|day] [--billing-table P.D.T] [--json]
+//	jobvm cost    --real --project P [--since 7d] [--by repo|workflow|day|job] [--billing-view P.D.V] [--settle 24h] [--json]
+//	jobvm spend   status|resume --project P [--region R] [--name jobvm] [--json]
+//	jobvm control status|set-mode MODE --reason TEXT --project P [--region R] [--name jobvm] [--json]
+//	jobvm usage   --project P [--region R] [--name jobvm] [--months 13] [--json]
+//	jobvm events  --project P [--name jobvm] [--since 24h] [--event NAME] [--list N] [--json]
+//	jobvm timeline --project P [--name jobvm] [--since 24h] [--json]
+//	jobvm rightsize --project P [--name jobvm] [--since 14d] [--all] [--json]
+//	jobvm cache report --project P [--name jobvm] [--since 7d] [--json]
+//	jobvm optimize [list|show ID|accept ID|dismiss ID|fixed ID|reopen ID] --project P [--since 14d] [--dry-run] [--json]
+//	jobvm mcp     --project P [--scope read|propose] [--print-schema]
+//	jobvm prices  [--region R[,R2]] [--pricing-table P.D.T --project P [--billing-account ID]] [--json]
+//	jobvm version [--project P [--region R] [--name N]]
+//	jobvm uninstall --dry-run --project P [--region R] [--name jobvm]
+//
+// "install" turns on APIs, writes main.tf and runs terraform or tofu
+// (init, plan, and apply after a yes); it never sends a quota request.
+// "init" writes files in a local folder only. "logs --full" writes one
+// archive. "upgrade" without --dry-run changes main.tf in --dir only. All
+// cloud and GitHub calls are read-only, except "doctor --run-test", which
+// starts one workflow run, "quota request", which asks Google for more
+// quota after the user agrees, "spend resume", which writes the budget
+// stop state, "control set-mode", which writes the operator mode, and
+// "optimize" and "mcp", which write the optimizer findings and proposals
+// (the optimize/ objects of the state bucket; "optimize --dry-run" writes
+// nothing). "prices --pricing-table" runs a BigQuery query job, which
+// only reads the table.
+// Google APIs use Application Default Credentials
+// (or a gcloud token). GitHub uses GITHUB_TOKEN or `gh auth token`.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"time"
+
+	core "github.com/jobvm/cli/internal/doctor"
+	jobvmversion "github.com/jobvm/cli/internal/version"
+	"github.com/jobvm/cli/internal/vmnames"
+	"github.com/jobvm/cli/provider"
+	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
+	_ "github.com/jobvm/cli/providers/homelab/doctor"
+)
+
+// version is the release version of the CLI (see cliVersion).
+var version = cliVersion()
+
+// cliVersion is the release version of this binary. A release build sets
+// it with -ldflags
+// "-X github.com/jobvm/cli/internal/version.Version=...".
+// Without -ldflags, the version comes from the build info: a
+// "go install .../cmd/jobvm@vX.Y.Z" build, or a build from a clean
+// checkout of a release tag, has the module version vX.Y.Z. Each other
+// build is "dev".
+func cliVersion() string {
+	if jobvmversion.Version != "" && jobvmversion.Version != jobvmversion.Dev {
+		return jobvmversion.Version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return jobvmversion.FromModule(bi.Main.Version)
+	}
+	return jobvmversion.Dev
+}
+
+const usage = `jobvm: install, inspect and check a JobVM install
+
+  jobvm install  install on Google Cloud in one command: APIs, preflight, quotas, main.tf, plan, apply (asks), wait
+  jobvm init     write a minimal install (Terraform, or env files for the home lab: preview) and run preflight
+  jobvm doctor   run the health checks (--stage preflight|deployed|github|first-job)
+  jobvm status   runner VMs and queued jobs
+  jobvm logs     agent log of a job or VM (--full: a diagnostic archive)
+  jobvm cost     cost per repository, workflow or day, and the GitHub-hosted price (--real: the billing export)
+  jobvm spend    spend today and this month, limits, caps, budget stop (status|resume)
+  jobvm control  the operator mode: active, draining or paused (status|set-mode)
+  jobvm usage    jobs per UTC month, the soft job limit and the license tier
+  jobvm license  the license lease: status, extend CODE, install FILE
+  jobvm events   decision events per event and reason (--since 24h, --event, --list)
+  jobvm timeline start timeline per phase (p50, p95) and the failure classes (--since 24h)
+  jobvm rightsize  shape suggestions from the p95 CPU and memory use of the jobs (--since 14d)
+  jobvm cache report  cache hit rate, times and findings with fixes per repository and key (--since 7d)
+  jobvm optimize the optimizer findings: rules, evidence, saving and change; status (accept, dismiss, fixed)
+  jobvm migrate  rewrite the runs-on labels of other runners in .github/workflows to JobVM labels (diff; --write)
+  jobvm mcp      the optimizer tool API as an MCP server on stdio (for an agent; no writes to GitHub)
+  jobvm telemetry  the vendor telemetry: the next payload (show) and the sent payloads (history)
+  jobvm attest verify  check the signed runtime attestation of a job (public key, artifact digest; offline)
+  jobvm setup gitlab  plan the GitLab tag set runners (scan of .gitlab-ci.yml); --yes: the controller makes them (preview)
+  jobvm prices   Google Cloud price tables (list prices, or the account prices of the pricing export)
+  jobvm quota    the quota need, the gcloud commands, and quota requests (plan|request|status)
+  jobvm upgrade  the upgrade plan, the checks and the steps to a version (--to)
+  jobvm uninstall --dry-run  what stays after terraform destroy, with the delete commands (read-only)
+  jobvm version  print the version (--project: the versions of an install)
+
+Run "jobvm <command> -h" for the flags.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	code, err := run(ctx, os.Args[1:], os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "jobvm:", err)
+		if code == 0 {
+			code = 2
+		}
+	}
+	os.Exit(code)
+}
+
+// run runs one command. A -h or --help flag gives exit code 0 for each
+// command: the flag set writes the help, and it is not an error.
+func run(ctx context.Context, args []string, out io.Writer) (int, error) {
+	code, err := dispatch(ctx, args, out)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0, nil
+	}
+	return code, err
+}
+
+func dispatch(ctx context.Context, args []string, out io.Writer) (int, error) {
+	if len(args) == 0 {
+		fmt.Fprint(out, usage)
+		return 2, nil
+	}
+	switch args[0] {
+	case "init":
+		return initCmd(ctx, args[1:], out)
+	case "install":
+		return installCmd(ctx, args[1:], out)
+	case "doctor":
+		return doctor(ctx, args[1:], out)
+	case "status":
+		return 0, status(ctx, args[1:], out)
+	case "logs":
+		return 0, logs(ctx, args[1:], out)
+	case "upgrade":
+		return upgradeCmd(ctx, args[1:], out)
+	case "cost":
+		return costCmd(ctx, args[1:], out)
+	case "quota":
+		return quotaCmd(ctx, args[1:], out)
+	case "spend":
+		return spendCmd(ctx, args[1:], out)
+	case "control":
+		return controlCmd(ctx, args[1:], out)
+	case "usage":
+		return usageCmd(ctx, args[1:], out)
+	case "license":
+		return licenseCmd(ctx, args[1:], out)
+	case "events":
+		return eventsCmd(ctx, args[1:], out)
+	case "timeline":
+		return timelineCmd(ctx, args[1:], out)
+	case "rightsize":
+		return rightsizeCmd(ctx, args[1:], out)
+	case "cache":
+		return cacheCmd(ctx, args[1:], out)
+	case "optimize":
+		return optimizeCmd(ctx, args[1:], out)
+	case "migrate":
+		return migrateCmd(ctx, args[1:], out)
+	case "uninstall":
+		return uninstallCmd(ctx, args[1:], out)
+	case "mcp":
+		return mcpCmd(ctx, args[1:], out)
+	case "telemetry":
+		return telemetryCmd(ctx, args[1:], out)
+	case "prices":
+		return pricesCmd(ctx, args[1:], out)
+	case "attest":
+		return attestCmd(ctx, args[1:], out)
+	case "setup":
+		return setupCmd(ctx, args[1:], out)
+	case "version", "--version", "-v":
+		return versionCmd(ctx, args[1:], out)
+	case "help", "-h", "--help":
+		fmt.Fprint(out, usage)
+		return 0, nil
+	}
+	return 2, fmt.Errorf("unknown command %q", args[0])
+}
+
+func versionString() string {
+	s := "jobvm " + version
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		var rev, dirty string
+		for _, kv := range bi.Settings {
+			switch kv.Key {
+			case "vcs.revision":
+				rev = kv.Value
+			case "vcs.modified":
+				if kv.Value == "true" {
+					dirty = "+dirty"
+				}
+			}
+		}
+		if len(rev) > 12 {
+			rev = rev[:12]
+		}
+		if rev != "" {
+			s += " (" + rev + dirty + ")"
+		}
+		s += " " + bi.GoVersion
+	}
+	return s
+}
+
+// common are the flags that all commands share.
+type common struct {
+	provider, project, region, name string
+	repos                           multi
+}
+
+type multi []string
+
+func (m *multi) String() string { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error {
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			if strings.Count(p, "/") != 1 {
+				return fmt.Errorf("repo %q: want owner/name", p)
+			}
+			*m = append(*m, p)
+		}
+	}
+	return nil
+}
+
+func (c *common) bind(fs *flag.FlagSet) {
+	fs.StringVar(&c.provider, "provider", "gcp", "provider: "+strings.Join(provider.DoctorNames(), ", "))
+	fs.StringVar(&c.project, "project", firstEnv("JOBVM_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT"), "cloud project")
+	fs.StringVar(&c.region, "region", firstEnv("JOBVM_REGION"), "region (default us-central1)")
+	fs.StringVar(&c.name, "name", "jobvm", "install name (the Terraform name variable)")
+	fs.Var(&c.repos, "repo", "GitHub repository owner/name (repeat or comma-separate)")
+}
+
+func (c *common) check() error {
+	if c.project == "" {
+		return errors.New("--project is required (or set JOBVM_PROJECT)")
+	}
+	if c.region == "" {
+		c.region = "us-central1"
+	}
+	return nil
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	var c common
+	c.bind(fs)
+	stageFlag := fs.String("stage", "", "preflight, deployed, github, first-job, all, or a comma list (default: deployed,github,first-job)")
+	tf := fs.String("tf", "", "Terraform folder with terraform.tfstate (optional)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	verbose := fs.Bool("v", false, "print the details of passed checks too")
+	jobs := fs.Int("jobs", 20, "jobs per repository for the start-time stats")
+	maxVMs := fs.Int("max-vms", 10, "quota check: planned peak of concurrent jobs without an own fleet limit")
+	vmCPUs := fs.Int("vm-cpus", 2, "quota check: vCPUs of the default job")
+	vmDisk := fs.Int("vm-disk-gb", 0, "quota check: boot disk GB of the default job (default: the install disk_default_gb, else 75)")
+	families := fs.String("families", "", "quota check: families of the default jobs, for example n2d,c4a (default: the launcher default per arch)")
+	maxHours := fs.Int("max-hours", 6, "VM age limit for the orphan check")
+	noSecrets := fs.Bool("no-secret-access", false, "do not read the controller's GitHub credential (in memory only)")
+	only := fs.String("only", "", "run only checks whose ID starts with one of these (comma-separated)")
+	ctlImage := fs.String("controller-image", "", "preflight (gcp): the controller image to look for")
+	planEnv := fs.String("env", "", "preflight (gcp): the env of the planned install (default production; jobvm init --env)")
+	egress := fs.String("egress", "", "preflight (gcp): the planned egress: external_ip (default), nat, managed_proxy, self_nat, proxy, existing")
+	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
+	ctlURL := fs.String("controller-url", "", "homelab: the public webhook base URL, if any")
+	runTest := fs.String("run-test", "", "first-job: dispatch --workflow in this owner/repo and follow it (writes: starts one workflow run)")
+	workflow := fs.String("workflow", "", "first-job --run-test: the workflow file, for example smoke.yml")
+	ref := fs.String("ref", "", "first-job --run-test: the branch (default: the default branch)")
+	runTimeout := fs.Duration("run-timeout", 15*time.Minute, "first-job --run-test: how long to wait for the jobs to start")
+	initDir := fs.String("dir", "", "the folder that jobvm init wrote (for the next-step text)")
+	if err := fs.Parse(args); err != nil {
+		return 2, err
+	}
+	stages, err := core.ParseStages(*stageFlag)
+	if err != nil {
+		return 2, err
+	}
+	if c.provider == "gcp" {
+		if err := c.check(); err != nil {
+			return 2, err
+		}
+	}
+	if *runTest != "" && strings.Count(*runTest, "/") != 1 {
+		return 2, fmt.Errorf("--run-test %q: want owner/name", *runTest)
+	}
+	d, err := provider.NewDoctor(c.provider)
+	if err != nil {
+		return 2, err
+	}
+	opts := provider.DoctorOptions{
+		Name: c.name, Project: c.project, Region: c.region, TerraformDir: *tf, Repos: c.repos,
+		Params: map[string]string{
+			"max-vms": strconv.Itoa(*maxVMs), "vm-cpus": strconv.Itoa(*vmCPUs), "vm-disk-gb": strconv.Itoa(*vmDisk),
+			"families": *families, "max-hours": strconv.Itoa(*maxHours),
+			"controller-image": *ctlImage, "egress": *egress, "env": *planEnv,
+			"env-file": *envFile, "controller-url": *ctlURL,
+		},
+	}
+	var install *provider.Install
+	var checks []provider.Check
+	if core.Has(stages, core.Preflight) {
+		pf, ok := d.(core.Preflighter)
+		if !ok {
+			return 2, fmt.Errorf("provider %s has no preflight checks", c.provider)
+		}
+		pre, err := pf.Preflight(ctx, opts)
+		if err != nil {
+			return 2, err
+		}
+		checks = append(checks, pre...)
+	}
+	cliToken := ""
+	var cliGitHub *core.GH
+	if core.Has(stages, core.Deployed) || core.Has(stages, core.GitHub) || core.Has(stages, core.FirstJob) {
+		inst, cs, err := d.Discover(ctx, opts)
+		if err != nil {
+			return 2, err
+		}
+		install = inst
+		if *noSecrets {
+			install.GitHubCredential = nil
+			if install.GitLab != nil {
+				install.GitLab.Token = nil
+			}
+		}
+		h, err := cliHost(install.GitHubHost)
+		if err != nil {
+			return 2, err
+		}
+		cliGitHub = cliGH(h)
+		cliToken = githubToken(ctx, h)
+		gh := &core.GitHubChecks{GH: cliGitHub, CLIToken: cliToken, Env: *planEnv,
+			Install: install, Repos: c.repos, Jobs: *jobs}
+		checks = append(checks, cs...)
+		checks = append(checks, gh.Checks()...)
+		if install.GitLab != nil {
+			// GitLab intake (preview): only when the install has it.
+			checks = append(checks, (&core.GitLabChecks{Install: install}).Checks()...)
+		}
+	}
+	if install == nil {
+		install = &provider.Install{Provider: c.provider, Name: c.name}
+	}
+	checks = core.SelectStages(checks, stages)
+	if *only != "" {
+		var keep []provider.Check
+		for _, ch := range checks {
+			for _, p := range strings.Split(*only, ",") {
+				if p != "" && strings.HasPrefix(ch.ID, strings.TrimSpace(p)) {
+					keep = append(keep, ch)
+					break
+				}
+			}
+		}
+		checks = keep
+	}
+	reports := core.Run(ctx, checks, 8, 90*time.Second)
+	if *runTest != "" && core.Has(stages, core.FirstJob) {
+		rt := &core.RunTest{GH: cliGitHub, Token: cliToken,
+			Repo: *runTest, Workflow: *workflow, Ref: *ref, Timeout: *runTimeout}
+		reports = append(reports, core.Run(ctx, []provider.Check{rt.Check()}, 1, *runTimeout+time.Minute)...)
+	}
+	flags := ""
+	if c.provider == "gcp" {
+		flags = "--project " + c.project + " --region " + c.region
+		if c.name != "jobvm" {
+			flags += " --name " + c.name
+		}
+	} else if *envFile != "" {
+		flags = "--env-file " + *envFile
+	}
+	env := install.Env
+	if env == "" {
+		env = *planEnv
+	}
+	dir := *initDir
+	if dir == "" {
+		dir = *tf // the folder of the state is the folder of jobvm init
+	}
+	next := core.NextStep(stages, reports, core.StepContext{Provider: c.provider, Flags: flags, Repos: c.repos, Dir: dir, IaC: defaultIaC(), Env: env})
+	if *asJSON {
+		if err := core.WriteDoc(out, core.NewDoc(install, stages, reports, next)); err != nil {
+			return 2, err
+		}
+	} else {
+		names := make([]string, len(stages))
+		for i, s := range stages {
+			names[i] = string(s)
+		}
+		where := c.project + "/" + c.region
+		if c.provider != "gcp" {
+			where = "local host"
+		}
+		header := fmt.Sprintf("jobvm doctor (%s): %s on %s %s", strings.Join(names, ","), c.name, c.provider, where)
+		core.WriteText(out, header, reports, *verbose)
+		fmt.Fprintln(out, "next: "+next)
+	}
+	if core.Counts(reports)[provider.Fail] > 0 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func gcpAPI(ctx context.Context, c common) (gcpdoctor.API, error) {
+	if c.provider != "gcp" {
+		return nil, fmt.Errorf("status and logs support only the gcp provider now")
+	}
+	return gcpdoctor.NewHTTPAPI(ctx, c.project)
+}
+
+func status(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	var c common
+	c.bind(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := c.check(); err != nil {
+		return err
+	}
+	api, err := gcpAPI(ctx, c)
+	if err != nil {
+		return err
+	}
+	h, err := cliHost("")
+	if err != nil {
+		return err
+	}
+	return printStatus(ctx, api, cliGH(h), githubToken(ctx, h), c, out, time.Now())
+}
+
+func printStatus(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string, c common, out io.Writer, now time.Time) error {
+	all, err := gcpdoctor.ListRunners(ctx, api, c.project, c.region)
+	if err != nil {
+		return fmt.Errorf("list VMs: %w", err)
+	}
+	// Only the VMs of this install (--name). Other installs can share the project.
+	var vms []gcpdoctor.Runner
+	for _, v := range all {
+		if v.Install == provider.InstallID(c.name) {
+			vms = append(vms, v)
+		}
+	}
+	fmt.Fprintf(out, "jobvm status: %s/%s\n", c.project, c.region)
+	fmt.Fprintf(out, "VMs: %d\n", len(vms))
+	for _, v := range vms {
+		model := "on-demand"
+		if v.Spot {
+			model = "spot"
+		}
+		repo := v.Owner + "/" + v.Repo
+		if v.Kind == "pool" {
+			repo = "(warm pool)"
+		}
+		fmt.Fprintf(out, "%s %s\n", v.Name, v.Status)
+		fmt.Fprintf(out, "  %s %s\n", repo, v.Workflow)
+		fmt.Fprintf(out, "  %s %s %s %s\n", v.MachineType, model, core.Short(now.Sub(v.Created)), v.Zone)
+	}
+	// The queue names have a random suffix and one queue for each shard:
+	// read them from the controller (JOBVM_TASKS_QUEUE).
+	facts := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
+	queues := facts.Queues()
+	var tasks []gcpdoctor.Task
+	var terr error
+	for _, q := range queues {
+		ts, err := gcpdoctor.ListTasks(ctx, api, q)
+		if err != nil {
+			terr = fmt.Errorf("%s: %w", q[strings.LastIndex(q, "/")+1:], err)
+			break
+		}
+		tasks = append(tasks, ts...)
+	}
+	if terr != nil {
+		fmt.Fprintf(out, "tasks: %v\n", terr)
+	} else {
+		fmt.Fprintf(out, "Tasks in the %d task queues of %s: %d\n", len(queues), c.name, len(tasks))
+		for _, t := range tasks {
+			fmt.Fprintf(out, "  %s tries %d age %s\n", t.Name[strings.LastIndex(t.Name, "/")+1:], t.DispatchCount, core.Short(now.Sub(t.CreateTime)))
+		}
+	}
+	// Only the jobs that this install takes: the env of the job label is
+	// the env of the controller (as gh.latency and gh.stuck count).
+	env := facts.Get("JOBVM_ENV", "")
+	envNote := ""
+	if env != "" && env != "production" {
+		envNote = " with env=" + env
+	}
+	for _, repo := range c.repos {
+		if token == "" {
+			fmt.Fprintln(out, "queued jobs: no GitHub token")
+			break
+		}
+		var jobs []core.Job
+		for _, st := range []string{"queued", "in_progress"} {
+			js, err := core.RecentJobs(ctx, gh, token, repo, st, 50)
+			if err != nil {
+				fmt.Fprintf(out, "%s: %v\n", repo, err)
+				break
+			}
+			jobs = append(jobs, js...)
+		}
+		n := 0
+		for _, j := range jobs {
+			if j.Status == "queued" && core.JobOfEnv(j, env) {
+				n++
+			}
+		}
+		fmt.Fprintf(out, "Queued jobs%s in %s: %d\n", envNote, repo, n)
+		for _, j := range jobs {
+			if j.Status != "queued" || !core.JobOfEnv(j, env) {
+				continue
+			}
+			fmt.Fprintf(out, "  %d %s, %s\n", j.ID, core.Trunc(j.Name, 30), core.Short(now.Sub(j.CreatedAt)))
+			fmt.Fprintf(out, "    %s\n", strings.Join(j.Labels, " "))
+		}
+	}
+	return nil
+}
+
+func logs(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+	var c common
+	c.bind(fs)
+	all := fs.Bool("all", false, "print all serial console lines, not only the agent lines")
+	since := fs.Duration("since", 7*24*time.Hour, "how far back to search Cloud Logging")
+	full := fs.Bool("full", false, "write one diagnostic archive (tar.gz) of the job: controller log, launch decision, VM serial console and logs, VM metadata (allow list, no secrets), instance, GitHub job, cache and collector lines, doctor result")
+	outPath := fs.String("out", "", "--full: the archive path (default jobvm-logs-JOB-TIME.tar.gz in this folder)")
+	noDoctor := fs.Bool("no-doctor", false, "--full: do not run the deployed doctor checks")
+	// Allow the job ID before the flags.
+	var pos []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		pos, args = append(pos, args[0]), args[1:]
+	}
+	// Flags can also come after the job ID.
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: jobvm logs [flags] <job-id|job-url|vm-name>")
+	}
+	if err := c.check(); err != nil {
+		return err
+	}
+	if *full {
+		return logsFull(ctx, c, pos[0], *outPath, *since, *noDoctor, out)
+	}
+	api, err := gcpAPI(ctx, c)
+	if err != nil {
+		return err
+	}
+	return printLogs(ctx, api, c, pos[0], *all, *since, out, time.Now())
+}
+
+// vmName turns a job ID into the VM name of the install (vmnames.Names).
+// A VM name stays as it is.
+func vmName(install, arg string) (name string, jobID string) {
+	n := vmnames.NamesFor(install)
+	if id, err := strconv.ParseInt(arg, 10, 64); err == nil {
+		return n.Job(id), arg
+	}
+	if id, _, ok := n.ParseJob(arg); ok {
+		return arg, strconv.FormatInt(id, 10)
+	}
+	return arg, strings.TrimPrefix(arg, n.Prefix())
+}
+
+func agentLines(text string, all bool) []string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimRight(l, "\r")
+		if l == "" {
+			continue
+		}
+		if all || strings.Contains(l, "jobvm-agent") {
+			if i := strings.Index(l, "jobvm-agent"); i >= 0 && !all {
+				// Drop the syslog prefix; keep the agent's own time stamp.
+				if j := strings.LastIndex(l[:i], "Z "); j > 0 {
+					if k := strings.LastIndex(l[:j], " "); k >= 0 {
+						l = l[k+1:]
+					}
+				}
+			}
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func printLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time) error {
+	name, jobID := vmName(c.name, arg)
+	zone, err := gcpdoctor.FindVM(ctx, api, c.project, c.region, name)
+	if err != nil {
+		return err
+	}
+	if zone != "" {
+		text, err := gcpdoctor.SerialOutput(ctx, api, c.project, zone, name)
+		if err != nil {
+			return fmt.Errorf("serial console of %s: %w", name, err)
+		}
+		lines := agentLines(text, all)
+		fmt.Fprintf(out, "%s (%s), serial console, %d lines\n", name, zone, len(lines))
+		for _, l := range lines {
+			fmt.Fprintln(out, l)
+		}
+		return nil
+	}
+	fmt.Fprintf(out, "%s is gone; reading Cloud Logging (last %s)\n", name, core.Short(since))
+	ts := now.Add(-since).UTC().Format(time.RFC3339)
+	vmFilter := fmt.Sprintf(`resource.type="gce_instance" AND labels.instance_name=%q AND timestamp>=%q`, name, ts)
+	es, err := gcpdoctor.ReadLogs(ctx, api, c.project, vmFilter, 2000)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for i := len(es) - 1; i >= 0; i-- {
+		t := es[i].Text()
+		if all || strings.Contains(t, "jobvm-agent") || strings.Contains(es[i].LogName, "startupscript") {
+			lines = append(lines, agentLines(t, all)...)
+		}
+	}
+	fmt.Fprintf(out, "VM log lines: %d\n", len(lines))
+	for _, l := range lines {
+		fmt.Fprintln(out, l)
+	}
+	// Any install in the project: the VM name is unique per job. The
+	// events have job_id (a cache.op event of the job can name the VM of
+	// another job after a swap).
+	ctlFilter := fmt.Sprintf(`resource.type="cloud_run_revision" AND (jsonPayload.name=%q OR jsonPayload.job=%s%s) AND timestamp>=%q`,
+		name, quoteNum(jobID), jobIDClause(jobID), ts)
+	ces, err := gcpdoctor.ReadLogs(ctx, api, c.project, ctlFilter, 200)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "controller lines: %d\n", len(ces))
+	for i := len(ces) - 1; i >= 0; i-- {
+		e := ces[i]
+		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(e.Text(), 100))
+	}
+	return nil
+}
+
+// quoteNum returns a number for a log filter, or a quoted string.
+// jobIDClause is ` OR jsonPayload.job_id="ID"` for a numeric job ID, else
+// "". The events write the job as job_id (a string); other controller
+// lines write it as job.
+func jobIDClause(id string) string {
+	if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" OR jsonPayload.job_id=%q", id)
+}
+
+func quoteNum(s string) string {
+	if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return s
+	}
+	return strconv.Quote(s)
+}

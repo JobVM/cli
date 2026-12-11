@@ -1,0 +1,40 @@
+name: vendors
+on: push
+jobs:
+  blacksmith:
+    runs-on: [self-hosted, linux, x64, blacksmith-4vcpu-ubuntu-2404]
+    steps:
+      - run: make
+  runson:
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
+    steps:
+      - run: make
+  runson-array:
+    runs-on: [runs-on=${{ github.run_id }}, cpu=4, ram=16]
+    steps:
+      - run: make
+  block:
+    runs-on:
+      - self-hosted
+      # the vendor label
+      - warp-ubuntu-latest-arm64-8x # 8 vCPU
+    steps:
+      - run: make
+  group:
+    runs-on:
+      group: big-runners
+      labels: [ubuntu-latest]
+    steps:
+      - run: make
+  group-flow:
+    runs-on: { group: big-runners, labels: ubuntu-latest }
+    steps:
+      - run: make
+  profile:
+    runs-on: namespace-profile-linux
+    steps:
+      - run: make
+  depot:
+    runs-on: depot-ubuntu-24.04-arm-8
+    steps:
+      - run: make
