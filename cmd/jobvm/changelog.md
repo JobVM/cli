@@ -9,6 +9,69 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [0.1.1] - 2026-12-13
+
+### Upgrade notes
+
+- The module now also needs the provider `hashicorp/google-beta` (`>=
+  7.0, < 8.0`). Run `terraform init -upgrade` before the plan. It uses
+  the same credentials as the `google` provider.
+
+### Changed
+
+- Setup pages and console: the pages are easy to read on a phone. They
+  use one shared inline stylesheet: 16 px text, buttons and fields that
+  are large enough to tap, long URLs and code that wrap, no horizontal
+  scroll at 360 px, and light and dark colors from the system
+  preference. The pages load no external file, and the
+  Content-Security-Policy does not change.
+
+### Fixed
+
+- Setup page and console onboarding: the install step now tells the
+  owner to select "Only select repositories" and the repositories of
+  this install. A caution tells that two JobVM installs on the same
+  repository both start a VM for the same job. Before, an App on "All
+  repositories" of an organization with a second JobVM install gave a
+  second VM that got no job. Found in the clean install test of 0.1.0.
+- Terraform module: the first apply in a new project no longer fails
+  with "Service account service-NUMBER@gcp-sa-bigquerydatatransfer...
+  does not exist". The module now makes the service agent of the
+  BigQuery Data Transfer Service (`google_project_service_identity`)
+  before it gives that agent a role. Found in the clean install test of
+  0.1.0. For 0.1.0, run this command once before the apply: `gcloud beta
+  services identity create --service=bigquerydatatransfer.googleapis.com
+  --project PROJECT`.
+- CLI installer: when `cosign` is on the PATH, `install.sh` checks the
+  signature with the certificate identity of `github.com/JobVM/cli` (the
+  exact case of the organization name). With `jobvm/cli`, the check
+  failed for each release. The signature check commands in the docs use
+  the same case now.
+- Telemetry: the root span of a skipped job is no longer lost. GitHub
+  can report the end of a skipped job 1 s before its start, and the
+  trace backend refused that span. The span now has no length in that
+  case.
+- `jobvm install` and `jobvm init`: a new project no longer stops step 1
+  at once with HTTP 403 ("Caller does not have required permission to
+  use project"). Google Cloud gives this error in the first minutes
+  after `gcloud projects create`. The CLI now tries again for up to 3
+  minutes and prints one line for each wait. When the error stays, the
+  message tells you to wait some minutes and run the command again, and
+  to check the roles if the error does not go away. Other HTTP 403
+  errors still stop at once. The preflight checks `pre.gcp.project` and
+  `pre.gcp.apis` give the same hint. Found in the clean install test of
+  0.1.0.
+- Doctor: a new install no longer shows a FAIL for the `ping` webhook.
+  GitHub sends the ping when the owner creates the App, often about 1 s
+  before the controller saves the App and its webhook secret. The
+  controller then answers 401. A ping carries no job. Now
+  `gh.deliveries` and `gcp.webhook-intake` do not count a failed ping
+  and show an INFO detail. When the only webhook is a failed ping,
+  `gh.deliveries` gives a WARN. Also, after the setup saves a new App,
+  the controller asks GitHub to send the failed ping again. A failure of
+  that request only writes a log line. Found in the clean install test
+  of 0.1.0.
+
 ## [0.1.0] - 2026-12-11
 
 JobVM runs each GitHub Actions job on a new, short-lived VM in your own
@@ -4654,4 +4717,5 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[0.1.1]: https://github.com/jobvm/cli/releases/tag/v0.1.1
 [0.1.0]: https://github.com/jobvm/cli/releases/tag/v0.1.0

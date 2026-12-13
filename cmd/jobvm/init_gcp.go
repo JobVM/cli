@@ -95,9 +95,13 @@ func (o *initOpts) gcpChecks(ctx context.Context, out io.Writer) error {
 // failure is not fatal: jobvm init prints the command and goes on.
 func (o *initOpts) enableAPIs(ctx context.Context, api gcpdoctor.API, out io.Writer) {
 	e := &gcpdoctor.APIEnabler{API: api, Project: o.Project, Sleep: initSleep}
-	off, err := e.Off(ctx, gcpdoctor.InitAPIs)
+	off, err := e.OffWait(ctx, gcpdoctor.InitAPIs, func(d time.Duration) { fmt.Fprintf(out, "APIs: %s\n", newProjectWait(d)) })
 	if err != nil {
 		o.apisCmd = gcpdoctor.EnableCommand(o.Project, gcpdoctor.InitAPIs)
+		if gcpdoctor.IsProjectNotReady(err) {
+			fmt.Fprintf(out, "APIs: not turned on: %s\n", newProjectStop(o.Project, err, "jobvm init", o.apisCmd))
+			return
+		}
 		fmt.Fprintf(out, "APIs: not turned on (cannot list the services: %s). Fix: %s\n", core.Trunc(err.Error(), 120), o.apisCmd)
 		return
 	}

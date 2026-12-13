@@ -329,8 +329,11 @@ func (i *installer) apis(ctx context.Context, api gcpdoctor.API) error {
 	o := i.o
 	e := &gcpdoctor.APIEnabler{API: api, Project: o.Project, Sleep: initSleep}
 	all := gcpdoctor.EnableCommand(o.Project, gcpdoctor.InitAPIs)
-	off, err := e.Off(ctx, gcpdoctor.InitAPIs)
+	off, err := e.OffWait(ctx, gcpdoctor.InitAPIs, func(d time.Duration) { i.say("%s", newProjectWait(d)) })
 	if err != nil {
+		if gcpdoctor.IsProjectNotReady(err) {
+			return errStop{newProjectStop(o.Project, err, "jobvm install", all)}
+		}
 		return errStop{fmt.Sprintf("cannot list the APIs of %s (%s). Turn them on: %s", o.Project, core.Trunc(err.Error(), 120), all)}
 	}
 	if len(off) == 0 {
@@ -348,6 +351,19 @@ func (i *installer) apis(ctx context.Context, api gcpdoctor.API) error {
 	}
 	i.say("turned on %s", apiCount(len(done)))
 	return nil
+}
+
+// newProjectWait is the line for one wait of APIEnabler.OffWait.
+func newProjectWait(d time.Duration) string {
+	return fmt.Sprintf("the project can be new; Google Cloud can need some minutes before it accepts calls; trying again in %s (HTTP 403)", d)
+}
+
+// newProjectStop is the stop message when the HTTP 403 of
+// gcpdoctor.IsProjectNotReady stays after all tries of OffWait.
+func newProjectStop(project string, err error, cmd, enable string) string {
+	return fmt.Sprintf("cannot use project %s yet (%s). The project can be new: wait some minutes, then run %s again. "+
+		"If the error stays, check the roles: ask for roles/serviceusage.serviceUsageConsumer on %s, or turn the APIs on: %s",
+		project, core.Trunc(err.Error(), 120), cmd, project, enable)
 }
 
 // doctorDoc runs one doctor stage with --json and decodes the result.

@@ -121,6 +121,11 @@ func (p *Preflight) account(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
+// newProjectFix is the fix for the HTTP 403 of IsProjectNotReady.
+func newProjectFix(project string) string {
+	return "the project can be new: wait some minutes, then run the preflight again; if the error stays, ask for roles/serviceusage.serviceUsageConsumer on " + project
+}
+
 func (p *Preflight) checkProject(ctx context.Context) provider.Result {
 	who := p.account(ctx)
 	if who == "" {
@@ -134,10 +139,10 @@ func (p *Preflight) checkProject(ctx context.Context) provider.Result {
 			return fail("gcloud services enable cloudresourcemanager.googleapis.com --project "+p.Project+"; wait 1 minute, then run the preflight again",
 				"the Cloud Resource Manager API is off in %s (a new project has it off)", p.Project)
 		}
-		if IsDenied(err) && strings.Contains(err.Error(), "serviceusage.services.use") {
+		if IsProjectNotReady(err) {
 			// Right after "gcloud projects create", the owner role can
 			// need 1 to 2 minutes before this call works.
-			return fail("wait 2 minutes and run the preflight again (a new project); else ask for roles/serviceusage.serviceUsageConsumer on "+p.Project,
+			return fail(newProjectFix(p.Project),
 				"%s cannot use project %s yet: %v", who, p.Project, err)
 		}
 		if IsDenied(err) || IsNotFound(err) {
@@ -233,6 +238,10 @@ func (p *Preflight) enabledAPIs(ctx context.Context) (map[string]bool, error) {
 func (p *Preflight) apis(ctx context.Context) provider.Result {
 	on, err := p.enabledAPIs(ctx)
 	if err != nil {
+		if IsProjectNotReady(err) {
+			return provider.Result{Status: provider.Skip, Fix: newProjectFix(p.Project),
+				Reason: "list services: cannot use project " + p.Project + " yet: " + core.Trunc(err.Error(), 120)}
+		}
 		return apiErr("list services", err)
 	}
 	var boot, rest []string

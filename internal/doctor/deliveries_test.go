@@ -145,3 +145,28 @@ func TestSummarizeDeliveriesNoGUID(t *testing.T) {
 	r := summarizeDeliveries(appList(dl(2, "", time.Minute, 200), dl(1, "", 2*time.Minute, 500)), t0)
 	expect(t, r, provider.Fail, "2 deliveries (2 webhooks) in 24h, 1 webhooks failed (1 in 1h)")
 }
+
+func TestSummarizeDeliveriesFailedPing(t *testing.T) {
+	// The M1 install: GitHub sent the ping before the controller saved
+	// the App (HTTP 401), and the later webhooks passed. A ping carries
+	// no job: no FAIL, an INFO detail.
+	ping := dl(1, "p", 10*time.Minute, 401)
+	ping.Event = "ping"
+	r := summarizeDeliveries(appList(dl(3, "b", time.Minute, 202), dl(2, "a", 5*time.Minute, 202), ping), t0)
+	expect(t, r, provider.Pass, "3 deliveries (3 webhooks) in 24h, 0 webhooks failed (0 in 1h)")
+	if !hasDetail(r, "INFO: 1 ping webhooks failed") || hasDetail(r, "HTTP 401") || r.Fix != "" {
+		t.Errorf("details %v fix %q", r.Details, r.Fix)
+	}
+	// Only the failed ping: no delivery shows that the webhooks work.
+	r = summarizeDeliveries(appList(ping), t0)
+	expect(t, r, provider.Warn, "1 deliveries (1 webhooks) in 24h, 0 webhooks failed (0 in 1h)")
+	if !hasDetail(r, "INFO: 1 ping webhooks failed") || !strings.Contains(r.Fix, "run a job") {
+		t.Errorf("details %v fix %q", r.Details, r.Fix)
+	}
+	// A failed job webhook next to the ping is still a FAIL.
+	r = summarizeDeliveries(appList(dl(2, "a", 5*time.Minute, 401), ping), t0)
+	expect(t, r, provider.Fail, "2 deliveries (2 webhooks) in 24h, 1 webhooks failed (1 in 1h)")
+	if !hasDetail(r, "HTTP 401: 1") || !hasDetail(r, "INFO: 1 ping webhooks failed") {
+		t.Errorf("details %v", r.Details)
+	}
+}

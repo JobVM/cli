@@ -114,6 +114,37 @@ func (e *APIEnabler) Off(ctx context.Context, apis []string) ([]string, error) {
 	return off, nil
 }
 
+// NewProjectWaits are the waits of OffWait between the tries: 3 minutes
+// in total. In the M1 install of 2026-12-12, the first call failed in
+// the first minute after "gcloud projects create" and passed about 1
+// minute later.
+var NewProjectWaits = []time.Duration{
+	10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second,
+	30 * time.Second, 30 * time.Second, 30 * time.Second,
+}
+
+// OffWait is Off for a project that can be new. When the list gives the
+// HTTP 403 of IsProjectNotReady, OffWait waits and tries again, with the
+// waits of NewProjectWaits. Before each wait it calls notify with the
+// wait (notify can be nil). Other errors stop at once. After the last
+// try, the error is the last error.
+func (e *APIEnabler) OffWait(ctx context.Context, apis []string, notify func(time.Duration)) ([]string, error) {
+	sleep := e.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	for n := 0; ; n++ {
+		off, err := e.Off(ctx, apis)
+		if err == nil || !IsProjectNotReady(err) || n == len(NewProjectWaits) || ctx.Err() != nil {
+			return off, err
+		}
+		if notify != nil {
+			notify(NewProjectWaits[n])
+		}
+		sleep(NewProjectWaits[n])
+	}
+}
+
 // Enable turns on the APIs of the list that are off and waits until the
 // service list shows them as on. It returns the APIs that it turned on.
 // Google needs some seconds to some minutes after the call (measured

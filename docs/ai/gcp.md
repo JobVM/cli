@@ -294,10 +294,14 @@ The user does this step in a browser. Tell the user:
    selects the account from `allowed_owners`.
 3. Read the permission list on the page, click "Create the GitHub App",
    then confirm on GitHub.
-4. On the next page, install the App on the repositories that will use
-   JobVM. For the first-job test, choose a **private** repository: by
-   default, the controller refuses jobs from public repositories
-   (`allowed_public_repos = []`).
+4. On the next page, click "Install the App on GitHub". On GitHub,
+   select "Only select repositories", then select the repositories that
+   will use JobVM. For the first-job test, choose a **private**
+   repository: by default, the controller refuses jobs from public
+   repositories (`allowed_public_repos = []`). Caution: do not select
+   "All repositories" when another JobVM install uses the same
+   account. Two JobVM installs on the same repository both start a VM
+   for the same job.
 
 The permissions follow `runner_scope` (default `auto`). An App for an
 organization gets "Organization self-hosted runners: write" and no

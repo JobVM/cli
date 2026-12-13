@@ -102,7 +102,7 @@ func TestPreflightProblems(t *testing.T) {
 	f.set("GET", crmAPI+"projects/p1", &HTTPError{Code: 403, Msg: "Caller does not have required permission to use project p1. Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission"})
 	r = preflightRun(t, f, nil, "pre.gcp.project")
 	want(t, r, provider.Fail, "cannot use project p1 yet")
-	if !strings.Contains(r.Fix, "wait 2 minutes") {
+	if !strings.Contains(r.Fix, "wait some minutes") || !strings.Contains(r.Fix, "serviceUsageConsumer") {
 		t.Errorf("fix: %q", r.Fix)
 	}
 }

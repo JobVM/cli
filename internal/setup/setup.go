@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/pagestyle"
 	"html/template"
 	"io"
 	"log/slog"
@@ -102,8 +103,10 @@ type Handler struct {
 	APIURL     string // https://api.github.com when empty
 	WebURL     string // https://github.com when empty
 	Store      Store
-	Configured func() bool     // true when an App exists already
-	OnDone     func(AppConfig) // optional: use the new App at once
+	Configured func() bool // true when an App exists already
+	// OnDone gets the new App after the save and after OnChange. Then
+	// the controller uses the webhook secret of the App. Optional.
+	OnDone func(AppConfig)
 	// Apps returns the Apps in use now. The handler uses it when the Store
 	// cannot load the list. Optional.
 	Apps func() []AppConfig
@@ -376,10 +379,15 @@ func (h *Handler) manifestFor(n int, perms PermOptions) map[string]any {
 	}
 }
 
-// styleText is the text of the inline style element of the setup pages.
-const styleText = `body{font:16px/1.5 system-ui,sans-serif;max-width:44rem;margin:3rem auto;padding:0 1rem}
-button{font-size:1rem;padding:.6rem 1.2rem}code{background:#8882;padding:0 .3rem}.warn{border-left:4px solid #c60;padding-left:.8rem}
-td{vertical-align:top;padding:.2rem .5rem}`
+// styleText is the text of the inline style element of the setup pages:
+// the shared stylesheet and the rules of the setup pages.
+const styleText = pagestyle.Base + `h1{margin-top:1rem}
+.steps li{margin:.6rem 0}.choices{list-style:none;padding:0}.choices a{display:flex;align-items:center;min-height:var(--target);padding:.6rem .8rem;margin:.4rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);font-weight:600}
+form p{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}form label{flex:1 1 14rem}form label input{margin-top:.25rem}
+.perms td:first-child{white-space:nowrap}
+@media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--line)}.perms td{display:block;border:0;padding:.1rem 0}.perms td:first-child{white-space:normal}
+form button,a.button{width:100%}}
+`
 
 const style = `<style>` + styleText + `</style>`
 
@@ -419,7 +427,7 @@ func (h *Handler) csp() string {
 
 var page = template.Must(template.New("p").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JobVM setup</title>` + style + `</head>
+<meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
 <body><h1>JobVM setup</h1>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Warn}}<p class="warn">{{.Warn}}</p>{{end}}
@@ -431,7 +439,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 {{if .AddLink}}<p><a href="{{.AddLink}}">Add another GitHub App</a>. Each App has its own GitHub API rate limit.
 An organization owner must click "Create" on GitHub.</p>{{end}}
 {{if .Choices}}<p>Select the GitHub account of the App. The App is private: only this account can install it.</p>
-<ul>{{range .Choices}}<li><a href="{{.Link}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
+<ul class="choices">{{range .Choices}}<li><a href="{{.Link}}">{{.Name}}</a></li>{{end}}</ul>{{end}}
 {{if .AskOwner}}<form method="get" action="/setup">{{if .AddParam}}<input type="hidden" name="add" value="1">{{end}}
 <p><label>GitHub organization <input name="owner" required pattern="[A-Za-z0-9][A-Za-z0-9-]{0,38}"></label>
 <button type="submit">Next</button></p></form>
@@ -447,7 +455,7 @@ A personal App cannot be installed on an organization.</p>
 {{else}}<p class="warn">Sign in to GitHub as an owner of <code>{{.Owner}}</code> before you click.
 If GitHub shows "404", the account is not an organization or you are not its owner.</p>{{end}}
 <p>The App asks for these permissions:</p>
-<table>{{range .Perms}}<tr><td><code>{{.Name}}: {{.Level}}</code></td><td>{{.Why}}</td></tr>{{end}}</table>
+<table class="perms">{{range .Perms}}<tr><td><code>{{.Name}}: {{.Level}}</code></td><td>{{.Why}}</td></tr>{{end}}</table>
 {{if .FilesLink}}<p>{{if .NoFiles}}This App does not read repository files: the repository config, the matrix max-parallel cap, the optimizer, and the sticky disk save do not work.
 <a href="{{.FilesLink}}">Ask for "contents: read"</a>.{{else}}You can leave out "contents: read". Then the repository config, the matrix max-parallel cap, the optimizer, and the sticky disk save do not work.
 <a href="{{.FilesLink}}">Leave it out</a>.{{end}}</p>{{end}}
@@ -456,14 +464,23 @@ If GitHub shows "404", the account is not an organization or you are not its own
 <button type="submit">Create the GitHub App</button>
 </form>
 {{end}}
-{{if .Install}}<p><a href="{{.Install}}">Install the App on your repositories</a>.{{if .Extra}} Select the same accounts and repositories as the first App. JobVM uses the new App at once; no restart is necessary.{{else}} Then add <code>runs-on: jobvm/cpu=2</code> to a job.{{end}}</p>{{end}}
+{{if .Install}}<h2>Install the App</h2>
+<p class="warn"><strong>Caution:</strong> do not install the App on "All repositories" of an account that has another JobVM install.
+Two JobVM installs on the same repository both start a VM for the same job. One of the two VMs gets no job.</p>
+<ol class="steps">
+<li>Open the install page on GitHub:<br><a class="button" href="{{.Install}}">Install the App on GitHub</a></li>
+<li>Select "Only select repositories".</li>
+<li>Select {{if .Extra}}the same repositories as the first App{{else}}the repositories for this JobVM install{{end}}.</li>
+<li>Click "Install".</li>
+</ol>
+{{if .Extra}}<p>JobVM uses the new App at once. A restart is not necessary.</p>{{else}}<p>Then add <code>runs-on: jobvm/cpu=2</code> to a job.</p>{{end}}{{end}}
 </body></html>`))
 
 // unlock is the page that moves the token from the URL fragment into a
 // POST body. The script runs only on this page.
 var unlock = template.Must(template.New("u").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JobVM setup</title>` + style + `</head>
+<meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
 <body><h1>JobVM setup</h1>
 {{if .}}<p class="warn">{{.}}</p>{{end}}
 <form id="f" method="post" action="/setup/session">
@@ -787,11 +804,11 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Log.Info("setup: GitHub App created", "app_id", cfg.AppID, "slug", cfg.Slug, "owner", cfg.Owner, "name", cfg.Name, "apps", len(apps))
-	if h.OnDone != nil {
-		h.OnDone(cfg)
-	}
 	if h.OnChange != nil {
 		h.OnChange(apps)
+	}
+	if h.OnDone != nil {
+		h.OnDone(cfg)
 	}
 	install := h.web() + "/apps/" + url.PathEscape(cfg.Slug) + "/installations/new"
 	d := pageData{Message: fmt.Sprintf("The GitHub App %q (%s) is ready.", cfg.Slug, cfg.Name),

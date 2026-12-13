@@ -32,6 +32,9 @@ type API interface {
 type HTTPError struct {
 	Code int
 	Msg  string
+	// Reason is the reason of the first ErrorInfo detail, for example
+	// USER_PROJECT_DENIED. "": the answer has no ErrorInfo.
+	Reason string
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Code, e.Msg) }
@@ -46,6 +49,21 @@ func IsNotFound(err error) bool {
 func IsDenied(err error) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && he.Code == http.StatusForbidden
+}
+
+// IsProjectNotReady tells if err is the HTTP 403 USER_PROJECT_DENIED:
+// "Caller does not have required permission to use project". Right
+// after "gcloud projects create", Google Cloud gives this error for 1 to
+// 2 minutes (measured on 2026-11-26 and 2026-12-12). A caller without
+// the permission serviceusage.services.use gets the same error.
+func IsProjectNotReady(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusForbidden {
+		return false
+	}
+	return he.Reason == "USER_PROJECT_DENIED" ||
+		strings.Contains(he.Msg, "required permission to use project") ||
+		strings.Contains(he.Msg, "serviceusage.services.use")
 }
 
 // The API roots.
@@ -136,6 +154,9 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		var e struct {
 			Error struct {
 				Message string `json:"message"`
+				Details []struct {
+					Reason string `json:"reason"`
+				} `json:"details"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
@@ -143,7 +164,14 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		if msg == "" {
 			msg = strings.TrimSpace(string(data))
 		}
-		return &HTTPError{Code: resp.StatusCode, Msg: firstLine(msg)}
+		reason := ""
+		for _, d := range e.Error.Details {
+			if d.Reason != "" {
+				reason = d.Reason
+				break
+			}
+		}
+		return &HTTPError{Code: resp.StatusCode, Msg: firstLine(msg), Reason: reason}
 	}
 	if out == nil {
 		return nil

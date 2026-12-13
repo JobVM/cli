@@ -130,6 +130,11 @@ type Failed struct {
 // have no 2xx answer and whose newest delivery has a Retryable status
 // code. The order is the order of the first delivery of each GUID in ds.
 func FailedDeliveries(ds []Delivery) []Failed {
+	return failedOf(ds, "workflow_job")
+}
+
+// failedOf is FailedDeliveries for the deliveries of one event.
+func failedOf(ds []Delivery, event string) []Failed {
 	type info struct {
 		ok    bool
 		tries int
@@ -138,7 +143,7 @@ func FailedDeliveries(ds []Delivery) []Failed {
 	by := map[string]*info{}
 	var order []string
 	for _, d := range ds {
-		if d.Event != "workflow_job" {
+		if d.Event != event {
 			continue
 		}
 		in, seen := by[d.GUID]
@@ -176,4 +181,25 @@ func FailedToRetry(ds []Delivery, maxTries int) []int64 {
 		}
 	}
 	return out
+}
+
+// RedeliverPings asks GitHub to send again each failed ping webhook of the
+// App that is not older than since. It returns the count of redelivered
+// pings. GitHub sends the ping when the owner creates the App, often
+// before the controller saved the App and its webhook secret. The
+// controller then answers 401 to the ping. A ping carries no job, but the
+// failed delivery stays in the App settings.
+func (a *App) RedeliverPings(ctx context.Context, since time.Time) (int, error) {
+	r, err := a.ReadDeliveries(ctx, "", since, 1)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, f := range failedOf(r.Deliveries, "ping") {
+		if err := a.Redeliver(ctx, f.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

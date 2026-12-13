@@ -135,11 +135,13 @@ func TestManifestFlow(t *testing.T) {
 
 	store := &memStore{}
 	var done *AppConfig
+	var calls []string
 	h := &Handler{
 		Token: "tok", ServiceURL: "https://ctl.example", AppName: "JobVM p",
 		APIURL: gh.URL, WebURL: "https://github.example", Store: store,
 		Configured: func() bool { return done != nil },
-		OnDone:     func(c AppConfig) { done = &c },
+		OnDone:     func(c AppConfig) { done = &c; calls = append(calls, "done") },
+		OnChange:   func([]AppConfig) { calls = append(calls, "change") },
 		Log:        quiet(),
 		Owners:     []string{"acme"},
 		OwnerType:  func(context.Context, string) (string, error) { return "Organization", nil },
@@ -213,8 +215,21 @@ func TestManifestFlow(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "jobvm/cpu=2") {
 		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
+	// The install step tells the owner to select the repositories
+	// (fault 4 of the M1 record in docs/e2e-results.md).
+	for _, want := range []string{"Only select repositories", "the repositories for this JobVM install",
+		"Two JobVM installs on the same repository", `class="button"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("the install step has no %q", want)
+		}
+	}
 	if len(store.saved) != 1 || store.saved[0].AppID != 42 || store.saved[0].WebhookSecret != "whs" || done == nil {
 		t.Errorf("saved %+v", store.saved)
+	}
+	// OnDone comes after OnChange: then the controller has the new
+	// webhook secret, and OnDone can ask GitHub to send the ping again.
+	if fmt.Sprint(calls) != "[change done]" {
+		t.Errorf("calls %v, want [change done]", calls)
 	}
 	// After the first App, the page is off (setup_page "auto").
 	if rec := c.get("/setup"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "exists already") ||
@@ -473,6 +488,9 @@ func TestAddSecondApp(t *testing.T) {
 	rec := c.get("/setup/callback?code=c2&state=" + url.QueryEscape(state))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "https://github.example/apps/jobvm-p-jobvm-2/installations/new") {
 		t.Fatalf("callback %d %s", rec.Code, rec.Body)
+	}
+	if b := rec.Body.String(); !strings.Contains(b, "Only select repositories") || !strings.Contains(b, "the same repositories as the first App") {
+		t.Errorf("the install step of App 2: %s", b)
 	}
 	if len(store.apps) != 2 || store.apps[1].Name != "jobvm-2" || store.apps[1].AppID != 43 || len(changed) != 2 {
 		t.Errorf("apps %+v changed %d", store.apps, len(changed))
@@ -793,5 +811,58 @@ func TestManifestListing(t *testing.T) {
 	}
 	if d := h.manifestFor(2, PermOptions{})["description"].(string); d != "More GitHub API rate limit for JobVM (App 2). It gets no webhooks." {
 		t.Errorf("App 2 description %q", d)
+	}
+}
+
+// TestPagesForPhones checks that each setup page is ready for a phone
+// and keeps its CSP: the viewport and color-scheme meta, one inline
+// style element whose hash is in the CSP, and nothing from another
+// origin.
+func TestPagesForPhones(t *testing.T) {
+	gh := ghConversion("acme", "Organization")
+	defer gh.Close()
+	h := &Handler{
+		Token: "tok", ServiceURL: "https://ctl.example", AppName: "JobVM p",
+		APIURL: gh.URL, WebURL: "https://github.example", Store: &memStore{},
+		Log: quiet(), Owners: []string{"acme", "beta"}, Page: PageOn,
+		OwnerType: func(context.Context, string) (string, error) { return "Organization", nil },
+	}
+	c := newClient(t, h)
+	pages := map[string]*httptest.ResponseRecorder{"unlock": c.get("/setup")}
+	c.login("tok")
+	pages["choice"] = c.get("/setup")
+	pages["form"] = c.get("/setup?owner=acme")
+	state := url.QueryEscape(c.formState("/setup?owner=acme"))
+	pages["installed"] = c.get("/setup/callback?code=abc123&state=" + state)
+	pages["error"] = c.get("/setup/callback?code=abc123&state=wrong")
+
+	re := regexp.MustCompile(`(?s)<style>(.*?)</style>`)
+	for name, rec := range pages {
+		body := rec.Body.String()
+		for _, want := range []string{`<meta name="viewport" content="width=device-width,initial-scale=1">`,
+			`<meta name="color-scheme" content="light dark">`, "prefers-color-scheme:dark", "overflow-wrap:anywhere"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: no %q", name, want)
+			}
+		}
+		m := re.FindAllStringSubmatch(body, -1)
+		if len(m) != 1 {
+			t.Fatalf("%s: %d style elements, want 1", name, len(m))
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "style-src "+cspHash(m[0][1])+";") {
+			t.Errorf("%s: the CSP %q does not allow the style element", name, csp)
+		}
+		if strings.Contains(body, "@import") || strings.Contains(body, "url(") || strings.Contains(body, `style="`) {
+			t.Errorf("%s: the page loads a style from a file or has a style attribute", name)
+		}
+		if strings.Contains(body, "whs") || strings.Contains(body, "PRIVATE KEY") {
+			t.Errorf("%s: the page shows a secret value", name)
+		}
+	}
+	if !strings.Contains(pages["choice"].Body.String(), `<ul class="choices">`) {
+		t.Errorf("choice page: %s", pages["choice"].Body)
+	}
+	if !strings.Contains(pages["form"].Body.String(), `<table class="perms">`) {
+		t.Errorf("form page: %s", pages["form"].Body)
 	}
 }

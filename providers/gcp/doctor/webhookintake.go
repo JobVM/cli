@@ -52,7 +52,7 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}
-	var hooks, scans, badSig, scansAfter int
+	var hooks, scans, badSig, badPings, scansAfter int
 	var lastHook time.Time
 	var recs []events.Record
 	for _, e := range es {
@@ -67,6 +67,14 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 			if r.Time.After(lastHook) {
 				lastHook = r.Time
 			}
+		case r.Event == string(events.WebhookReceived) && r.Reason == string(events.BadSignature) && r.Details["github_event"] == "ping":
+			// A ping carries no job. GitHub sends it when the owner
+			// creates the App, often before the controller saved the
+			// App and its secret (fault 3 of the M1 record in
+			// docs/e2e-results.md). The event name is not signed, but
+			// a real secret mismatch also gives bad signatures for the
+			// job webhooks, and the check counts those.
+			badPings++
 		case r.Event == string(events.WebhookReceived) && r.Reason == string(events.BadSignature):
 			badSig++
 		case r.Event == string(events.JobRelaunch) && r.Reason == string(events.ScanLostWebhook):
@@ -88,6 +96,10 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 	details := []string{
 		fmt.Sprintf("queued webhooks: %d; jobs found only by the scan: %d; webhooks with a bad signature: %d", hooks, scans, badSig),
 		docsurl.Links("the scan runs only with the reconciler (JOBVM_STATE_BUCKET) and reads at most the 10 newest repositories (docs/events.md)"),
+	}
+	if badPings > 0 {
+		details = append(details, fmt.Sprintf("INFO: %d ping webhooks with a bad signature; a ping carries no job, and the check does not count it "+
+			"(GitHub sends the ping when the App is made, often before the controller saved the App and its webhook secret)", badPings))
 	}
 	if !lastHook.IsZero() {
 		details = append(details, "newest queued webhook: "+lastHook.UTC().Format(time.RFC3339))

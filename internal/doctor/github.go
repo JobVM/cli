@@ -774,6 +774,11 @@ func oldestDelivery(ds []delivery) time.Time {
 // webhooks and the failed webhooks. The counts and the code of the newest
 // delivery of a failed webhook go in the result, never a payload.
 //
+// A failed ping webhook is not a failure: it carries no job. The check
+// shows an INFO detail for it (fault 3 of the M1 record in
+// docs/e2e-results.md). When all webhooks are failed pings, the result is
+// a WARN: no delivery shows that the webhooks work.
+//
 // The App janitor redelivers only a failed workflow_job webhook of the
 // App with a retryable code (github.FailedDeliveries). A 3xx answer is a
 // redirect, not a refusal: GitHub does not follow it.
@@ -812,7 +817,7 @@ func summarizeDeliveries(in deliveryList, now time.Time) provider.Result {
 		}
 	}
 	codes := map[string]int{}
-	var failed, failedHour, refused, redirected, janitor, again int
+	var failed, failedHour, refused, redirected, janitor, again, pings int
 	for _, k := range order {
 		h := by[k]
 		if h.ok {
@@ -822,6 +827,13 @@ func summarizeDeliveries(in deliveryList, now time.Time) provider.Result {
 			continue
 		}
 		d := h.last
+		if d.Event == "ping" {
+			// A ping carries no job. GitHub sends it when the owner
+			// creates the App, often before the controller saved the
+			// App and its secret: then the answer is 401.
+			pings++
+			continue
+		}
 		failed++
 		if now.Sub(d.DeliveredAt) <= time.Hour {
 			failedHour++
@@ -876,6 +888,15 @@ func summarizeDeliveries(in deliveryList, now time.Time) provider.Result {
 	}
 	if again > 0 {
 		r.Details = append(r.Details, fmt.Sprintf("INFO: %d webhooks were delivered again", again))
+	}
+	if pings > 0 {
+		r.Details = append(r.Details, fmt.Sprintf("INFO: %d ping webhooks failed; a ping carries no job, and the check does not count it as a failure "+
+			"(GitHub sends the ping when the App is made, often before the controller saved the App and its webhook secret)", pings))
+		if pings == len(order) {
+			// Only failed pings: no delivery shows that the webhooks work.
+			r.Status = provider.Warn
+			r.Fix = "run a job with a jobvm label, then run doctor again"
+		}
 	}
 	switch {
 	case failedHour > 0:

@@ -25,12 +25,19 @@ type initFake struct {
 	*fakeAPI
 	on      map[string]bool
 	enabled []string
+	// listErrs are the answers of the first reads of the service list.
+	listErrs []error
 }
 
 const usageURL = "https://serviceusage.googleapis.com/v1/projects/acme-ci-123/services"
 
 func (f *initFake) Get(ctx context.Context, url string, out any) error {
 	if strings.HasPrefix(url, usageURL+"?") {
+		if len(f.listErrs) > 0 {
+			err := f.listErrs[0]
+			f.listErrs = f.listErrs[1:]
+			return err
+		}
 		var s []any
 		for a := range f.on {
 			s = append(s, map[string]any{"config": map[string]any{"name": a}})

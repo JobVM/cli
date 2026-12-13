@@ -309,3 +309,36 @@ func TestAppTokenSingleflightAndForget(t *testing.T) {
 		t.Fatalf("after matching forget: tok=%q err=%v calls=%d", tok, err, calls.Load())
 	}
 }
+
+func TestRedeliverPings(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	now := time.Now().UTC()
+	var posts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/app/hook/deliveries":
+			json.NewEncoder(w).Encode([]map[string]any{
+				// The failed ping of the new App: send it again.
+				{"id": 1, "guid": "p", "event": "ping", "status_code": 401, "delivered_at": now},
+				// A failed job webhook: the App janitor sends it, not this call.
+				{"id": 2, "guid": "j", "event": "workflow_job", "status_code": 401, "delivered_at": now},
+				// A ping that passed.
+				{"id": 3, "guid": "q", "event": "ping", "status_code": 200, "delivered_at": now},
+			})
+		case r.Method == "POST":
+			posts = append(posts, r.URL.Path)
+			w.WriteHeader(202)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+	}))
+	defer srv.Close()
+	app := &App{AppID: 1, Key: key, BaseURL: srv.URL}
+	n, err := app.RedeliverPings(context.Background(), now.Add(-10*time.Minute))
+	if err != nil || n != 1 {
+		t.Fatalf("n %d err %v, want 1 redelivery", n, err)
+	}
+	if !slices.Equal(posts, []string{"/app/hook/deliveries/1/attempts"}) {
+		t.Errorf("posts %v", posts)
+	}
+}
