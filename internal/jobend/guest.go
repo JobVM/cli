@@ -31,7 +31,10 @@ const (
 	// samples of /proc/stat), mem_p95_mb and mem_max_mb (MemTotal minus
 	// MemAvailable), mem_total_mb, vcpus, n (the sample count) and
 	// interval_s. Only the samples between the job start and the job
-	// end count, when the agent knows these times.
+	// end count, when the agent knows these times. A newer agent adds
+	// the CPU shares (permille): cpu_avg (busy, steal in it), iowait_avg,
+	// iowait_p95, steal_avg, steal_p95 and idle_avg, and the swap
+	// totals swap_in_mb and swap_out_mb (pswpin and pswpout).
 	AttrUsage = "jobvm/usage"
 	// AttrCPU is the CPU model that the guest sees (the first "model
 	// name" line of /proc/cpuinfo), as plain text. It is the only value
@@ -112,6 +115,17 @@ type Usage struct {
 	VCPUs                  int64
 	Samples                int64
 	IntervalS              int64
+	// Shares is true when the agent sent the CPU shares and the swap
+	// totals (a newer agent). The shares are permille of all vCPUs: the
+	// busy mean (steal in it), iowait (mean and p95), steal (mean and
+	// p95) and idle (without iowait). Busy, iowait and idle add up to
+	// about 1000.
+	Shares                       bool
+	CPUAvg, IOWaitAvg, IOWaitP95 int64
+	StealAvg, StealP95, IdleAvg  int64
+	// SwapInMB and SwapOutMB are the swap traffic of the VM in the job
+	// time (pswpin and pswpout of /proc/vmstat), in MiB.
+	SwapInMB, SwapOutMB int64
 }
 
 // Guest is what the agent reported. A zero value is not known.
@@ -429,7 +443,32 @@ func parseUsage(p map[string]int64) Usage {
 		return Usage{}
 	}
 	u.IntervalS = max(0, min(p["interval_s"], 3600))
+	parseShares(p, &u)
 	return u
+}
+
+// parseShares reads the CPU shares and the swap totals of a newer agent.
+// All must be there and in range, else Shares stays false: the older
+// fields stay valid without them.
+func parseShares(p map[string]int64, u *Usage) {
+	keys := []string{"cpu_avg", "iowait_avg", "iowait_p95", "steal_avg", "steal_p95", "idle_avg", "swap_in_mb", "swap_out_mb"}
+	v := make([]int64, len(keys))
+	for i, k := range keys {
+		x, ok := p[k]
+		lim := int64(1000)
+		if i >= 6 {
+			lim = 1 << 30 // MiB
+		}
+		if !ok || x < 0 || x > lim {
+			return
+		}
+		v[i] = x
+	}
+	if v[1] > v[2] || v[3] > v[4] || v[0]+v[1] > 1000+10 { // +10: the integer cuts of the means
+		return
+	}
+	u.Shares = true
+	u.CPUAvg, u.IOWaitAvg, u.IOWaitP95, u.StealAvg, u.StealP95, u.IdleAvg, u.SwapInMB, u.SwapOutMB = v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]
 }
 
 // DiskFullFreeMB and DiskFullPct are the limits of the disk_full class:

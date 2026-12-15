@@ -8,7 +8,7 @@ package main
 
 const productionBlock = `  # --- Production settings (https://jobvm.dev/docs/golden-setup) ---
 
-  # Egress: an external IP on each VM and no inbound traffic. No NAT start delay.
+  # Egress: an external IP on each VM and no inbound traffic. No fixed cost, no start delay.
   egress = "external_ip"
 
   # Spot first. A preempted job runs again on on-demand VMs (the module defaults).
@@ -27,16 +27,17 @@ const productionBlock = `  # --- Production settings (https://jobvm.dev/docs/gol
     max_hours   = 6
   }
 
-  # The JobVM images that you build in this project. Not set: the public JobVM images.
-  # image_x64   = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404"
-  # image_arm64 = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404-arm64"
+  # The image alias full: the public JobVM full image (the software of the GitHub ubuntu-24.04 runner).
   # images = {
   #   full = {
-  #     x64         = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404-full"
-  #     arm64       = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404-full-arm64"
-  #     min_disk_gb = 100
+  #     x64   = "projects/jobvm-public/global/images/family/jobvm-runner-ubuntu-2404-full"
+  #     arm64 = "projects/jobvm-public/global/images/family/jobvm-runner-ubuntu-2404-full-arm64"
   #   }
   # }
+
+  # Only for images that you build in this project. Not set: the public JobVM images of the release.
+  # image_x64   = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404"
+  # image_arm64 = "projects/acme-ci-prod/global/images/family/jobvm-runner-ubuntu-2404-arm64"
 
   # Cloud access: a service account that you create, for each owner/* key (organization runners).
   # repo_service_accounts = {
@@ -50,7 +51,7 @@ const productionBlock = `  # --- Production settings (https://jobvm.dev/docs/gol
   # The most vCPUs of all runner VMs at the same time. Keep it under the CPU quota of the region.
   # max_vcpus = 512
 
-  # The budget stop on the real cost. It needs roles/billing.costsManager on the billing account.
+  # Not a part of this setup: the budget stop on the real cost. It needs roles/billing.costsManager.
   # budget_amount          = 3500
   # budget_billing_account = "000000-000000-000000"
   # budget_stop_percent    = 100
@@ -60,6 +61,12 @@ const productionBlock = `  # --- Production settings (https://jobvm.dev/docs/gol
 
   # The e-mail addresses that get the alerts.
   # alert_emails = ["ci-oncall@acme.example"]
+
+  # Canary jobs: a tiny job each 15 minutes on a repository with the canary workflow file.
+  # canary = {
+  #   enabled = true
+  #   repo    = "acme/jobvm-canary"
+  # }
 
   # A BigQuery dataset for the Cloud Billing export. Turn on the export in the billing account.
   billing_export_dataset = "jobvm_billing"

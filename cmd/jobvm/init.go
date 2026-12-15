@@ -129,7 +129,7 @@ const licenseEnforced = false
 // licenseTrialText tells a new customer how to get a license before the
 // first-install grace ends (docs/license.md, "New installs").
 var licenseTrialText = docsurl.Links("License: the install runs 14 days without a license ID. Then it runs at most 2 runners at the same time; no job is refused. " +
-	"Get a trial license ID at https://jobvm.dev/pricing, set license_id in main.tf (or JOBVM_LICENSE_ID in jobvm.env) and apply. See docs/license.md.")
+	"Get a license ID at https://jobvm.dev/pricing, set license_id in main.tf (or JOBVM_LICENSE_ID in jobvm.env) and apply. See docs/license.md.")
 
 // telemetryNotice is the vendor telemetry line of jobvm init: what is
 // sent, where, and the exact setting that turns it off (operator decision
@@ -594,6 +594,7 @@ func (o *initOpts) nextSteps() []string {
 		return append(s,
 			"Build the runner image on the Incus host: images/incus/build-incus.sh",
 			o.doctorCmd("preflight"),
+			"Make the state folder that the compose file mounts and the doctor reads: sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm",
 			"Start the controller: cd "+core.ShellQuote(o.Dir)+" && docker compose up -d (or the systemd unit in deploy/homelab)",
 			o.doctorCmd("deployed"),
 			o.doctorCmd("github", repo),
@@ -1019,9 +1020,12 @@ func homelabEnv(o *initOpts) string {
 var homelabCompose = docsurl.Links(`# JobVM controller for a home lab. Written by jobvm init.
 #
 #   docker build -t jobvm-controller:homelab controller/   # in the JobVM source
+#   sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
 #   INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
 #
-# The key and token files are mounted read-only. See docs/homelab.md.
+# The key and token files are mounted read-only. The controller keeps its
+# journal and state in the host folder /var/lib/jobvm (owner uid 65532).
+# jobvm doctor reads the state there. See docs/homelab.md.
 
 services:
   controller:
@@ -1031,13 +1035,12 @@ services:
     environment:
       JOBVM_LISTEN: 0.0.0.0:8080
       JOBVM_INCUS_SOCKET: /var/lib/incus/unix.socket
-      JOBVM_JOURNAL: /home/nonroot/tasks.jsonl
     group_add:
       - "${INCUS_ADMIN_GID:?set INCUS_ADMIN_GID to the gid of the incus-admin group}"
     volumes:
       - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket
       - /etc/jobvm:/etc/jobvm:ro
-      - jobvm-state:/home/nonroot
+      - /var/lib/jobvm:/var/lib/jobvm
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true
@@ -1045,9 +1048,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-
-volumes:
-  jobvm-state:
 `)
 
 // releaseVersion is the JobVM release of a new install: the CLI version,

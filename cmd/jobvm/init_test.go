@@ -520,7 +520,7 @@ func TestHomelabPreview(t *testing.T) {
 	}
 }
 
-// TestLicenseNotice: jobvm init prints how to get a trial license only
+// TestLicenseNotice: jobvm init prints how to get a license only
 // when new installs apply degraded mode (licenseEnforced, a TODO until the
 // license server and Stripe are live).
 func TestLicenseNotice(t *testing.T) {
@@ -528,7 +528,7 @@ func TestLicenseNotice(t *testing.T) {
 		t.Errorf("license_enforce off: %q", s)
 	}
 	s := licenseNotice(true)
-	for _, want := range []string{"14 days", "trial license", "license_id", "JOBVM_LICENSE_ID", "https://jobvm.dev/docs/license"} {
+	for _, want := range []string{"14 days", "Get a license ID", "license_id", "JOBVM_LICENSE_ID", "https://jobvm.dev/docs/license"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in %q", want, s)
 		}
@@ -537,7 +537,7 @@ func TestLicenseNotice(t *testing.T) {
 	if code, err := run(context.Background(), []string{"init", "--yes", "--no-doctor", "--dir", t.TempDir(), "--provider", "homelab", "--owner", "acme"}, &out); code != 0 || err != nil {
 		t.Fatal(code, err)
 	}
-	if strings.Contains(out.String(), "trial license") != licenseEnforced {
+	if strings.Contains(out.String(), "Get a license ID") != licenseEnforced {
 		t.Errorf("licenseEnforced %v, output:\n%s", licenseEnforced, out.String())
 	}
 }

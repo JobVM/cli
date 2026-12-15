@@ -120,7 +120,7 @@ func TestProductionExample(t *testing.T) {
 // second time, and the example values become the values of the install.
 func TestProductionLines(t *testing.T) {
 	got := productionLines("acme-ci-123", "octo", map[string]bool{"egress": true, "vendor_telemetry": true})
-	for _, bad := range []string{"egress =", "vendor_telemetry", productionExampleProject, `"acme/*"`} {
+	for _, bad := range []string{"egress =", "vendor_telemetry", productionExampleProject, `"acme/`} {
 		if strings.Contains(got, bad) {
 			t.Errorf("production lines have %q:\n%s", bad, got)
 		}
@@ -128,6 +128,7 @@ func TestProductionLines(t *testing.T) {
 	for _, want := range []string{
 		"projects/acme-ci-123/global/images/family/jobvm-runner-ubuntu-2404\"",
 		`"octo/*" = "ci-acme@acme-ci-123.iam.gserviceaccount.com"`,
+		`repo    = "octo/jobvm-canary"`,
 		"  spot_strategy     = \"spot-first\"\n",
 		"  alerts = {}\n",
 		productionEnd + "\n",

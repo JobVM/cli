@@ -165,6 +165,36 @@ func (v Verifier) Verify(token string) (Lease, error) {
 	return l, nil
 }
 
+// peekIDs reads the lease_id and the license_id of a token without a
+// check of the key or the signature. Use it only to find the IDs that the
+// refresh sends for a lease whose key ID the controller does not know
+// (ErrUnknownKey, a key that the release removed). The server checks the
+// IDs itself, so a wrong value gets an error and no lease. Never use the
+// result for the license state. ok is false when the token has no valid
+// lease_id or no license_id.
+func peekIDs(token string) (leaseID, licenseID string, ok bool) {
+	rest, found := strings.CutPrefix(strings.TrimSpace(token), Prefix)
+	if !found {
+		return "", "", false
+	}
+	p64, _, found := strings.Cut(rest, ".")
+	if !found {
+		return "", "", false
+	}
+	payload, err := b64(p64)
+	if err != nil {
+		return "", "", false
+	}
+	var l struct {
+		LeaseID   string `json:"lease_id"`
+		LicenseID string `json:"license_id"`
+	}
+	if json.Unmarshal(payload, &l) != nil || !validID(l.LeaseID) || l.LicenseID == "" {
+		return "", "", false
+	}
+	return l.LeaseID, l.LicenseID, true
+}
+
 func validID(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 16

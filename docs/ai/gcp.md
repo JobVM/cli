@@ -397,8 +397,9 @@ permission with a predefined role that has it, for example
 missing roles. Tell the user these roles. Do not grant roles yourself.
 
 Without owner, this set has all 37 permissions (read with
-`gcloud iam roles describe` on 2026-11-27 and 2026-11-28; not tested
-with an apply):
+`gcloud iam roles describe` on 2026-11-27 and 2026-11-28). Before the
+apply, run `jobvm doctor --stage preflight` with the account of the
+user. `pre.gcp.iam` then shows if a permission is missing.
 
 - `roles/browser`
 - `roles/resourcemanager.projectIamAdmin`
@@ -440,8 +441,8 @@ new project":
   boot disk). The runner VMs keep their external IPs. When the IP
   addresses are the limit, `max_vms` is the address limit (8 in a new
   project), and init prints the IP quota request. Use
-  `--fit-quotas=nat` only on the user's request: Cloud NAT adds 10 to
-  50 s to each VM start and has a data cost.
+  `--fit-quotas=nat` only on the user's request: it changes the egress
+  mode, and Cloud NAT has a data cost.
 - A quota request. Send it early: the review can take minutes to days.
 
 Rules for an agent:
@@ -491,7 +492,7 @@ When the project already has a JobVM install, read the README section
 | `jobvm init`: "the module source ... is not reachable" | The module repository has no tag for this CLI version, or the network blocks `github.com`. Check `jobvm version` (a release, not `dev`). Tell the user the fix line of init; do not change `--module-source` without a request. |
 | `Quota 'CPUS_ALL_REGIONS' exceeded` or `Quota 'N2D_CPUS' exceeded` | `gcp.quota` shows the numbers and the commands. Follow "Quotas" above, or set `max_vms` lower. |
 | HTTP 500 `PermissionDenied` on the first webhooks | IAM propagation. Wait 5 minutes. Rerun the workflow in token mode. |
-| slow runner start behind Cloud NAT (`egress = "nat"`) | Cloud NAT adds 10 to 50 s to each new VM, also with the module settings (us-central1, re-measured 2026-11-30; us-east1 had no wait). Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs (docs/egress.md). Do not change `egress` without the user's request. |
+| slow runner start with `egress = "nat"` | The start time of `nat` varies by region (our tests). Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs (docs/egress.md). Do not change `egress` without the user's request. |
 | apply fails on the queue name | Cloud Tasks reserves deleted names for up to 3 days. The module adds a suffix; keep it. For the serverless queues (`NAME-sl-HEX`) after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix` (docs/serverless.md, "Do not decrease the queue count"). |
 | job VMs power off at boot; `gcp.boot-failures` WARN with `agent_loader` | The agent loader (`agent_delivery = "gzip"`, the default) failed. Read `loader_error` in the check details. A custom image needs `curl`, `base64`, `gzip` and `sha256sum`. Tell the user; `agent_delivery = "direct"` turns the loader off (docs/runner-lifecycle.md, "The agent loader"). |
 | a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; docs/security.md). |

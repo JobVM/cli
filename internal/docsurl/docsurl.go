@@ -41,6 +41,7 @@ type Page struct {
 var Pages = []Page{
 	{"README.md", "install"},
 	{"docs/golden-setup.md", "golden-setup"},
+	{"docs/labels.md", "labels"},
 	{"docs/cli.md", "cli"},
 	{"docs/knobs.md", "knobs"},
 	{"docs/architecture.md", "architecture"},

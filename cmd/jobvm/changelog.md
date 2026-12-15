@@ -9,6 +9,195 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [0.1.2] - 2026-12-15
+
+### Upgrade notes
+
+- Insights: `terraform apply` adds new columns at the end of the tables
+  `job_facts_table` and `step_facts_table` (no new table). The rows of
+  the days before the upgrade have NULL in the new columns, so the
+  stable step key (`step_key`) starts with the jobs after the upgrade.
+  To fill the new columns for older days, set `insights_refresh_days` to
+  a higher value (at most 60) for one run of the scheduled query, then
+  set it back. That run reads the log lines of all its days.
+- The cost lines get `on_demand_usd` from the VMs that the new
+  controller creates. A spot VM of the old controller has no on-demand
+  price, so `spot_savings` counts it in `spot_jobs_no_price` only.
+- Home lab with Docker Compose: the compose file now mounts the host
+  folder `/var/lib/jobvm`, not the volume `jobvm-state`. Before you
+  start the new compose file, make the folder (`sudo install -d -o 65532
+  -g 65532 -m 0700 /var/lib/jobvm`). To keep the journal and the state,
+  copy the files of the old volume into it.
+
+### Added
+
+- Terraform `controller_extra_env`: extra env variables of the
+  controller and the tasks service, for the settings that have no
+  Terraform variable. Before, `terraform apply` removed a value set by
+  hand on the Cloud Run service. The variable refuses a name that the
+  module sets, a `JOBVM_LICENSE*` name and a name for a secret. Default
+  `{}`.
+- Docs: the page `docs/labels.md` has the label keys, the machine
+  selection, the spot strategies, the images and the related install
+  settings. Before, this part was only in the README, and the docs site
+  did not show it. The README links to the page.
+- Insights: a stable step key. `step_facts` joins the GitHub step of
+  `job.steps` to each eBPF step and has `gh_step_number`, `gh_step_name`
+  and `step_key` (a hash of the step name). The views `step_daily`,
+  `baselines` and `regressions` key the steps by `step_key`. Before, a
+  new step moved the ID `__run_N` of the later steps, and the views
+  compared different steps.
+- Cost: the cost line has `on_demand_usd`, the estimate of the same VM
+  life at the on-demand price, also for a spot VM. The new insights view
+  `spot_savings` has, for each month, repository and workflow, the spot
+  saving, the estimate of the preempted spot jobs, the net saving and
+  the re-runs of the preempted jobs.
+- Events: `job.timeline` has `details.wait_ms_by_reason`, the wait of a
+  held job by its cause (a cap, the spend limit, the launch brake,
+  `max_parallel`, the operator mode, a quota, no capacity or another
+  failed launch). The optimizer rule `queue_time` adds one finding
+  (`launch_hold`) for each repository, label shape and region with held
+  jobs, with the change for the cause with the most wait. It needs a
+  state store with item keys (GCS).
+- Insights: `workflow_key` in `events`, `cost_lines` and `job_facts`,
+  the label form of the workflow name, for a join by workflow. The cost
+  line also has `workflow_name`, the name as GitHub gives it.
+- Insights: the knobs `insights_refresh_days` (default 3) and
+  `insights_refresh_long_days` (default 35). With the real cost join,
+  the Monday run of the scheduled query writes the last 35 days again,
+  so the later billing export corrections reach `job_facts`. That run
+  reads about 7 times the bytes of a daily run.
+- Terraform `job_summary_private` and the label
+  `extras=summary-private`: the GitHub job summary has no machine type
+  and no cost. The GitHub job summary of a public repository is public.
+  The job log keeps all lines. Default false.
+- Terraform `dashboards_update`: set it to true to get the new panels of
+  a module version. The key of each dashboard then has a hash of its
+  JSON, and a changed dashboard is created again (console edits of it
+  are lost). The default false keeps the dashboards as before.
+- Dashboard `jobvm-latency`: panels for the launches that waited at a
+  concurrency cap (`jobvm_cap_waits_total`) and the launch options that
+  a full quota left out (`jobvm_quota_skips_total`).
+
+### Changed
+
+- Home lab: the compose file of `jobvm init` and the example compose
+  file mount the host folder `/var/lib/jobvm` at the same path. The
+  controller keeps its journal and state there, and `jobvm doctor` reads
+  the state in the same folder. Before, the state was in a named volume,
+  and the checks `hl.job-usage` and `hl.license` read a host folder that
+  the controller did not write.
+- `jobvm init`: the license notice says "license ID", not "trial license
+  ID". JobVM offers no trial.
+- Optimizer: the rule `docker_cache` uses the measured share of the
+  BuildKit steps that came from the layer cache (job profile), when half
+  or more of the jobs have it. A build with 50 % or more cached steps
+  gets no finding. Before, the rule used only the step names and an
+  assumed cut of 50 %.
+- Images: each runner image has the smallest disk that holds its files
+  and the build. A VM boot disk cannot be smaller than its image disk,
+  so a large image disk made each job pay for that disk. New sizes: lite
+  10 GB (was 12 GB), slim 36 GB x64 and 32 GB arm64 (was 50 GB), full 70
+  GB x64 and 48 GB arm64 (was 75 GB). A job can now ask for a smaller
+  boot disk with `disk=` or the alias `min_disk_gb`. A job without
+  `disk=` still gets the default 75 GB. The image test now fails when
+  the root file system does not grow to the disk size. The images of the
+  next build get the new sizes; older images keep theirs. The docs no
+  longer recommend `min_disk_gb = 100` for the full image.
+- Job summary: the step lines show the GitHub step names (for example
+  `Build`), not the step ids (`__run_2`). The line "Top steps by time"
+  replaces "Top steps by CPU": the 3 longest steps with the wall time,
+  the CPU time and the disk bytes. A new line "Start" shows the time
+  from the queued webhook to the job start in parts: controller queue,
+  VM start, runner register and wait for the job. The step names need
+  the eBPF plugin of the next image build; with an older image, the
+  summary shows the step ids as before.
+- Usage samples: the agent records the iowait and steal shares and the
+  swap traffic (`pswpin`, `pswpout`) apart. The busy share keeps its
+  meaning. The job summary shows a line "CPU wait" for a large iowait or
+  steal share and a line "Swap" when the job used swap. A large iowait
+  share gives a disk hint, not a smaller `cpu=`. Swap of 64 MiB or more
+  gives a memory hint. The event `job.usage` has the new fields
+  `cpu_avg_pm`, `iowait_avg_pm`, `iowait_p95_pm`, `steal_avg_pm`,
+  `steal_p95_pm`, `idle_avg_pm`, `swap_in_mb` and `swap_out_mb`.
+
+### Fixed
+
+- Docs: the license page and the support data page give the address
+  `support@jobvm.dev` for the air-gapped lease, the emergency code and
+  the support data processing agreement. Before, they said "send us"
+  with no address.
+- Docs: the Docker layer cache data of the eBPF plugin (docs/cache.md),
+  the event line size (docs/events.md), the cache join of `job_facts`
+  (docs/events.md), and the fields of the view `cost_lines`
+  (docs/cost-reporting.md).
+- License: after a release removes a compromised signing key, the
+  controller refreshes at once. It sends the lease ID and the license ID
+  of its refused lease, so the license server continues the chain and
+  sends a lease of the new key. Before, the controller waited up to 48
+  hours, then sent no lease ID and got `clone_suspected`. An install
+  without `license_id` did not refresh at all. A failed try repeats at
+  most once in each hour.
+- License: the lease refresh does not follow an HTTP redirect. Before, a
+  307 or 308 answer could send the license ID to another URL, also an
+  `http` URL. A redirect now gives a new try in 1 to 2 hours.
+- License: each controller instance reads the license state at most once
+  in 5 minutes when it launches a job or reports the metric
+  `jobvm_license_state`. Before, only the instance that got the janitor
+  call read it, and the webhook service of `tasks_service = true` never
+  read it after its start. Thus a lease from `jobvm license extend` or
+  `jobvm license install` now reaches all instances in about 5 minutes.
+- Docs: the license settings table lists `license_enforce`; the license
+  page tells that GitLab job VMs get no job summary line, and when a
+  refresh tries again in 1 to 2 hours.
+- Docs: corrections from an external review of the user docs. The
+  upgrade and rollback steps now run `terraform init -upgrade` before
+  `terraform plan`. `jobvm logs --full --since` takes `168h`, not `7d`.
+  `alerts.spend_check_errors = 0` turns the policy off (not `null`). The
+  uninstall page names the right variable (`ebpf_profiles_bucket`), all
+  tables of the insights dataset and all secrets in the Terraform state.
+  The telemetry and eBPF pages list the profile parts that are off by
+  default (`udp`, `tls-sni`, `pmu`) and the real access of the profiles
+  bucket. The OTLP page shows that the agent also sets
+  `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`. The migration pages show
+  `jobvm migrate --from`. Pages that tell you to set a controller
+  environment variable by hand now say that `terraform apply` removes
+  it.
+- Alerts: `alerts = {}` (also in `jobvm install --production`) failed at
+  the apply. Cloud Monitoring refused 5 policies: a policy with more
+  than one PromQL condition, and a policy on a metric with no data yet
+  (`jobvm_spend_check_errors_total`). Each PromQL policy now has one
+  condition: the infrastructure failure, canary and provisioning
+  policies join their rules with `or`. The license copy and refresh
+  rules are in the new policy "JobVM: license copy suspected or lease
+  refresh failed" (`license = false` turns off both license policies).
+  Each controller instance now sends a zero point for each controller
+  metric of the policies at its start (label `jobvm_seed="true"`, no
+  `jobvm_install` label). The module waits 60 s after the controller is
+  ready, and then it creates the policies. The `alerts` fields do not
+  change. Update the module and the controller together: an older
+  controller does not send the zero points.
+- Docs: a second review of the public docs. The golden setup is for
+  0.1.1. It keeps the state in a Cloud Storage bucket
+  (`--state-bucket`), recommends the public JobVM images with a `full`
+  alias, keeps the default registry mirrors, and runs `terraform init
+  -upgrade` in the upgrade steps. The cache storage price is about 0.02
+  USD per GB-month (Cloud Storage), not 0.10. The production example has
+  the public `full` alias, a `canary` line, and no budget stop in the
+  list of lines to set. The cost tables have the n4a family. The license
+  page no longer says that the release controller is obfuscated: it is a
+  plain build. The deep pages give measured facts or one "Preview" mark
+  in place of lists of untested items, and the test logs of the home lab
+  and observability pages are in the test results.
+- Docs: the cost, cache, events and telemetry cost pages give measured
+  facts or one "Preview" mark in place of untested items. The cache page
+  says that the default Docker layer cache (`gha`) goes through the
+  cache server (type `actions`). The cost reporting page has the billing
+  export steps, and it tells that `insights_location` must be the
+  location of the billing export dataset for the real cost join. The
+  BigQuery storage price is about 0.023 USD per GiB-month
+  (`us-central1`), not 0.02.
+
 ## [0.1.1] - 2026-12-13
 
 ### Upgrade notes
@@ -4717,5 +4906,6 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[0.1.2]: https://github.com/jobvm/cli/releases/tag/v0.1.2
 [0.1.1]: https://github.com/jobvm/cli/releases/tag/v0.1.1
 [0.1.0]: https://github.com/jobvm/cli/releases/tag/v0.1.0

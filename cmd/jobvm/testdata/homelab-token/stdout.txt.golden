@@ -11,7 +11,8 @@ Next steps:
 2. Append the token without showing it: cd DIR && (umask 077; printf 'GITHUB_TOKEN=%s\n' "$(gh auth token)" >> jobvm.env)
 3. Build the runner image on the Incus host: images/incus/build-incus.sh
 4. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage preflight
-5. Start the controller: cd DIR && docker compose up -d (or the systemd unit in deploy/homelab)
-6. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage deployed
-7. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage github --repo octocat/REPO
-8. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage first-job --repo octocat/REPO
+5. Make the state folder that the compose file mounts and the doctor reads: sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
+6. Start the controller: cd DIR && docker compose up -d (or the systemd unit in deploy/homelab)
+7. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage deployed
+8. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage github --repo octocat/REPO
+9. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage first-job --repo octocat/REPO

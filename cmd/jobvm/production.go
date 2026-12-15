@@ -23,7 +23,7 @@ var productionUsage = docsurl.Links("gcp: write the recommended production setti
 
 // productionStep is the next step after a main.tf with the production
 // settings.
-const productionStep = "Read the production settings in main.tf. Set the lines with \"# \" in front that apply to you: the overflow regions, your images, the service accounts, the vCPU cap, the budget stop, the alert e-mail addresses and the license ID. Change the spend limits to your numbers."
+const productionStep = "Read the production settings in main.tf. Set the lines with \"# \" in front that apply to you: the overflow regions, the full image, your own images, the service accounts, the vCPU cap, the alert e-mail addresses, the canary repository and the license ID. Change the spend limits to your numbers."
 
 // The example values of the production example. The CLI replaces them
 // with the values of the install.
@@ -53,7 +53,7 @@ func productionKey(p string) string {
 func productionLines(project, owner string, set map[string]bool) string {
 	r := strings.NewReplacer(
 		productionExampleProject, project,
-		`"`+productionExampleOwner+`/*"`, `"`+owner+`/*"`,
+		`"`+productionExampleOwner+`/`, `"`+owner+`/`,
 	)
 	var out []string
 	for _, p := range strings.Split(strings.TrimRight(productionBlock, "\n"), "\n\n") {

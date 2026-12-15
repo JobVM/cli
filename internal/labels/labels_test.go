@@ -49,6 +49,7 @@ func TestParse(t *testing.T) {
 		{"obi", []string{"jobvm/extras=obi"}, func(s *Spec) { s.Extras.OBI = true }},
 		{"no obi", []string{"jobvm/extras=no-obi"}, func(s *Spec) { s.Extras.NoOBI = true }},
 		{"no job summary", []string{"jobvm/extras=no-summary"}, func(s *Spec) { s.Extras.NoSummary = true }},
+		{"private job summary", []string{"jobvm/extras=summary-private"}, func(s *Spec) { s.Extras.SummaryPrivate = true }},
 		{"cache opt in", []string{"jobvm/extras=cache"}, func(s *Spec) { s.Extras.Cache = true }},
 		{"extras keys", []string{"jobvm", "local-ssd=true", "nested-virt=yes"}, func(s *Spec) { s.Extras.LocalSSD, s.Extras.NestedVirt = true, true }},
 		{"ssh", []string{"jobvm/ssh=true"}, func(s *Spec) { s.SSH = true }},

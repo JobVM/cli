@@ -264,7 +264,7 @@ func translateRunsOn(parts []string) ([]string, []Note, error) {
 					"profiling", "no-profiling", "cpu-profile", "no-cpu-profile", "offcpu", "no-offcpu",
 					"exec-trace", "no-exec-trace", "disk-io", "no-disk-io", "sched", "no-sched",
 					"containers", "no-containers", "packages", "no-packages", "tests", "no-tests", "no-gpu",
-					"flows", "no-flows", "inventory", "no-inventory", "unsafe-io", "no-unsafe-io", "obi", "no-obi", "no-summary", "build", "no-build", "cache-use", "no-cache-use",
+					"flows", "no-flows", "inventory", "no-inventory", "unsafe-io", "no-unsafe-io", "obi", "no-obi", "no-summary", "summary-private", "build", "no-build", "cache-use", "no-cache-use",
 					"build-gradle", "no-build-gradle", "build-bazel", "no-build-bazel", "build-turbo", "no-build-turbo", "build-go", "no-build-go":
 					extras = append(extras, x)
 				default:

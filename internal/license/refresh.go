@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -98,6 +99,8 @@ type reply struct {
 	Code  string `json:"code"`
 }
 
+var errRedirect = errors.New("license: the license server sent a redirect; not followed")
+
 // Client sends the refresh.
 type Client struct {
 	URL  string       // empty: DefaultURL
@@ -115,10 +118,15 @@ func (c Client) Refresh(ctx context.Context, req Request) (token, code string, e
 	if err := CheckURL(url); err != nil {
 		return "", CodeBadReply, err
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: RefreshTimeout}
+	// No redirect: a 307 or 308 answer would send the body, with the
+	// license ID, to another URL, also an http URL that CheckURL refuses
+	// (review 2026-12-14, F-12). A copy of c.HTTP gets the same rule.
+	hc := &http.Client{Timeout: RefreshTimeout}
+	if c.HTTP != nil {
+		cp := *c.HTTP
+		hc = &cp
 	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirect }
 	ctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
 	defer cancel()
 	body, _ := json.Marshal(req)
@@ -130,6 +138,9 @@ func (c Client) Refresh(ctx context.Context, req Request) (token, code string, e
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", "jobvm-controller/"+req.Version)
 	resp, err := hc.Do(r)
+	if errors.Is(err, errRedirect) {
+		return "", CodeBadReply, fmt.Errorf("license refresh: %w", errRedirect)
+	}
 	if err != nil {
 		return "", CodeNetwork, fmt.Errorf("license refresh: %w", err)
 	}

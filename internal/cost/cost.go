@@ -30,6 +30,9 @@ type Rate struct {
 	VMHour     float64 // USD per hour of the machine (spot or on-demand, as used)
 	DiskGBHour float64 // USD per GB-hour of the boot disk
 	DiskGB     int
+	// OnDemandVMHour is the on-demand price per hour of the machine. 0:
+	// not known; an on-demand VM then uses VMHour.
+	OnDemandVMHour float64
 }
 
 // Hourly returns the price per hour of the VM and its boot disk.
@@ -67,8 +70,11 @@ type Job struct {
 	GPU         bool
 	Spot        bool
 	Rate        Rate
-	Created     time.Time
-	Deleted     time.Time
+	// WorkflowName is the workflow name as GitHub gives it. Workflow is
+	// its GCE label value.
+	WorkflowName string
+	Created      time.Time
+	Deleted      time.Time
 	// Stopped is the power-off of a VM that was not live at the delete
 	// (GCE lastStopTimestamp). Zero: the VM ran to the delete. GCE does
 	// not bill the vCPU and memory of a TERMINATED VM, only its disks.
@@ -102,13 +108,24 @@ func (j Job) Record() provider.CostRecord {
 	rec := provider.CostRecord{
 		Time: j.Deleted, VM: j.VM, Repo: j.Repo, Workflow: j.Workflow,
 		MachineType: j.MachineType, Family: j.Family, Region: j.Region, Spot: j.Spot,
-		Seconds: secs, USD: Estimate(j.Rate, secs),
+		Seconds: secs, USD: Estimate(j.Rate, secs), WorkflowName: j.WorkflowName,
+	}
+	od := j.Rate.OnDemandVMHour
+	if od <= 0 && !j.Spot {
+		od = j.Rate.VMHour
+	}
+	if od > 0 {
+		rec.OnDemandUSD = Estimate(Rate{VMHour: od, DiskGBHour: j.Rate.DiskGBHour, DiskGB: j.Rate.DiskGB}, secs)
 	}
 	if run < secs {
 		// The VM part to the power-off, the disk part to the delete. Each
 		// part has the minimum billed time.
 		rec.RunSeconds = run
-		rec.USD = Estimate(Rate{VMHour: j.Rate.VMHour}, run) + Estimate(Rate{DiskGBHour: j.Rate.DiskGBHour, DiskGB: j.Rate.DiskGB}, secs)
+		disk := Estimate(Rate{DiskGBHour: j.Rate.DiskGBHour, DiskGB: j.Rate.DiskGB}, secs)
+		rec.USD = Estimate(Rate{VMHour: j.Rate.VMHour}, run) + disk
+		if od > 0 {
+			rec.OnDemandUSD = Estimate(Rate{VMHour: od}, run) + disk
+		}
 	}
 	if j.JobID != 0 {
 		rec.Job = strconv.FormatInt(j.JobID, 10)
@@ -133,7 +150,7 @@ func LogArgs(r provider.CostRecord, hourly float64) []any {
 		"spot", r.Spot, "seconds", round(r.Seconds, 1), "run_seconds", round(r.RunSeconds, 1), "usd", round(r.USD, 6),
 		"hourly_usd", round(hourly, 6),
 		"github_minutes", r.GitHubMinutes, "github_usd", round(r.GitHubUSD, 6),
-		"unused", r.Unused,
+		"unused", r.Unused, "on_demand_usd", round(r.OnDemandUSD, 6), "workflow_name", r.WorkflowName,
 	}
 }
 
@@ -160,7 +177,8 @@ func FromFields(t time.Time, f map[string]any) (provider.CostRecord, bool) {
 		MachineType: str(f["machine_type"]), Family: str(f["family"]), Region: str(f["region"]),
 		Spot: str(f["spot"]) == "true", Seconds: num(f["seconds"]), RunSeconds: num(f["run_seconds"]), USD: num(f["usd"]),
 		GitHubMinutes: num(f["github_minutes"]), GitHubUSD: num(f["github_usd"]),
-		Unused: str(f["unused"]) == "true",
+		Unused: str(f["unused"]) == "true", OnDemandUSD: num(f["on_demand_usd"]),
+		WorkflowName: str(f["workflow_name"]),
 	}, true
 }
 

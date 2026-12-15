@@ -78,11 +78,17 @@ controller in `jobvm-install`:
 ```
 docker pull ghcr.io/jobvm/controller:vX.Y.Z
 docker tag ghcr.io/jobvm/controller:vX.Y.Z jobvm-controller:homelab
+sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
 INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
 ```
 
+The compose file mounts the host folder `/var/lib/jobvm` at the same
+path in the container. The controller keeps its journal and its state
+there. The doctor reads the state in this folder. Only root and uid 65532
+can read it, so run the `deployed` stage with `sudo`:
+
 ```
-jobvm doctor --provider homelab --env-file jobvm-install/jobvm.env --stage deployed --json
+sudo "$(command -v jobvm)" doctor --provider homelab --env-file jobvm-install/jobvm.env --stage deployed --json
 ```
 
 Doctor stage: `deployed` (`hl.controller`, `hl.instances`,
@@ -110,5 +116,7 @@ jobvm doctor --provider homelab --env-file jobvm-install/jobvm.env --stage first
 | --- | --- |
 | the controller cannot open the Incus socket in Docker | rootless Docker cannot use the host group; use rootful Docker or systemd |
 | the key file is not readable in the container | the image runs as uid 65532; make the key readable for it, mode 0400 |
+| the controller cannot write `/var/lib/jobvm/tasks.jsonl` | Docker made the host folder as root; run `sudo chown 65532:65532 /var/lib/jobvm` and `sudo chmod 0700 /var/lib/jobvm` |
+| `hl.job-usage` or `hl.license` cannot read the state | run the doctor with `sudo`; only root and uid 65532 can read `/var/lib/jobvm` |
 | jobs wait in the queue | `JOBVM_MAX_INSTANCES`, `JOBVM_MAX_CPU`, `JOBVM_MAX_MEMORY_GB` are reached; the task retries for 30 minutes |
 | a job stays queued after its machine ran | a JIT runner took another job with the same labels; rerun the job |

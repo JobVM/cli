@@ -178,6 +178,10 @@ type Extras struct {
 	// NoSummary turns off the job summary at the job end for this job
 	// (docs/job-summary.md).
 	NoSummary bool
+	// SummaryPrivate leaves the machine type and the cost out of the
+	// GitHub job summary of this job (extras=summary-private, for a
+	// public repository; docs/job-summary.md). The job log keeps them.
+	SummaryPrivate bool
 	// The job profile parts (docs/ebpf.md, "Job profile"). Bit i is
 	// ProfileParts[i]. ProfileOff (extras=no-<part>) wins over ProfileOn
 	// (extras=<part>).
@@ -961,6 +965,8 @@ func (e *Extras) parse(v string) error {
 			e.NoOBI = true
 		case "no-summary":
 			e.NoSummary = true
+		case "summary-private":
+			e.SummaryPrivate = true
 		case "profiling":
 			e.ProfileOn = profileBits(false)
 		case "no-profiling":
@@ -990,7 +996,7 @@ func (e *Extras) parse(v string) error {
 					continue
 				}
 			}
-			return fmt.Errorf("labels: unknown extra %q (known: tmpfs, local-ssd, nested-virt, docker-cache, ebpf, no-ebpf, no-telemetry, otel, no-build-cache, go-cache, ccache, no-git-cache, no-action-cache, no-tar-wrapper, no-zstd-wrapper, container-tar-wrapper, thp-madvise, docker-nosync, cache, no-cache, unsafe-io, no-unsafe-io, obi, no-obi, no-summary, profiling, no-profiling, %s, build-%s and their no- forms)", x, strings.Join(ProfileParts, ", "), strings.Join(BuildSwitches, ", build-"))
+			return fmt.Errorf("labels: unknown extra %q (known: tmpfs, local-ssd, nested-virt, docker-cache, ebpf, no-ebpf, no-telemetry, otel, no-build-cache, go-cache, ccache, no-git-cache, no-action-cache, no-tar-wrapper, no-zstd-wrapper, container-tar-wrapper, thp-madvise, docker-nosync, cache, no-cache, unsafe-io, no-unsafe-io, obi, no-obi, no-summary, summary-private, profiling, no-profiling, %s, build-%s and their no- forms)", x, strings.Join(ProfileParts, ", "), strings.Join(BuildSwitches, ", build-"))
 		}
 	}
 	return nil

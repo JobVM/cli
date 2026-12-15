@@ -1,9 +1,12 @@
 # JobVM controller for a home lab. Written by jobvm init.
 #
 #   docker build -t jobvm-controller:homelab controller/   # in the JobVM source
+#   sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
 #   INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
 #
-# The key and token files are mounted read-only. See https://jobvm.dev/docs/homelab.
+# The key and token files are mounted read-only. The controller keeps its
+# journal and state in the host folder /var/lib/jobvm (owner uid 65532).
+# jobvm doctor reads the state there. See https://jobvm.dev/docs/homelab.
 
 services:
   controller:
@@ -13,13 +16,12 @@ services:
     environment:
       JOBVM_LISTEN: 0.0.0.0:8080
       JOBVM_INCUS_SOCKET: /var/lib/incus/unix.socket
-      JOBVM_JOURNAL: /home/nonroot/tasks.jsonl
     group_add:
       - "${INCUS_ADMIN_GID:?set INCUS_ADMIN_GID to the gid of the incus-admin group}"
     volumes:
       - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket
       - /etc/jobvm:/etc/jobvm:ro
-      - jobvm-state:/home/nonroot
+      - /var/lib/jobvm:/var/lib/jobvm
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true
@@ -27,6 +29,3 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-
-volumes:
-  jobvm-state:

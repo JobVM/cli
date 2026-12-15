@@ -48,6 +48,15 @@ type CostRecord struct {
 	// docs/design/delete-paths.md). The record has the VM cost, but no
 	// GitHub-hosted price: the record of the job VM has it.
 	Unused bool `json:"unused,omitempty"`
+	// OnDemandUSD is the list price estimate of the same VM life at the
+	// on-demand price (the VM part; the disk part is the same). For an
+	// on-demand VM it is USD. 0: not known (a spot VM of an older
+	// controller, or no on-demand price).
+	OnDemandUSD float64 `json:"on_demand_usd,omitempty"`
+	// WorkflowName is the workflow name as GitHub gives it. Workflow is
+	// the GCE label value of it (lowercase, [a-z0-9_-], 63 characters at
+	// most), the value of the billing export label. Empty: not known.
+	WorkflowName string `json:"workflow_name,omitempty"`
 }
 
 // BillingRow is the real cost of one group from a billing export.

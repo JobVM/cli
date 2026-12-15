@@ -40,6 +40,13 @@ func notYet(now, next time.Time) bool {
 	return !next.IsZero() && now.Before(next) && next.Sub(now) <= maxPlanAhead
 }
 
+// unknownKeyRetry is the shortest time between two refreshes of a stored
+// lease with an unknown key ID. A release removes the key ID of a
+// compromised signing key. The controller then refreshes at once, with
+// the lease ID of the refused lease, and does not wait for NextRefresh
+// (review 2026-12-14, F-01).
+const unknownKeyRetry = time.Hour
+
 // warnEvery is the shortest time between two repeated warnings of one kind.
 const warnEvery = 24 * time.Hour
 
@@ -79,6 +86,12 @@ type Manager struct {
 	// (JOBVM_LICENSE_ENFORCE). Status copies it to Status.Enforce, so the
 	// logs and the console tell if the runner cap applies. Nil: not known.
 	Enforce *bool
+	// TickOnUse makes ForJob and TickIfDue start a tick in the background
+	// when the last tick of this instance is TickEvery old or older. With
+	// several instances (Cloud Run), the janitor reaches one instance only.
+	// The other instances then read the state store too (review
+	// 2026-12-14, F-13).
+	TickOnUse bool
 
 	mu        sync.Mutex
 	started   time.Time // the first Load
@@ -88,6 +101,10 @@ type Manager struct {
 	// seen is the last job time of each GitHub account since the last
 	// tick (ForJob). Tick moves it to Stored.Orgs.
 	seen map[int64]time.Time
+	// lastTick is the start of the last tick of this instance. ticking
+	// tells that a background tick (TickIfDue) runs.
+	lastTick time.Time
+	ticking  bool
 }
 
 func (m *Manager) now() time.Time {
@@ -168,6 +185,7 @@ func (m *Manager) ForJob(ctx context.Context, org int64) JobView {
 		return JobView{}
 	}
 	m.Note(org)
+	m.TickIfDue(ctx)
 	s := m.Status()
 	if !s.Degraded {
 		return JobView{}
@@ -226,12 +244,44 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// TickIfDue starts Tick in the background when TickOnUse is set and the
+// last tick of this instance started TickEvery ago or more. It does not
+// wait for the tick, so the job path does not wait for the state store or
+// the network. At most one background tick runs at a time.
+func (m *Manager) TickIfDue(ctx context.Context) {
+	if m == nil || !m.TickOnUse {
+		return
+	}
+	m.mu.Lock()
+	now := m.now()
+	if m.ticking || (!m.lastTick.IsZero() && now.Sub(m.lastTick) < TickEvery) {
+		m.mu.Unlock()
+		return
+	}
+	m.ticking = true
+	m.mu.Unlock()
+	// The tick must not end with the request that started it.
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	go func() {
+		defer cancel()
+		defer func() {
+			m.mu.Lock()
+			m.ticking = false
+			m.mu.Unlock()
+		}()
+		m.Tick(bg)
+	}()
+}
+
 // Tick loads the state and sends the refresh when it is time. Errors go
 // to the log; they never change the license state.
 func (m *Manager) Tick(ctx context.Context) {
 	if m == nil {
 		return
 	}
+	m.mu.Lock()
+	m.lastTick = m.now()
+	m.mu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
 			vendortel.ReportPanic(r)
@@ -384,7 +434,9 @@ func (m *Manager) set(ctx context.Context, s Status) {
 	}
 }
 
-// licenseID returns the license ID for the refresh.
+// licenseID returns the license ID for the refresh: the setting, else the
+// license ID of the current lease. A stored lease with an unknown key ID
+// (a key that the release removed) gives its license ID too (peekIDs).
 func (m *Manager) licenseID(st Stored) string {
 	if m.LicenseID != "" {
 		return m.LicenseID
@@ -392,7 +444,49 @@ func (m *Manager) licenseID(st Stored) string {
 	if s := m.Status(); s.Lease != nil {
 		return s.Lease.LicenseID
 	}
+	if _, lid, ok := m.unknownKeyIDs(st); ok {
+		return lid
+	}
 	return ""
+}
+
+// storedLeaseID returns the lease_id of the stored lease for the refresh:
+// the verified lease, or the lease with an unknown key ID (peekIDs). The
+// server needs it to continue the chain. "": no lease.
+func (m *Manager) storedLeaseID(st Stored) string {
+	if cur, err := m.verifier().Verify(st.Token); err == nil {
+		return cur.LeaseID
+	}
+	if id, _, ok := m.unknownKeyIDs(st); ok {
+		return id
+	}
+	return ""
+}
+
+// unknownKeyIDs returns the IDs of the stored lease when its key ID is
+// not known to this release (ErrUnknownKey). ok is false for each other
+// case, also a bad signature.
+func (m *Manager) unknownKeyIDs(st Stored) (leaseID, licenseID string, ok bool) {
+	if st.Token == "" {
+		return "", "", false
+	}
+	if _, err := m.verifier().Verify(st.Token); !errors.Is(err, ErrUnknownKey) {
+		return "", "", false
+	}
+	return peekIDs(st.Token)
+}
+
+// urgent tells if the stored lease has an unknown key ID and a refresh may
+// go now: the last refresh is unknownKeyRetry old or older, and no
+// instance holds a claim (NextRefresh at most claimFor ahead).
+func (m *Manager) urgent(st Stored, now time.Time) bool {
+	if _, _, ok := m.unknownKeyIDs(st); !ok {
+		return false
+	}
+	if !st.LastRefresh.IsZero() && now.Sub(st.LastRefresh) < unknownKeyRetry {
+		return false
+	}
+	return !(st.NextRefresh.After(now) && st.NextRefresh.Sub(now) <= claimFor)
 }
 
 // due tells if this tick should send the refresh.
@@ -401,6 +495,9 @@ func (m *Manager) due(ctx context.Context, st Stored) bool {
 		return false
 	}
 	now := m.now()
+	if m.urgent(st, now) {
+		return true
+	}
 	if !st.NextRefresh.IsZero() {
 		return !notYet(now, st.NextRefresh)
 	}
@@ -466,7 +563,7 @@ func (m *Manager) claim(ctx context.Context, now time.Time) (Stored, error) {
 		if err != nil {
 			return nil, err
 		}
-		if notYet(now, s.NextRefresh) {
+		if notYet(now, s.NextRefresh) && !m.urgent(s, now) {
 			return nil, errNotDue
 		}
 		s.NextRefresh = now.Add(claimFor)
@@ -497,10 +594,8 @@ func (m *Manager) refresh(ctx context.Context) {
 		project = st.InstallID
 	}
 	req := Request{InstallID: st.InstallID, LicenseID: lid, Version: m.version(),
-		OrgHashes: OrgHashes(lid, st.Orgs, now), ProjectHash: Hash(lid, project)}
-	if cur, err := v.Verify(st.Token); err == nil {
-		req.LeaseID = cur.LeaseID
-	}
+		OrgHashes: OrgHashes(lid, st.Orgs, now), ProjectHash: Hash(lid, project),
+		LeaseID: m.storedLeaseID(st)}
 	if m.JobsMonth != nil {
 		jctx, cancel := context.WithTimeout(ctx, StoreTimeout)
 		if n, err := m.JobsMonth(jctx); err == nil {
