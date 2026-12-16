@@ -767,7 +767,7 @@ func (i *installer) next() {
 	steps := []string{
 		"Show the setup URL in your own terminal. It holds the setup token: do not paste it into chat or tickets. " +
 			"Open it in a browser within 24 h of the apply: " + o.IaC + " -chdir=" + core.ShellQuote(o.Dir) + " output -raw setup_url",
-		"On the page, click \"Create GitHub App\". The page selects the owner from allowed_owners (" + o.Owner + "). Then install the App on one repository (REPO).",
+		"On the page, click \"Create the GitHub App\", then \"Create GitHub App\" on GitHub. The page selects the owner from allowed_owners (" + o.Owner + "). Then install the App on one private repository (REPO). A public repository needs allowed_public_repos.",
 		"Check the App: " + o.doctorCmd("github", repo),
 		"Add a job with runs-on: " + o.runsOn() + " to a workflow of REPO and run it. Then: " + o.doctorCmd("first-job", repo),
 	}

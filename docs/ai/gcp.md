@@ -6,7 +6,7 @@ format apply to every step here.
 The result in the user's project: a Cloud Run controller, a Cloud Tasks
 queue, a runner subnet, a cache bucket, and a GitHub App. By default,
 each runner VM gets an external IP with no inbound traffic (see
-docs/egress.md for the other egress modes). Each GitHub Actions job with
+[egress.md](https://jobvm.dev/docs/egress) for the other egress modes). Each GitHub Actions job with
 `runs-on: jobvm/...` gets a fresh VM.
 
 OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in
@@ -24,7 +24,8 @@ Ask the user for these values. Ask one question at a time.
 | Auth mode | `app` | `app`. Use `token` only for a short test. |
 
 Do not ask about other settings. They have safe defaults (the most used
-are knobs in `main.tf`; all are in [../knobs.md](https://jobvm.dev/docs/knobs)). Change a knob only when the user asks for it. When the user asks
+are knobs in `main.tf`; all are in [../knobs.md](https://jobvm.dev/docs/knobs)). Change a
+knob only when the user asks for it. When the user asks
 for a production setup, show the user [../golden-setup.md](https://jobvm.dev/docs/golden-setup)
 and change only the knobs that the user selects.
 
@@ -149,12 +150,12 @@ For a production install, ask the user for a GCS bucket for the
 Terraform state, and add `--state-bucket BUCKET`. The state holds
 secrets, and a local state is lost with the folder. Add
 `--create-state-bucket` only when the user says yes to a new bucket. See
-docs/cli.md, "Remote state (production)".
+[cli.md](https://jobvm.dev/docs/cli), "Remote state (production)".
 
 - Output: `jobvm-install/main.tf` and `jobvm-install/.gitignore`.
 - `main.tf` sets `project_id`, `region`, `allowed_owners` and
   `vendor_telemetry = true`. The knobs block
-  lists the 13 most used variables as comments. To turn a knob on, remove
+  lists the most used variables as comments. To turn a knob on, remove
   `# ` in front of its line. To set another variable (all:
   [../knobs.md](https://jobvm.dev/docs/knobs)), add a line `NAME = VALUE` to the module
   block.
@@ -244,7 +245,7 @@ minutes and run the stage again before you act on them.
 `gcp.egress-baseline` is WARN on a new install with the defaults: the
 egress alert topic has no receiver, so nobody reads an alert. It does
 not block the install. Tell the user. The user can set
-`egress_alert_email` in `main.tf` (docs/egress-baseline.md).
+`egress_alert_email` in `main.tf`.
 
 `gcp.license` is WARN on a new install: the state is `none` in the
 first-install grace. For 14 days the install runs at full speed with
@@ -262,7 +263,7 @@ and collector bundles of its version from the public release at start.
 When the gateway eBPF metrics are on, it also copies the gateway eBPF
 binary `jobvm-ebpf-linux-amd64`.
 A VM that starts before the copy ends has no cache in its first job.
-Run `jobvm doctor --stage deployed` after some minutes. When `gcp.cache`
+Run `jobvm doctor --stage deployed --project PROJECT --region REGION` after some minutes. When `gcp.cache`
 is PASS, do nothing more.
 
 When the bundle stays missing (for example, the controller cannot reach
@@ -279,7 +280,9 @@ gcloud storage cp jobvm-cache-x64.tar.gz jobvm-cache-arm64.tar.gz \
 
 `gcp.cache` must then be PASS. Only when the user set
 `vm_collector = "jobvm"`, do the same for the files
-`jobvm-otelcol-*.tar.gz` and the folder `jobvm-otelcol/X.Y.Z/`.
+`jobvm-otelcol-*.tar.gz` and the folder `jobvm-otelcol/X.Y.Z/`. With
+the gateway eBPF metrics on, do the same for the file
+`jobvm-ebpf-linux-amd64` and the folder `jobvm-ebpf/X.Y.Z/`.
 `gcp.versions` must then show no missing bundle.
 
 ### 6. Create and install the GitHub App (auth mode app)
@@ -307,12 +310,12 @@ The permissions follow `runner_scope` (default `auto`). An App for an
 organization gets "Organization self-hosted runners: write" and no
 "Administration". An App for a personal account gets "Administration:
 write": GitHub has no organization runners for a personal account
-(docs/github-apps.md, "App permissions"). Tell the user this before
+([github-apps.md](https://jobvm.dev/docs/github-apps), "App permissions"). Tell the user this before
 step 3.
 
 With `setup_page = "auto"` (the default), the page goes off after the
 first App. To add a second App, the user sets `setup_page = "on"` and
-makes a new token (docs/github-apps.md, "Open the setup page again").
+makes a new token ([github-apps.md](https://jobvm.dev/docs/github-apps), "Open the setup page again").
 
 Then:
 
@@ -322,7 +325,9 @@ jobvm doctor --stage github --project PROJECT --region REGION --repo OWNER/REPO 
 
 Doctor stage: `github`. `gh.auth` must be PASS and show the installation
 on OWNER. Without an installation on OWNER, `gh.auth` is FAIL and `ok`
-is `false`: ask the user to install the App with the link in `fix`. `gh.deliveries` can be SKIP before the first job.
+is `false`: ask the user to install the App with the link in `fix`.
+`gh.deliveries` can be WARN ("no deliveries in 24h") before the first
+job.
 `gh.checks-permission` WARN on an older App: tell the user to open the
 link in `fix` or `details` and accept "checks: write". Do not block the
 install on it.
@@ -332,14 +337,14 @@ ask the user first (it is an apply). Then run
 `terraform -chdir=jobvm-install apply -replace='module.jobvm.random_password.setup_token[0]'`
 and tell the user to open the new `setup_url`. If the page says that
 GitHub made the App on another account, tell the user to delete that App
-with the link on the page and start again (docs/github-apps.md, "The
+with the link on the page and start again ([github-apps.md](https://jobvm.dev/docs/github-apps), "The
 setup page").
 
 Token mode: tell the user to add a repository webhook in GitHub. The URL
 comes from `terraform -chdir=jobvm-install output -raw webhook_url`. Set
 the content type to JSON and select the event "Workflow jobs". The user
 reads the secret with
-`gcloud secrets versions access latest --secret=NAME-webhook-secret`
+`gcloud secrets versions access latest --secret=NAME-webhook-secret --project=PROJECT`
 (`NAME` is the install name, default `jobvm`) and pastes it into GitHub,
 not into the chat.
 
@@ -368,7 +373,7 @@ With `image_x64` and `image_arm64` empty (the default), the module uses
 the public JobVM image families when the release has them, else the
 stock Ubuntu images. Expect 124 to 156 s for a new VM with the stock
 image (a test install, one run each). With the JobVM image, the p50 was
-24 to 27 s (docs/start-time.md).
+24 to 27 s ([start-time.md](https://jobvm.dev/docs/start-time)).
 
 Optional, with the user's approval: let the doctor start an existing
 workflow that has `on: workflow_dispatch`, and follow it:
@@ -385,20 +390,20 @@ block, then `terraform -chdir=jobvm-install plan -out tfplan` and (after
 approval) `terraform -chdir=jobvm-install apply tfplan`. The URL is
 `terraform -chdir=jobvm-install output -raw console_url`. The
 user reads the login token with
-`gcloud secrets versions access latest --secret=NAME-console-token`
+`gcloud secrets versions access latest --secret=NAME-console-token --project=PROJECT`
 (`NAME` is the install name, default `jobvm`).
 
 ## IAM for apply
 
-`pre.gcp.iam` tests the 37 permissions of the default resources.
+`pre.gcp.iam` tests the 39 permissions of the default resources.
 `roles/owner` on the project has all of them. A FAIL lists each missing
 permission with a predefined role that has it, for example
 `logging.sinks.create (roles/logging.configWriter)`. The fix names the
 missing roles. Tell the user these roles. Do not grant roles yourself.
 
-Without owner, this set has all 37 permissions (read with
+Without owner, this set has all 39 permissions (read with
 `gcloud iam roles describe` on 2026-11-27 and 2026-11-28). Before the
-apply, run `jobvm doctor --stage preflight` with the account of the
+apply, run `jobvm doctor --stage preflight --project PROJECT` with the account of the
 user. `pre.gcp.iam` then shows if a permission is missing.
 
 - `roles/browser`
@@ -418,6 +423,12 @@ user. `pre.gcp.iam` then shows if a permission is missing.
 - `roles/logging.configWriter`
 - `roles/bigquery.admin` (it has the permissions of
   `roles/bigquery.dataEditor` and `roles/bigquery.dataOwner`)
+- `roles/pubsub.admin` (the egress alert topic, on by default:
+  `egress_baseline`)
+- `roles/monitoring.editor` in place of
+  `roles/monitoring.dashboardEditor` when `alerts`, `alert_emails` or
+  `egress_alert_email` is set (the alert policies and the notification
+  channels). `--production` sets `alerts = {}`.
 
 ## Quotas
 
@@ -427,9 +438,9 @@ has these limits. They stop jobs before the CPU quotas do:
 | Quota | New project | Effect with the defaults |
 | --- | --- | --- |
 | `IN_USE_ADDRESSES` (region) | 8 | at most 8 runner VMs at the same time (`egress = "external_ip"`) |
-| `SSD_TOTAL_GB` (region) | 500 | at most 6 jobs with the 75 GB `pd-balanced` boot disk |
+| `HDB-TOTAL-GB` (region) | 500 | at most 6 jobs with the 75 GB `hyperdisk-balanced` boot disk of the default `c4d` job |
 | `CPUS_ALL_REGIONS` | 32 | 16 jobs with `cpu=2`, 4 jobs with `cpu=8` |
-| `N2D_CPUS`, `C3_CPUS`, `T2D_CPUS` (region) | 16, 24, 24 | the launcher falls back to other families (`N2_CPUS` is 200) |
+| `CPUS-PER-VM-FAMILY` (region, `vm_family=C4D`) | differs per project | when it is too small for a job, the launcher falls back to t2d, n2d and n2 |
 | `GPUS_ALL_REGIONS` | 0 | no `gpu=` job can start |
 
 With the defaults, a new project runs 6 parallel default jobs.
@@ -454,15 +465,15 @@ Rules for an agent:
    command. Ask one question at a time.
 3. Never send a quota request without the user's consent. A request
    changes the user's project, and Google can contact the user.
-4. You may run `jobvm quota request --dry-run`. It sends
+4. You may run `jobvm quota request --project PROJECT --dry-run`. It sends
    `validateOnly=true`, and Google changes nothing.
 5. Ask the user: "Send these N quota requests to Google now?" Only after
    a clear yes, run `jobvm quota request --send --yes --email EMAIL ...`. Ask the
    user for the e-mail. Do not guess it, and do not write it in a file.
-6. Do not change a pending request. `jobvm quota status` shows the state.
-7. Google states no fixed review time. Check `jobvm quota status` later.
+6. Do not change a pending request. `jobvm quota status --project PROJECT` shows the state.
+7. Google states no fixed review time. Check `jobvm quota status --project PROJECT` later.
    When Google denies a request, tell the user the options in
-   quotas.md ("When Google denies a request").
+   [quotas.md](https://jobvm.dev/docs/quotas) ("When Google denies a request").
 
 ## A second install in the same project
 
@@ -492,10 +503,10 @@ When the project already has a JobVM install, read the README section
 | `jobvm init`: "the module source ... is not reachable" | The module repository has no tag for this CLI version, or the network blocks `github.com`. Check `jobvm version` (a release, not `dev`). Tell the user the fix line of init; do not change `--module-source` without a request. |
 | `Quota 'CPUS_ALL_REGIONS' exceeded` or `Quota 'N2D_CPUS' exceeded` | `gcp.quota` shows the numbers and the commands. Follow "Quotas" above, or set `max_vms` lower. |
 | HTTP 500 `PermissionDenied` on the first webhooks | IAM propagation. Wait 5 minutes. Rerun the workflow in token mode. |
-| slow runner start with `egress = "nat"` | The start time of `nat` varies by region (our tests). Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs (docs/egress.md). Do not change `egress` without the user's request. |
-| apply fails on the queue name | Cloud Tasks reserves deleted names for up to 3 days. The module adds a suffix; keep it. For the serverless queues (`NAME-sl-HEX`) after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix` (docs/serverless.md, "Do not decrease the queue count"). |
-| job VMs power off at boot; `gcp.boot-failures` WARN with `agent_loader` | The agent loader (`agent_delivery = "gzip"`, the default) failed. Read `loader_error` in the check details. A custom image needs `curl`, `base64`, `gzip` and `sha256sum`. Tell the user; `agent_delivery = "direct"` turns the loader off (docs/runner-lifecycle.md, "The agent loader"). |
-| a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; docs/security.md). |
+| slow runner start with `egress = "nat"` | The start time of `nat` varies by region (our tests). Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs ([egress.md](https://jobvm.dev/docs/egress)). Do not change `egress` without the user's request. |
+| apply fails on the queue name | Cloud Tasks reserves deleted names for up to 3 days. The module adds a suffix; keep it. For the serverless queues (`NAME-sl-HEX`) after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix`. |
+| job VMs power off at boot; `gcp.boot-failures` WARN with `agent_loader` | The agent loader (`agent_delivery = "gzip"`, the default) failed. Read `loader_error` in the check details. A custom image needs `curl`, `base64`, `gzip` and `sha256sum`. Tell the user ([runner-lifecycle.md](https://jobvm.dev/docs/runner-lifecycle), "The agent loader"). `agent_delivery = "direct"` does not help on Google Cloud: the agent is larger than the 256 KiB metadata limit, so the controller uses gzip. |
+| a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; [security.md](https://jobvm.dev/docs/security)). |
 | a job stays queued after its VM ran | A JIT runner took another job with the same labels. Rerun the job. |
 | `terraform destroy` | Never run it without an explicit request. Show `terraform plan -destroy` first. |
 | `gcp.installs` or `pre.gcp.installs` FAIL: another install has the same env | Two installs take the same jobs. Give the new install another env: `jobvm init --env ENV`. See README "Several installs in one project". |

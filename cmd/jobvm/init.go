@@ -113,7 +113,7 @@ func checkGCPName(name, project string) error {
 
 // homelabPreview is the status line of the home-lab provider (operator
 // decision 2026-11-26: preview, not in the launch scope).
-var homelabPreview = docsurl.Links("Preview: the home-lab provider is built and unit-tested, but it has not run on a real Incus host yet (docs/homelab.md).")
+var homelabPreview = docsurl.Links("Preview: the home-lab provider is not in the launch scope, and the Incus runner image is not released yet (docs/homelab.md).")
 
 // licenseEnforced tells jobvm init that new installs apply degraded mode
 // without a license (the Terraform default of license_enforce). Then
@@ -159,8 +159,8 @@ list the most used optional settings as commented "knobs" with their
 defaults. All Terraform variables: docs/knobs.md. The home-lab env file
 lists all its settings.
 
-Providers: gcp (Google Cloud), homelab (Incus on one Linux host; preview:
-not yet run on a real Incus host), aws (planned).
+Providers: gcp (Google Cloud), homelab (Incus on one Linux host; preview),
+aws (planned).
 
   jobvm init                                  # questions on the terminal
   jobvm init --yes --provider gcp --project P --region R --owner ORG
@@ -174,7 +174,7 @@ func initCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(out)
 	var o initOpts
-	fs.StringVar(&o.Provider, "provider", "", "gcp, homelab (preview: not yet run on a real Incus host); aws is planned")
+	fs.StringVar(&o.Provider, "provider", "", "gcp, homelab (preview); aws is planned")
 	fs.StringVar(&o.Dir, "dir", "jobvm-install", "folder for the files")
 	fs.BoolVar(&o.Yes, "yes", false, "ask nothing: take the flags and the defaults (for CI and AI agents)")
 	fs.BoolVar(&o.Force, "force", false, "overwrite files that exist")
@@ -541,7 +541,7 @@ func (o *initOpts) bundleStep() string {
 	}
 	return "No bundle upload: at start, the controller copies the cache and collector bundles of " + v +
 		" from the public release (release_base_url) into the artifacts bucket. A VM that starts before the copy ends has no cache in its first job." +
-		" If doctor --stage deployed still says that a bundle is missing after some minutes, upload it from the JobVM source: " + upload
+		" If doctor --stage deployed still says that a bundle is missing after some minutes, copy it from the release by hand: " + docsurl.Links("docs/ai/gcp.md, step 5")
 }
 
 // gcloudValue reads a gcloud config value for a default. Tests replace it.
@@ -592,11 +592,11 @@ func (o *initOpts) nextSteps() []string {
 			s = append(s, "Append the token without showing it: cd "+core.ShellQuote(o.Dir)+" && (umask 077; printf 'GITHUB_TOKEN=%s\\n' \"$(gh auth token)\" >> jobvm.env)")
 		}
 		return append(s,
-			"Build the runner image on the Incus host: images/incus/build-incus.sh",
+			docsurl.Links("Runner image: the Incus runner image is not released yet. For a stock image (slow start, no cache), set JOBVM_IMAGE_X64=images:ubuntu/24.04/cloud in jobvm.env (docs/homelab.md, \"Image\")."),
 			o.doctorCmd("preflight"),
 			"Make the state folder that the compose file mounts and the doctor reads: sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm",
-			"Start the controller: cd "+core.ShellQuote(o.Dir)+" && docker compose up -d (or the systemd unit in deploy/homelab)",
-			o.doctorCmd("deployed"),
+			"Start the controller with the public image: docker pull ghcr.io/jobvm/controller:v"+releaseVersion()+" && docker tag ghcr.io/jobvm/controller:v"+releaseVersion()+" jobvm-controller:homelab && cd "+core.ShellQuote(o.Dir)+" && INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d",
+			"sudo \"$(command -v jobvm)\" "+strings.TrimPrefix(o.doctorCmd("deployed"), "jobvm ")+" (only root and uid 65532 can read /var/lib/jobvm)",
 			o.doctorCmd("github", repo),
 			"Run a workflow with runs-on: "+o.runsOn()+", then: "+o.doctorCmd("first-job", repo),
 		)
@@ -628,7 +628,7 @@ func (o *initOpts) nextSteps() []string {
 		o.bundleStep(),
 	)
 	if o.Auth == "app" {
-		s = append(s, "Open the setup page: "+o.IaC+" -chdir="+core.ShellQuote(o.Dir)+" output -raw setup_url in a browser within 24 h of the apply. The page selects the owner from allowed_owners. Create the App, then install it on the repositories.")
+		s = append(s, "Open the setup page: "+o.IaC+" -chdir="+core.ShellQuote(o.Dir)+" output -raw setup_url in a browser within 24 h of the apply. The page selects the owner from allowed_owners. Create the App, then install it on the repositories (private repositories: the install refuses public ones by default).")
 	} else {
 		s = append(s, "Add a repository webhook: URL from "+o.IaC+" -chdir="+core.ShellQuote(o.Dir)+" output -raw webhook_url, event Workflow jobs, secret from the webhook_secret_id secret.")
 	}
@@ -868,7 +868,7 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 	}
 	if o.ControllerImage == "" {
 		w("\n  # controller_image is not set: the module uses the public JobVM image\n")
-		w("  # (ghcr.io, pinned by digest; terraform/release.tf). Set it to use your image.\n")
+		w("  # (ghcr.io, pinned by digest; release.tf of the module). Set it to use your image.\n")
 	}
 	if o.MaxVMs > 0 || o.Egress != "" || o.DiskGB > 0 {
 		switch {
@@ -901,8 +901,8 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 		set["github_auth"] = true
 	}
 	w("\n  # Vendor telemetry (opt-out): once a day the controller sends one summary\n")
-	w("  # with counts and one random install ID to license.jobvm.dev\n")
-	w("  # (%s). false: no telemetry.\n", docsurl.URL("docs/telemetry.md"))
+	w("  # with counts, VM start times and one random install ID to\n")
+	w("  # license.jobvm.dev (%s). false: no telemetry.\n", docsurl.URL("docs/telemetry.md"))
 	w("  vendor_telemetry = true\n")
 	set["vendor_telemetry"] = true
 	if o.Production {
@@ -941,7 +941,7 @@ var homelabKnobs = []homelabKnob{
 	{"JOBVM_LICENSE_ID", "", docsurl.Links("Your JobVM license ID. The daily lease refresh sends it (docs/license.md).")},
 	{"JOBVM_LICENSE_REFRESH", "true", "false: no lease refresh (air-gapped); use jobvm license install FILE."},
 	{"JOBVM_LICENSE_SERVER_URL", "https://license.jobvm.dev/v1/lease", "The lease refresh endpoint."},
-	{"JOBVM_VENDOR_TELEMETRY", "true", docsurl.Links("Once a day one summary with counts and one random install ID to license.jobvm.dev (docs/telemetry.md). false: no telemetry.")},
+	{"JOBVM_VENDOR_TELEMETRY", "true", docsurl.Links("Once a day one summary with counts, VM start times and one random install ID to license.jobvm.dev (docs/telemetry.md). false: no telemetry.")},
 	{"JOBVM_QUEUE_WORKERS", "4", "Tasks in parallel."},
 	{"JOBVM_JANITOR_INTERVAL", "1m", "Janitor and maximum-run-time check."},
 	{"JOBVM_IDLE_LIMIT", "15m", "Delete a runner that has no busy runner after this time."},
@@ -1015,11 +1015,12 @@ func homelabEnv(o *initOpts) string {
 	return strings.TrimRight(b.String(), "\n") + "\n"
 }
 
-// homelabCompose runs the controller image next to the env file. Build
-// the image from the JobVM source: docker build -t jobvm-controller:homelab controller/
+// homelabCompose runs the controller image next to the env file. The
+// image is the public controller image, tagged jobvm-controller:homelab.
 var homelabCompose = docsurl.Links(`# JobVM controller for a home lab. Written by jobvm init.
 #
-#   docker build -t jobvm-controller:homelab controller/   # in the JobVM source
+#   docker pull ghcr.io/jobvm/controller:vX.Y.Z   # X.Y.Z: jobvm version
+#   docker tag ghcr.io/jobvm/controller:vX.Y.Z jobvm-controller:homelab
 #   sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
 #   INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
 #

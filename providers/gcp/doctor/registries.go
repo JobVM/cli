@@ -270,7 +270,7 @@ func (c *Checker) dockerCacheGate(ctx context.Context, raw string) provider.Resu
 	run := "serviceAccount:" + c.F.RunnerSA()
 	if hasRole(p.roles(run), "roles/artifactregistry.writer") || hasRole(pp.roles(run), "roles/artifactregistry.writer") {
 		return fail("remove roles/artifactregistry.writer of "+c.F.RunnerSA()+" on "+name+" and on the project",
-			"the runner service account can write to the gate repository %s; a pull request job can then change the main scope (F-01)", name)
+			"the runner service account can write to the gate repository %s; a pull request job can then change the main scope", name)
 	}
 	if len(repo.CleanupPolicies) == 0 {
 		return warn("terraform apply (set docker_layer_cache_days)", "%s has no cleanup policies; the cache grows without limit", name)

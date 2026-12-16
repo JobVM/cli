@@ -32,7 +32,7 @@ import (
 //     15,000 on c3d-standard-8; 19,996 of 20,000 on c4d-standard-4). At
 //     QD1 more IOPS gave nothing (1,936 at the default, 2,032 at
 //     15,000): the network latency (about 450 µs) is the limit there.
-//     15,000 is the measured point; 20,000 costs 0.068 USD/h more for
+//     15,000 is the measured point; 20,000 costs 0.034 USD/h more for
 //     33 % more IOPS at QD32 only.
 //   - Throughput: 500 MiB/s provisioned gave 419 MB/s (400 MiB/s) on
 //     both 4 vCPU machines. The 100 MiB/s above 400 gave nothing, so

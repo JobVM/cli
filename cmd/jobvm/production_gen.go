@@ -71,10 +71,12 @@ const productionBlock = `  # --- Production settings (https://jobvm.dev/docs/gol
   # A BigQuery dataset for the Cloud Billing export. Turn on the export in the billing account.
   billing_export_dataset = "jobvm_billing"
 
-  # Your JobVM license ID, within 14 days of the first start. Keep it secret, as a token.
+  # Your JobVM license ID, when you have one (no license is needed until
+  # 2027-02-12). Keep it secret, as a token.
   # license_id = ""
 
-  # Vendor telemetry: one summary with counts each day to license.jobvm.dev. false: none.
+  # Vendor telemetry: one summary with counts and start times (no names) each day
+  # to license.jobvm.dev. false: none.
   vendor_telemetry = true
 
   # --- End of the production settings ---

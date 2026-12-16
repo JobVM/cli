@@ -25,6 +25,8 @@ func TestPreflightIAMDefaults(t *testing.T) {
 		"run.services.create",
 		"iam.serviceAccounts.create",
 		"compute.instanceTemplates.create",
+		"pubsub.topics.create", // egress_baseline alerts
+		"pubsub.topics.setIamPolicy",
 	} {
 		if !slices.Contains(applyPerms, p) {
 			t.Errorf("applyPerms has no %s", p)

@@ -43,10 +43,11 @@ func TestDoctorResult(t *testing.T) {
 	}
 }
 
-// TestNoticeText: the start log line names the install ID, not "no IDs".
+// TestNoticeText: the start log line names the install ID, not "no IDs",
+// and the start times (launch_p50_ms, timeline_p50_ms).
 func TestNoticeText(t *testing.T) {
 	s := vendortel.Notice(vendortel.Facts{On: true}, vendortel.DefaultURL)
-	if strings.Contains(s, "no IDs") || !strings.Contains(s, "one random install ID") {
+	if strings.Contains(s, "no IDs") || !strings.Contains(s, "one random install ID") || !strings.Contains(s, "VM start times") {
 		t.Error(s)
 	}
 }

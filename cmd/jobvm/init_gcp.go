@@ -385,7 +385,7 @@ func (o *initOpts) checkModuleSource(ctx context.Context, out io.Writer) error {
 		return nil
 	}
 	if err := gitLsRemote(ctx, url, ref); err != nil {
-		return fmt.Errorf("the module source %s is not reachable: %v. Fix: until the module is public with release tags, get the JobVM source and run jobvm init with --module-source PATH: the terraform/ folder of the source, relative to --dir.%s See %s, step 1.", src, err, hint, docsurl.URL("docs/ai/gcp.md"))
+		return fmt.Errorf("the module source %s is not reachable: %v. Fix: check the network access to the module host and that the CLI is a release (jobvm version); or clone the module repository at the tag of this version and run jobvm init with --module-source PATH: the clone folder, relative to --dir.%s See %s, step 1.", src, err, hint, docsurl.URL("docs/ai/gcp.md"))
 	}
 	fmt.Fprintf(out, "module source: %s (reachable)\n", src)
 	return nil

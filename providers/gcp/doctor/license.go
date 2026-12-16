@@ -51,7 +51,7 @@ func (c *Checker) vendorTelemetryCheck(context.Context) provider.Result {
 
 // enforceDetail tells if the install applies degraded mode. The controller
 // enforces only with JOBVM_LICENSE_ENFORCE=true (license_enforce; the
-// default is false during the beta, until 2027-01-15). It reads the value
+// default is false until 2027-02-12). It reads the value
 // as the controller does (license.ParseEnforce).
 func enforceDetail(v string) string {
 	if license.ParseEnforce(v) {

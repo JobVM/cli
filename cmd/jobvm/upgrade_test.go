@@ -476,6 +476,10 @@ func TestUpgradeReadyAndRewrite(t *testing.T) {
 	if code, err := runUpgrade(context.Background(), f, srv.Client(), o, &out); err != nil || code != 0 {
 		t.Fatalf("exit %d %v:\n%s", code, err, out.String())
 	}
+	// The new module version needs terraform init -upgrade before plan.
+	if !strings.Contains(out.String(), "Run step 3 now: terraform init -upgrade, then plan, then apply.") {
+		t.Errorf("no init -upgrade after the update:\n%s", out.String())
+	}
 	b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
 	for _, want := range []string{"?ref=v0.3.0", `controller_image = "us-central1-docker.pkg.dev/p1/jobvm/controller:0.3.0"`, `  jobvm_version = "0.3.0"`} {
 		if !strings.Contains(string(b), want) {

@@ -94,7 +94,7 @@ func TestPreflight(t *testing.T) {
 	if r := get(t, cs, "pre.hl.incus"); r.Status != provider.Fail || !strings.Contains(r.Fix, "incus project create other") {
 		t.Errorf("incus: %+v", r)
 	}
-	if r := get(t, cs, "pre.hl.image"); r.Status != provider.Fail {
+	if r := get(t, cs, "pre.hl.image"); r.Status != provider.Fail || !strings.Contains(r.Fix, "JOBVM_IMAGE_X64=images:ubuntu/24.04/cloud") || strings.Contains(r.Fix, "build-incus") {
 		t.Errorf("image: %+v", r)
 	}
 	// Mode 0644 with complete settings is a WARN.

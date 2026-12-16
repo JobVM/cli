@@ -14,6 +14,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -53,7 +54,7 @@ type Preflight struct {
 	API             API
 	Project, Region string
 	Name            string
-	Params          map[string]string // egress, controller-image, max-vms, vm-cpus, families
+	Params          map[string]string // egress, controller-image, image-x64, image-arm64, jobvm-version, max-vms, vm-cpus, families
 	// Account returns the active account for the report. Nil: gcloud config.
 	Account func(ctx context.Context) string
 
@@ -189,7 +190,8 @@ func (p *Preflight) billing(ctx context.Context) provider.Result {
 // Google can give other values to other accounts.
 var newProjectQuotas = []string{
 	"a new project usually has: CPUS_ALL_REGIONS 32 (4 jobs with cpu=8), IN_USE_ADDRESSES 8 per region (8 VMs with external IPs),",
-	"SSD_TOTAL_GB 500 per region (6 jobs with the 75 GB pd-balanced boot disk), N2D_CPUS 16, C3_CPUS 24, T2D_CPUS 24, GPUS_ALL_REGIONS 0 (no gpu= job)",
+	"HDB-TOTAL-GB 500 per region (6 jobs with the 75 GB hyperdisk-balanced boot disk of the default c4d job), SSD_TOTAL_GB 500 per region (pd-balanced disks of n2d, t2d and n2),",
+	"N2D_CPUS 16, C3_CPUS 24, T2D_CPUS 24, GPUS_ALL_REGIONS 0 (no gpu= job); the C4D vCPU limit (CPUS-PER-VM-FAMILY) differs per project",
 }
 
 // apiOff tells if err is the answer of an API that is off in the project.
@@ -283,8 +285,8 @@ type applyPerm struct{ Perm, Role string }
 // App setup page, the Docker layer cache and the registry mirrors
 // (Artifact Registry), the custom roles of narrow_compute_iam, and the
 // insights (a log bucket, a sink, a linked dataset, BigQuery datasets
-// and a scheduled query). The roles were read with "gcloud iam roles
-// describe" on 2026-11-27 (roles/iam.roleAdmin on 2026-11-28). roles/owner
+// and a scheduled query), and the egress alert topic. The roles were
+// read with "gcloud iam roles describe" on 2026-11-27 (roles/iam.roleAdmin on 2026-11-28). roles/owner
 // has all permissions of the list (testIamPermissions on the dev
 // project, 2026-11-27; the iam.roles permissions on 2026-11-28). testIamPermissions takes 100 permissions at most.
 var applyPermRoles = []applyPerm{
@@ -335,6 +337,11 @@ var applyPermRoles = []applyPerm{
 	{"bigquery.datasets.create", "roles/bigquery.dataEditor"},
 	{"bigquery.datasets.setIamPolicy", "roles/bigquery.dataOwner"},
 	{"bigquery.transfers.update", "roles/bigquery.admin"},
+	// The egress alert topic and its publisher grant (egress_baseline,
+	// alerts on by default; terraform/egress_baseline.tf). roles/owner
+	// has both ("gcloud iam roles describe roles/owner", 2026-12-15).
+	{"pubsub.topics.create", "roles/pubsub.admin"},
+	{"pubsub.topics.setIamPolicy", "roles/pubsub.admin"},
 }
 
 // applyPerms are the permission names of applyPermRoles.
@@ -426,6 +433,96 @@ func (e effPolicy) allows(match func(string) bool) bool {
 	return false
 }
 
+// ReleaseImageProject is the project of the public runner image
+// families of a release: local.release_project in terraform/release.tf.
+// TestReleaseImageProject checks that the two values agree.
+const ReleaseImageProject = "jobvm-public"
+
+// Image projects of the default boot images: stock Ubuntu (the runner
+// images of a release without public images, and the proxy VMs of
+// egress managed_proxy) and Debian (the NAT VMs of egress self_nat).
+const (
+	ubuntuImageProject = "projects/ubuntu-os-cloud"
+	debianImageProject = "projects/debian-cloud"
+)
+
+// imageNeed is an image project that the planned install boots VMs
+// from. status is the result when the organization policy does not
+// trust the project; why is the rest of the detail line.
+type imageNeed struct {
+	project string
+	status  provider.Status
+	why     string
+}
+
+// imageProjects returns the image projects of the planned install, for
+// compute.trustedImageProjects. The params image-x64 and image-arm64
+// are the planned image_x64 and image_arm64; jobvm-version is the CLI
+// version.
+//
+// With a default runner image, the module uses the family of the
+// release image project when the release has public runner images, else
+// stock Ubuntu. The preflight cannot read the release. A release CLI
+// expects the release images: FAIL for the release image project, WARN
+// for stock Ubuntu. A dev CLI expects stock Ubuntu: FAIL for stock
+// Ubuntu, WARN for the release image project.
+func (p *Preflight) imageProjects(egress string) []imageNeed {
+	var out []imageNeed
+	add := func(project string, st provider.Status, why string) {
+		for i, n := range out {
+			if n.project == project {
+				if core.Worse(n.status, st) != n.status {
+					out[i].status, out[i].why = st, why
+				}
+				return
+			}
+		}
+		out = append(out, imageNeed{project, st, why})
+	}
+	defaultImages := false
+	for _, k := range []string{"image-x64", "image-arm64"} {
+		v := strings.TrimSpace(p.Params[k])
+		if v == "" {
+			defaultImages = true
+			continue
+		}
+		knob := strings.ReplaceAll(k, "-", "_")
+		add(imageProject(v, p.Project), provider.Fail, "the "+knob+" image comes from it; add it")
+	}
+	if defaultImages {
+		rp := "projects/" + ReleaseImageProject
+		v := strings.TrimSpace(p.Params["jobvm-version"])
+		fix := "; add it, or set image_x64 and image_arm64 (preflight: --image-x64 and --image-arm64)"
+		if v != "" && v != jobvmversion.Dev {
+			add(rp, provider.Fail, "the default runner images of a release come from it"+fix)
+			add(ubuntuImageProject, provider.Warn, "the default runner images come from it when the release has no public runner images"+fix)
+		} else {
+			add(ubuntuImageProject, provider.Fail, "the default runner images of a dev install come from it"+fix)
+			add(rp, provider.Warn, "the default runner images come from it when the release has public runner images"+fix)
+		}
+	}
+	switch egress {
+	case "managed_proxy":
+		add(ubuntuImageProject, provider.Fail, "the proxy VMs (egress managed_proxy) boot from it; add it or set proxy_image")
+	case "self_nat":
+		add(debianImageProject, provider.Fail, "the NAT VMs (egress self_nat) boot from it; add it or set self_nat_image")
+	}
+	return out
+}
+
+// imageProject returns "projects/X" for an image path. A path without a
+// project (a family or image name, or global/images/...) is in the
+// install project.
+func imageProject(v, install string) string {
+	if i := strings.Index(v, "projects/"); i >= 0 {
+		rest := v[i+len("projects/"):]
+		if j := strings.IndexByte(rest, '/'); j > 0 {
+			return "projects/" + rest[:j]
+		}
+	}
+	return "projects/" + install
+}
+
 // OrgConstraints are the constraints that preflight reads.
 var OrgConstraints = []string{
 	"constraints/gcp.resourceLocations",
@@ -500,13 +597,7 @@ func (p *Preflight) orgPolicy(ctx context.Context) provider.Result {
 		return pass("no organization: no organization policies")
 	}
 	egress := p.param("egress", DefaultEgress)
-	imageProjects := []string{"projects/ubuntu-os-cloud"}
-	for _, k := range []string{"image-x64", "image-arm64"} {
-		if v := p.Params[k]; strings.HasPrefix(v, "projects/") {
-			parts := strings.SplitN(v, "/", 3)
-			imageProjects = append(imageProjects, "projects/"+parts[1])
-		}
-	}
+	imgs := p.imageProjects(egress)
 	r := pass("%d constraints read, none blocks the install", len(OrgConstraints))
 	denied := 0
 	for _, c := range OrgConstraints {
@@ -559,15 +650,15 @@ func (p *Preflight) orgPolicy(ctx context.Context) provider.Result {
 			}
 		case "compute.trustedImageProjects":
 			if e.restricts() {
-				for _, ip := range imageProjects {
-					if !e.allows(func(v string) bool { return strings.TrimPrefix(v, "is:") == ip }) {
-						note(provider.Fail, ip+" is not a trusted image project; add it or set image_x64/image_arm64")
+				for _, ip := range imgs {
+					if !e.allows(func(v string) bool { return strings.TrimPrefix(v, "is:") == ip.project }) {
+						note(ip.status, ip.project+" is not a trusted image project; "+ip.why)
 					}
 				}
 			}
 		case "compute.requireShieldedVm":
 			if e.enforced() {
-				note(provider.Warn, "enforced: runner VMs must use Shielded VM images (Ubuntu is); not tested with JobVM")
+				note(provider.Warn, "enforced: runner VMs need Secure Boot, vTPM and integrity monitoring; set vm_secure_boot = true and vm_vtpm = true")
 			}
 		case "compute.requireOsLogin":
 			if e.enforced() {

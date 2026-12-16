@@ -129,7 +129,7 @@ func TestFeaturesDockerCacheAuto(t *testing.T) {
 	f := healthy(srv.URL, envItem("JOBVM_DOCKER_CACHE_AUTO", "true"), envItem("JOBVM_DOCKER_CACHE_BACKEND", "registry"))
 	r := runCheck(t, checker(t, f, srv, nil), "gcp.features")
 	want(t, r, provider.Warn, "docker_layer_cache_auto")
-	want(t, r, provider.Warn, "F-01")
+	want(t, r, provider.Warn, "RISK: ")
 	want(t, r, provider.Warn, "docker_layer_cache_auto = true")
 	if !strings.Contains(r.Fix, "docker_layer_cache_auto = false") {
 		t.Errorf("fix %q, want docker_layer_cache_auto = false", r.Fix)
@@ -167,7 +167,7 @@ func TestFeaturesDockerCacheGHA(t *testing.T) {
 	f = healthy(srv.URL, envItem("JOBVM_DOCKER_CACHE_AUTO", "true"), envItem("JOBVM_CACHE_KEYLESS", "false"))
 	r = runCheck(t, checker(t, f, srv, nil), "gcp.features")
 	want(t, r, provider.Warn, "direct mode")
-	want(t, r, provider.Warn, "F-01")
+	want(t, r, provider.Warn, "RISK: ")
 }
 
 func TestFeaturesLegacyUpload(t *testing.T) {
@@ -177,7 +177,7 @@ func TestFeaturesLegacyUpload(t *testing.T) {
 		envItem("JOBVM_EBPF_LEGACY_UPLOAD", "true"))
 	r := runCheck(t, checker(t, f, srv, nil), "gcp.features")
 	want(t, r, provider.Warn, "ebpf_profiles_legacy_upload")
-	want(t, r, provider.Warn, "F-06")
+	want(t, r, provider.Warn, "RISK: a job can create")
 	if !strings.Contains(r.Fix, "ebpf_profiles_legacy_upload = false") {
 		t.Errorf("fix %q, want ebpf_profiles_legacy_upload = false", r.Fix)
 	}

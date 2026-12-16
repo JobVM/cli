@@ -11,5 +11,5 @@ The planned design for AWS:
 EC2 for compute, SQS for the task queue, a Lambda URL or API Gateway for
 webhooks, Secrets Manager, S3 for the cache, CloudWatch through OTLP, and
 EventBridge for the janitor. When the provider exists, this file gets the
-same structure as gcp.md: inputs, steps, a doctor stage after each step,
+same structure as [gcp.md](gcp.md): inputs, steps, a doctor stage after each step,
 and common failures.

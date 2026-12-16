@@ -291,6 +291,8 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	ctlImage := fs.String("controller-image", "", "preflight (gcp): the controller image to look for")
 	planEnv := fs.String("env", "", "preflight (gcp): the env of the planned install (default production; jobvm init --env)")
 	egress := fs.String("egress", "", "preflight (gcp): the planned egress: external_ip (default), nat, managed_proxy, self_nat, proxy, existing")
+	imageX64 := fs.String("image-x64", "", "preflight (gcp): the planned image_x64 (default: the module default)")
+	imageARM64 := fs.String("image-arm64", "", "preflight (gcp): the planned image_arm64 (default: the module default)")
 	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
 	ctlURL := fs.String("controller-url", "", "homelab: the public webhook base URL, if any")
 	runTest := fs.String("run-test", "", "first-job: dispatch --workflow in this owner/repo and follow it (writes: starts one workflow run)")
@@ -323,6 +325,7 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			"max-vms": strconv.Itoa(*maxVMs), "vm-cpus": strconv.Itoa(*vmCPUs), "vm-disk-gb": strconv.Itoa(*vmDisk),
 			"families": *families, "max-hours": strconv.Itoa(*maxHours),
 			"controller-image": *ctlImage, "egress": *egress, "env": *planEnv,
+			"image-x64": *imageX64, "image-arm64": *imageARM64, "jobvm-version": version,
 			"env-file": *envFile, "controller-url": *ctlURL,
 		},
 	}

@@ -470,7 +470,7 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 		if err := os.WriteFile(path, []byte(p.TFNew), 0o644); err != nil {
 			return 2, err
 		}
-		fmt.Fprintf(out, "\nUpdated %s. Run step 3 now (terraform plan, then apply).\n", path)
+		fmt.Fprintf(out, "\nUpdated %s. Run step 3 now: terraform init -upgrade, then plan, then apply.\n", path)
 	}
 	return 0, nil
 }

@@ -176,7 +176,7 @@ func NextStep(stages []Stage, rs []Report, sc StepContext) string {
 	switch last {
 	case Preflight:
 		if sc.Provider == "homelab" {
-			return "start the controller (docker compose up -d, or systemctl start jobvm-controller), then: " + doctor + " --stage deployed"
+			return "start the controller (INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d, or systemctl start jobvm-controller), then: " + doctor + " --stage deployed"
 		}
 		return "in " + dir + ": " + tf + " init && " + tf + " plan -out tfplan, read the plan, " + tf + " apply tfplan; then: " + doctor + " --stage deployed"
 	case Deployed:

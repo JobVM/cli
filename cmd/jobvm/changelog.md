@@ -9,6 +9,58 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.0.0] - 2026-12-16
+
+### Added
+
+- Third-party notices in each release artifact. The controller image has
+  `/usr/share/doc/jobvm/THIRD_PARTY_NOTICES.txt`. Each jobvm-cache and
+  jobvm-otelcol bundle has `THIRD_PARTY_NOTICES.txt` next to the binary.
+  The release has `jobvm-ebpf-THIRD_PARTY_NOTICES.txt` for the gateway
+  eBPF binary, with the licenses of its BPF objects. Each file has the
+  license text of each Go module in the binaries.
+- The module release has the Grafana and Datadog dashboard files in
+  `dashboards/grafana/` and `dashboards/datadog/`. Terraform does not
+  apply them.
+- `pre.gcp.iam` also tests the two Pub/Sub permissions of the egress
+  alert topic (`roles/pubsub.admin`). It now tests 39 permissions.
+- `jobvm doctor --stage preflight` has the flags `--image-x64` and
+  `--image-arm64` (the planned `image_x64` and `image_arm64`).
+
+### Changed
+
+- JobVM is generally available, and the default `license_enforce =
+  false` stays until 2027-02-12 (before: 2027-01-15). The docs show the
+  new status. Windows and the home lab stay in preview.
+- The doctor output names a risk switch in plain words, without a review
+  ID.
+- `compute.requireShieldedVm` in `pre.gcp.orgpolicy`: the WARN names
+  `vm_secure_boot` and `vm_vtpm`.
+- The vendor telemetry text says "counts, VM start times and one random
+  install ID".
+- `jobvm upgrade` tells you to run `terraform init -upgrade` before the
+  plan after it updates `main.tf`.
+- The last steps of `jobvm install` name both buttons ("Create the
+  GitHub App" on the setup page, then "Create GitHub App" on GitHub) and
+  a private test repository. The new-project quota hint of
+  `pre.gcp.quota` names `HDB-TOTAL-GB` and the C4D vCPU limit.
+
+### Fixed
+
+- `pre.gcp.orgpolicy` checks the image projects that the planned install
+  uses. Before, it always asked for `ubuntu-os-cloud` in
+  `compute.trustedImageProjects`, also when your own images were set.
+  With the default runner images, a release CLI now gives FAIL when the
+  public runner image project is not trusted, and WARN for
+  `ubuntu-os-cloud`. A dev CLI gives FAIL for `ubuntu-os-cloud`. Egress
+  `managed_proxy` needs `ubuntu-os-cloud` and egress `self_nat` needs
+  `debian-cloud`.
+- The price generator uses the real memory of a machine type when it is
+  less than vCPUs times the class ratio (for example `c4d-standard-2`
+  has 7 GiB, not 8). The price tables showed these types a little too
+  expensive. The next price update corrects the tables. The launcher
+  estimate was already correct.
+
 ## [0.1.2] - 2026-12-15
 
 ### Upgrade notes
@@ -4906,6 +4958,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.0.0]: https://github.com/jobvm/cli/releases/tag/v1.0.0
 [0.1.2]: https://github.com/jobvm/cli/releases/tag/v0.1.2
 [0.1.1]: https://github.com/jobvm/cli/releases/tag/v0.1.1
 [0.1.0]: https://github.com/jobvm/cli/releases/tag/v0.1.0

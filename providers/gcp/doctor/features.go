@@ -24,12 +24,12 @@ const gceMetadataValueMax = 256 << 10
 
 // The fixes of the two risk switches (docs/research/security-review-2026-11-27.md).
 var (
-	fixDockerCacheAuto = docsurl.Links("set docker_layer_cache_backend = \"gha\" with cache_keyless = true (the defaults), or docker_layer_cache_auto = false, and terraform apply, unless each person who can run a job may change each image (F-01; docs/docker-cache.md, Isolation)")
+	fixDockerCacheAuto = docsurl.Links("set docker_layer_cache_backend = \"gha\" with cache_keyless = true (the defaults), or docker_layer_cache_auto = false, and terraform apply, unless each person who can run a job may change each image (docs/docker-cache.md, Isolation)")
 	// fixOBISmall: the default job shape (%d vCPU) is below
 	// labels.OBIMinCPU (%d).
 	fixOBISmall     = "the default job shape has %d vCPU: there OBI cut the requests per second of a test service by about 23 %% (e2-standard-2; 2 %% on an n2-standard-4). Set obi_default = false and use the label extras=obi with cpu=%d or more (docs/obi.md, Small machines)"
 	fixAgentDirect  = docsurl.Links("set agent_delivery = \"gzip\" (the default) and terraform apply: the controller ignores direct while startup.sh is larger than 256 KiB (docs/cli.md, Feature switches)")
-	fixLegacyUpload = docsurl.Links("rebuild the runner images with the eBPF plugin of 2026-11-27 or newer, then set ebpf_profiles_legacy_upload = false and terraform apply (F-06; docs/ebpf.md)")
+	fixLegacyUpload = docsurl.Links("rebuild the runner images with the eBPF plugin of 2026-11-27 or newer, then set ebpf_profiles_legacy_upload = false and terraform apply (docs/ebpf.md)")
 )
 
 // features is gcp.features: the state of each feature switch of the
@@ -88,14 +88,14 @@ func (c *Checker) features(ctx context.Context) provider.Result {
 	case backend == "gha" && c.F.Get("JOBVM_CACHE_KEYLESS", "") == "true":
 		add("docker_layer_cache_auto", "true", "backend gha: a cache for each docker buildx build on the JobVM cache server; a pull request job writes its own ref scope (token binding)")
 	case backend == "gha":
-		add("docker_layer_cache_auto", "true", "backend gha in the direct mode (cache_keyless = false): RISK F-01: job code can use the bucket credential of the VM")
-		risks = append(risks, "docker_layer_cache_auto (F-01)")
+		add("docker_layer_cache_auto", "true", "backend gha in the direct mode (cache_keyless = false): RISK: job code can use the bucket credential of the VM")
+		risks = append(risks, "docker_layer_cache_auto")
 		fixes = append(fixes, fixDockerCacheAuto)
 	case backend == "gate":
 		add("docker_layer_cache_auto", "true", "backend gate: a cache for each docker buildx build; the gate (docker_layer_cache_gate, design B) gives a pull request job its own write scope")
 	default:
-		add("docker_layer_cache_auto", "true", "backend registry: a cache for each docker buildx build; RISK F-01: a pull request job can change the cache of the default branch")
-		risks = append(risks, "docker_layer_cache_auto (F-01)")
+		add("docker_layer_cache_auto", "true", "backend registry: a cache for each docker buildx build; RISK: a pull request job can change the cache of the default branch")
+		risks = append(risks, "docker_layer_cache_auto")
 		fixes = append(fixes, fixDockerCacheAuto)
 	}
 
@@ -123,8 +123,8 @@ func (c *Checker) features(ctx context.Context) provider.Result {
 	case !strings.HasPrefix(c.F.Get("JOBVM_EBPF_UPLOAD_URL", ""), "gs://"):
 		add("ebpf_profiles_legacy_upload", "false", "no eBPF profile upload")
 	case legacy:
-		add("ebpf_profiles_legacy_upload", "true", "the runner can write each file of the profiles bucket; RISK F-06: a job can create the per-job files of another VM")
-		risks = append(risks, "ebpf_profiles_legacy_upload (F-06)")
+		add("ebpf_profiles_legacy_upload", "true", "the runner can write each file of the profiles bucket; RISK: a job can create the per-job files of another VM")
+		risks = append(risks, "ebpf_profiles_legacy_upload")
 		fixes = append(fixes, fixLegacyUpload)
 	default:
 		add("ebpf_profiles_legacy_upload", c.shown("JOBVM_EBPF_LEGACY_UPLOAD", "false", ok), "each VM uploads with its own signed policy")

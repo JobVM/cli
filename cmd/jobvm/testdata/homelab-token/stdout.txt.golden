@@ -1,18 +1,18 @@
 jobvm init: wrote DIR for homelab
-Preview: the home-lab provider is built and unit-tested, but it has not run on a real Incus host yet (https://jobvm.dev/docs/homelab).
+Preview: the home-lab provider is not in the launch scope, and the Incus runner image is not released yet (https://jobvm.dev/docs/homelab).
   DIR/jobvm.env
   DIR/docker-compose.yml
   DIR/.gitignore
 
-Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set JOBVM_VENDOR_TELEMETRY=false in jobvm.env. See https://jobvm.dev/docs/telemetry.
+Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts, VM start times and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set JOBVM_VENDOR_TELEMETRY=false in jobvm.env. See https://jobvm.dev/docs/telemetry.
 
 Next steps:
 1. Review DIR/jobvm.env. Keep it mode 0600. Turn knobs on by removing the "# " in front.
 2. Append the token without showing it: cd DIR && (umask 077; printf 'GITHUB_TOKEN=%s\n' "$(gh auth token)" >> jobvm.env)
-3. Build the runner image on the Incus host: images/incus/build-incus.sh
+3. Runner image: the Incus runner image is not released yet. For a stock image (slow start, no cache), set JOBVM_IMAGE_X64=images:ubuntu/24.04/cloud in jobvm.env (https://jobvm.dev/docs/homelab, "Image").
 4. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage preflight
 5. Make the state folder that the compose file mounts and the doctor reads: sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
-6. Start the controller: cd DIR && docker compose up -d (or the systemd unit in deploy/homelab)
-7. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage deployed
+6. Start the controller with the public image: docker pull ghcr.io/jobvm/controller:vMODULE_VERSION && docker tag ghcr.io/jobvm/controller:vMODULE_VERSION jobvm-controller:homelab && cd DIR && INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
+7. sudo "$(command -v jobvm)" doctor --provider homelab --env-file DIR/jobvm.env --stage deployed (only root and uid 65532 can read /var/lib/jobvm)
 8. jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage github --repo octocat/REPO
 9. Run a workflow with runs-on: jobvm/cpu=2, then: jobvm doctor --provider homelab --env-file DIR/jobvm.env --stage first-job --repo octocat/REPO

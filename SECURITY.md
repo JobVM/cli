@@ -67,8 +67,8 @@ release. We name you in the advisory, if you agree.
 
 ## Supported versions
 
-JobVM is in a public beta. We fix security problems in the newest
-release only. Upgrade with `jobvm upgrade`.
+We fix security problems in the newest release only. We do not
+fix older releases. Upgrade with `jobvm upgrade`.
 
 ## Rules for research
 

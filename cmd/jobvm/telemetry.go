@@ -30,8 +30,8 @@ var telemetryUsage = docsurl.Links(`usage: jobvm telemetry show    --project P [
   history  the last 30 payloads that the controller sent, the newest first.
 
   Vendor telemetry is one summary each day to license.jobvm.dev with
-  counts and one random install ID: no names, no logs, no IP addresses,
-  no costs. Turn it off with the Terraform variable
+  counts, VM start times and one random install ID: no names, no logs,
+  no IP addresses, no costs. Turn it off with the Terraform variable
   vendor_telemetry = false (home lab: JOBVM_VENDOR_TELEMETRY=false). See
   docs/telemetry.md.
 `)

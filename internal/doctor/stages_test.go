@@ -112,7 +112,7 @@ func TestNextStep(t *testing.T) {
 	if s := NextStep([]Stage{Preflight}, ok, sc); !strings.Contains(s, "tofu apply tfplan") || strings.Contains(s, "terraform") {
 		t.Errorf("tofu: %q", s)
 	}
-	if s := NextStep([]Stage{Preflight}, ok, StepContext{Provider: "homelab"}); !strings.Contains(s, "docker compose") {
+	if s := NextStep([]Stage{Preflight}, ok, StepContext{Provider: "homelab"}); !strings.Contains(s, "docker compose") || !strings.Contains(s, "INCUS_ADMIN_GID=") {
 		t.Error(s)
 	}
 	// The rerun of a failed github stage keeps --repo: without it, the

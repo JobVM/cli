@@ -13,7 +13,7 @@ import (
 
 // What is the short text of the daily summary. jobvm init, the doctor,
 // the start log line and the console use it (docs/telemetry.md).
-const What = "counts and one random install ID (no names, no logs, no IP addresses, no costs)"
+const What = "counts, VM start times and one random install ID (no names, no logs, no IP addresses, no costs)"
 
 // DoctorResult is the doctor line of the vendor telemetry
 // (gcp.vendor-telemetry, hl.vendor-telemetry). It is information only:

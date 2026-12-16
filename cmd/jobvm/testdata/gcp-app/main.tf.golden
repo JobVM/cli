@@ -39,8 +39,8 @@ module "jobvm" {
   max_vms          = 10
 
   # Vendor telemetry (opt-out): once a day the controller sends one summary
-  # with counts and one random install ID to license.jobvm.dev
-  # (https://jobvm.dev/docs/telemetry). false: no telemetry.
+  # with counts, VM start times and one random install ID to
+  # license.jobvm.dev (https://jobvm.dev/docs/telemetry). false: no telemetry.
   vendor_telemetry = true
 
   # --- Knobs: the most used settings (all: https://jobvm.dev/docs/knobs) ---
@@ -76,12 +76,13 @@ module "jobvm" {
   # egress = null
 
   # The boot disk size in GB of a job without the label disk=. 0 means the
-  # label default, 75 GB. A smaller disk fits more parallel jobs in the
-  # SSD_TOTAL_GB quota. A new project has 500 GB: 6 jobs with 75 GB, or 12
-  # with 40 GB. A job then has less space for Docker images and caches. The
-  # image alias min_disk_gb and the image size have priority. jobvm init
-  # --fit-quotas sets it. See https://jobvm.dev/docs/quotas, First run in a
-  # new project.
+  # label default, 75 GB. A smaller disk fits more parallel jobs in the disk
+  # quota of the region (HDB_TOTAL_GB for the default c4d and n4a jobs,
+  # SSD_TOTAL_GB for pd-balanced). A new project has 500 GB: 6 jobs with 75
+  # GB, or 12 with 40 GB. A job then has less space for Docker images and
+  # caches. The image alias min_disk_gb and the image size have priority.
+  # jobvm init --fit-quotas sets it. See https://jobvm.dev/docs/quotas, First
+  # run in a new project.
   # disk_default_gb = 0
 
   # Refuse new jobs when the estimated spend of the UTC month reaches this

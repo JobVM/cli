@@ -119,7 +119,7 @@ func healthy(statusURL string, extra ...map[string]any) *fakeAPI {
 			"labels": map[string]any{"jobvm": "controller", "jobvm-install": "jobvm"}}}})
 	f.set("GET", bigqueryAPI+"projects/p1/datasets/jobvm_billing", map[string]any{"location": "US"})
 	f.set("GET", bigqueryAPI+"projects/p1/datasets/jobvm_billing/tables", map[string]any{"tables": []any{
-		map[string]any{"tableReference": map[string]any{"tableId": "gcp_billing_export_resource_v1_0000AA_BBBBBB_CCCCCC"}}}})
+		map[string]any{"tableReference": map[string]any{"tableId": "gcp_billing_export_resource_v1_000000_AAAAAA_000000"}}}})
 	var svcs []any
 	for _, a := range RequiredAPIs {
 		svcs = append(svcs, map[string]any{"config": map[string]any{"name": a}})

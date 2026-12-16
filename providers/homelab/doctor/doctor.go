@@ -326,7 +326,7 @@ func (c *checker) image(ctx context.Context) provider.Result {
 		return skip("Incus does not answer; see pre.hl.incus")
 	}
 	if err != nil {
-		return fail("images/incus/build-incus.sh (on the Incus host)", "image alias %s: %v", alias, err)
+		return fail("set JOBVM_IMAGE_X64=images:ubuntu/24.04/cloud in "+c.file+docsurl.Links(" (the stock image; docs/homelab.md, Image)")+", or import an image with the alias "+alias+" into project "+c.project(), "image alias %s: %v", alias, err)
 	}
 	return pass("image alias %s -> %.12s", alias, a.Target)
 }

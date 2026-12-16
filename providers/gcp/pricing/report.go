@@ -162,8 +162,15 @@ func (b *Book) Shapes(region, shape string) []Shape {
 				if shape != "" && sh != shape {
 					continue
 				}
-				gb := float64(cpu) * ratio
-				s := Shape{Region: region, Type: fmt.Sprintf("%s-%s-%d", name, sh, cpu), Family: name, Arch: f.Arch,
+				// The nominal memory of the type: some types have less
+				// than vCPUs x the class ratio (c4d-standard-2 has 7 GiB,
+				// not 8; machine.typeMiB). The launcher prices the same.
+				typ := fmt.Sprintf("%s-%s-%d", name, sh, cpu)
+				gb := machine.RAMGB(typ)
+				if gb == 0 {
+					gb = float64(cpu) * ratio
+				}
+				s := Shape{Region: region, Type: typ, Family: name, Arch: f.Arch,
 					CPU: cpu, GB: gb, OnDemand: r.CPU*float64(cpu) + r.GB*gb, DiskType: dt,
 					DiskHour: BootDiskGB * b.disk(region, dt)}
 				if r.SpotCPU > 0 {

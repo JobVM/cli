@@ -2,7 +2,7 @@ jobvm init: wrote DIR for gcp
   DIR/main.tf
   DIR/.gitignore
 
-Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set vendor_telemetry = false in main.tf. See https://jobvm.dev/docs/telemetry.
+Vendor telemetry: on (opt-out). Once a day the controller sends one summary with counts, VM start times and one random install ID (no names, no logs, no IP addresses, no costs) to license.jobvm.dev. To turn it off, set vendor_telemetry = false in main.tf. See https://jobvm.dev/docs/telemetry.
 
 Next steps:
 1. Turn on the APIs of the install (jobvm init did not): gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com compute.googleapis.com run.googleapis.com cloudtasks.googleapis.com cloudscheduler.googleapis.com secretmanager.googleapis.com iam.googleapis.com storage.googleapis.com logging.googleapis.com iamcredentials.googleapis.com bigquery.googleapis.com bigquerydatatransfer.googleapis.com cloudquotas.googleapis.com monitoring.googleapis.com telemetry.googleapis.com cloudtrace.googleapis.com artifactregistry.googleapis.com cloudbilling.googleapis.com --project acme-ci-123; wait 1 minute

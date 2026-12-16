@@ -7,7 +7,7 @@ doctor stage that checks the step.
 | Provider | File | Status |
 | --- | --- | --- |
 | Google Cloud | [gcp.md](gcp.md) | available |
-| Home lab (Incus on one Linux host) | [homelab.md](homelab.md) | preview; not yet run on a real Incus host |
+| Home lab (Incus on one Linux host) | [homelab.md](homelab.md) | preview |
 | AWS | [aws.md](aws.md) | planned; do not try it |
 
 A Claude Code skill for "install JobVM" is in
@@ -58,11 +58,11 @@ jobvm doctor --stage preflight --project P --json
   "stages": ["preflight"],
   "summary": {"pass": 5, "warn": 1, "fail": 0, "skip": 1},
   "ok": true,
-  "next_step": "in ...: terraform init && terraform plan -out tfplan, read the plan, terraform apply tfplan; then: jobvm doctor ... --stage deployed",
+  "next_step": "in ...: terraform init && terraform plan -out tfplan, ...",
   "checks": [
     {"id": "pre.gcp.quota", "title": "...", "status": "WARN",
      "reason": "below the peak of 10 concurrent jobs or full now: N2D-CPUS us-central1",
-     "fix": "jobvm quota request --project P --region R (shows the plan and asks first), or run the gcloud commands above",
+     "fix": "jobvm quota request --project P --region R (shows the plan and asks first), ...",
      "details": ["WARN N2D-CPUS us-central1: need 20 vCPU (1 job: 2), limit 16, used 12: fits 8 of 10 jobs"]}
   ]
 }
@@ -85,12 +85,12 @@ jobvm doctor --stage preflight --project P --json
 | --- | --- | --- | --- |
 | `Quota 'CPUS_ALL_REGIONS' exceeded` in controller logs; jobs stay queued | `gcp.quota`, `pre.gcp.quota`, `gcp.errors` | the project-wide vCPU quota is lower than the fleet (32 on a new project) | `jobvm quota plan` prints the value and the command; ask the user before `jobvm quota request` (see [gcp.md](gcp.md), "Quotas"), or lower `max_vms` and `--max-vms` |
 | first webhooks after install get HTTP 500 `PermissionDenied` on the task queue | `gh.deliveries`, `gcp.errors` | new IAM grants take minutes to work; the module waits 90 s, but it still happened once | wait 5 minutes; an App install redelivers; a token install loses those jobs, so rerun the workflow |
-| runner start takes 10 to 100 s; "egress ready" is slow | `gcp.egress`, `gh.latency` | `egress = "nat"`: the start time varies by region (our tests); static port allocation (the module default) fits short-lived runner VMs better than dynamic allocation | keep the module default (static ports, 1024 per VM). Tell the user the options `external_ip`, `self_nat` and `managed_proxy` (docs/egress.md); change `egress` only on the user's request |
-| `terraform apply` fails: queue name in use | none | Cloud Tasks keeps a deleted queue name for up to 3 days | the module adds a random suffix; do not set a fixed queue name. Serverless queues after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix` (docs/serverless.md) |
-| job VMs power off at boot; jobs get new VMs | `gcp.boot-failures` | the agent loader (`agent_delivery = "gzip"`, the default) failed; `loader_error` in the check details gives the cause; a custom image needs `curl`, `base64`, `gzip` and `sha256sum` | tell the user; `agent_delivery = "direct"` turns the loader off (docs/runner-lifecycle.md, "The agent loader") |
-| a job in a public repository stays queued; controller logs `webhook: job refused` (HTTP 403) | `gh.deliveries`, `gh.stuck` | public repositories are refused by default (`allowed_public_repos = []`) | test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; docs/security.md) |
+| runner start takes 10 to 100 s; "egress ready" is slow | `gcp.egress`, `gh.latency` | `egress = "nat"`: the start time varies by region (our tests); static port allocation (the module default) fits short-lived runner VMs better than dynamic allocation | keep the module default (static ports, 1024 per VM). Tell the user the options `external_ip`, `self_nat` and `managed_proxy` ([egress.md](https://jobvm.dev/docs/egress)); change `egress` only on the user's request |
+| `terraform apply` fails: queue name in use | none | Cloud Tasks keeps a deleted queue name for up to 3 days | the module adds a random suffix; do not set a fixed queue name. Serverless queues after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix` |
+| job VMs power off at boot; jobs get new VMs | `gcp.boot-failures` | the agent loader (`agent_delivery = "gzip"`, the default) failed; `loader_error` in the check details gives the cause; a custom image needs `curl`, `base64`, `gzip` and `sha256sum` | tell the user ([runner-lifecycle.md](https://jobvm.dev/docs/runner-lifecycle), "The agent loader"); `agent_delivery = "direct"` does not help on Google Cloud: the agent is larger than the 256 KiB metadata limit, so the controller uses gzip |
+| a job in a public repository stays queued; controller logs `webhook: job refused` (HTTP 403) | `gh.deliveries`, `gh.stuck` | public repositories are refused by default (`allowed_public_repos = []`) | test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; [security.md](https://jobvm.dev/docs/security)) |
 | a job stays queued, but its VM ran a job and stopped | `gh.stuck` | a JIT runner takes any queued job with the same labels; the VM ran another job | rerun the job; the janitor starts a new VM when a VM stops before its job starts (up to 3 per job) |
-| jobs stay queued after a controller outage or a failed deploy | `gh.deliveries`, `gh.stuck` | webhooks failed during the outage | App mode: wait for 1 or 2 janitor runs (10 min each); the janitor sends failed webhooks again, up to 3 days back (log `janitor: redeliver failed webhook`); after a good redelivery `gh.deliveries` is PASS with `INFO: N webhooks were delivered again`; a WARN `delivery list is cut` with no state store means older webhooks are lost; token mode, or after more than 3 days: rerun the workflow (docs/architecture.md, "Webhook redelivery") |
+| jobs stay queued after a controller outage or a failed deploy | `gh.deliveries`, `gh.stuck` | webhooks failed during the outage | App mode: wait for 1 or 2 janitor runs (10 min each); the janitor sends failed webhooks again, up to 3 days back (log `janitor: redeliver failed webhook`); after a good redelivery `gh.deliveries` is PASS with `INFO: N webhooks were delivered again`; a WARN `delivery list is cut` with no state store means older webhooks are lost; token mode, or after more than 3 days: rerun the workflow ([architecture.md](https://jobvm.dev/docs/architecture), "Webhook redelivery") |
 | `gh.webhook` FAIL "hook is not active" | `gh.webhook` | the repository hook is off or points to another install | token mode: fix the hook; App mode: the App webhook is used, check `gh.auth` |
 | `gh.auth` FAIL "has no installations" or "is not installed on allowed owner" | `gh.auth` | the App exists, but nobody installed it on a repository of the owner; GitHub sends no job, and jobs stay queued | ask the user to open the link in `fix` (`https://github.com/apps/SLUG/installations/new`), select the owner and one repository, and click Install; then run the `github` stage again |
 | `gh.runner-scope` FAIL "the installation of OWNER lacks administration: write" | `gh.runner-scope` | a personal account has repository runners only, and the repository runner API needs Administration: write; the App has it, but the owner did not accept it on the installation, or the App lacks it | ask the user to open the installation link in `fix` and accept the new permission (an App without it: add it in the App settings first); then run the `github` stage again |

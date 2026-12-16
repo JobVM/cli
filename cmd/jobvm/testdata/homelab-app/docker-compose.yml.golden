@@ -1,6 +1,7 @@
 # JobVM controller for a home lab. Written by jobvm init.
 #
-#   docker build -t jobvm-controller:homelab controller/   # in the JobVM source
+#   docker pull ghcr.io/jobvm/controller:vX.Y.Z   # X.Y.Z: jobvm version
+#   docker tag ghcr.io/jobvm/controller:vX.Y.Z jobvm-controller:homelab
 #   sudo install -d -o 65532 -g 65532 -m 0700 /var/lib/jobvm
 #   INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d
 #
