@@ -54,6 +54,11 @@ const (
 	// notice, but GCE recorded no preemption in the hold of the cleanup
 	// (server/preempt.go). No re-run.
 	VMPreemptUnconfirmed Name = "vm.preempt_unconfirmed"
+	// VMPreemptNotice: the cleanup read the spot notice from the guest
+	// attribute jobvm/preempt, before the delete and before the provider
+	// record (server/preempt.go; JOBVM_SPOT_EARLY_NOTICE). The guest
+	// wrote it, so it is not proof of a preemption.
+	VMPreemptNotice Name = "vm.preempt_notice"
 	// RunRerun: the re-run task of a run attempt ended (server/rerun.go).
 	// The reason is the final outcome of the re-run.
 	RunRerun  Name = "run.rerun"
@@ -70,16 +75,19 @@ const (
 	SpotFlip         Name = "spot.flip"
 	UsageThreshold   Name = "usage.threshold"
 	CacheOp          Name = "cache.op"
-	StickyOp         Name = "sticky.op"
-	ConfigChange     Name = "config.change"
-	LicenseState     Name = "license.state"
-	TelemetrySend    Name = "telemetry.send"
-	JobTimeline      Name = "job.timeline"
-	JobFailure       Name = "job.failure"
-	CanaryRun        Name = "canary.run"
-	QuotaHeadroom    Name = "quota.headroom"
-	JobUsage         Name = "job.usage"
-	LaunchBrake      Name = "launch.brake"
+	// CachePrewarm: cache pre-warm on a push to the default branch
+	// (server/prewarm.go, Terraform cache_prewarm, docs/cache.md).
+	CachePrewarm  Name = "cache.prewarm"
+	StickyOp      Name = "sticky.op"
+	ConfigChange  Name = "config.change"
+	LicenseState  Name = "license.state"
+	TelemetrySend Name = "telemetry.send"
+	JobTimeline   Name = "job.timeline"
+	JobFailure    Name = "job.failure"
+	CanaryRun     Name = "canary.run"
+	QuotaHeadroom Name = "quota.headroom"
+	JobUsage      Name = "job.usage"
+	LaunchBrake   Name = "launch.brake"
 	// ControlMode: an operator changed the mode of the install
 	// (internal/control, server/control.go).
 	ControlMode     Name = "control.mode"
@@ -90,6 +98,7 @@ const (
 	OptimizerOutcome  Name = "optimizer.outcome"
 	OptimizerToolCall Name = "optimizer.tool_call"
 	OptimizerProposal Name = "optimizer.proposal"
+	OptimizerPR       Name = "optimizer.pr"
 	// JobSteps: the step names and times of a job from the completed
 	// workflow_job webhook (server/runs.go).
 	JobSteps Name = "job.steps"
@@ -287,7 +296,9 @@ const (
 	RerunRefused Reason = "refused" // GitHub refused the re-run (HTTP 4xx)
 	RerunNone    Reason = "none"    // no job of the record failed: no re-run
 	// vm.preempt_unconfirmed: no preemption record in the hold.
-	NoRecord     Reason = "no_record"
+	NoRecord Reason = "no_record"
+	// vm.preempt_notice: the guest attribute has the notice.
+	GuestNotice  Reason = "guest_notice"
 	JobDone      Reason = "job_done"
 	JobCancelled Reason = "job_cancelled"
 	PoweredOff   Reason = "powered_off"
@@ -365,6 +376,9 @@ const (
 	SaveError       Reason = "save_error"
 	Warm            Reason = "warm"
 	WarmError       Reason = "warm_error"
+	PruneUnused     Reason = "prune_unused"
+	PruneRepoSize   Reason = "prune_repo_size"
+	PruneError      Reason = "prune_error"
 	FirstStart      Reason = "first_start"
 	Version         Reason = "version"
 	Settings        Reason = "settings"
@@ -413,15 +427,18 @@ const (
 	NetworkGitHub  Reason = "network_github"
 	JobFault       Reason = "job"
 
-	// canary.run (server/canary.go; also error above)
-	Dispatched    Reason = "dispatched"
-	RateLimited   Reason = "rate_limited"
-	DispatchError Reason = "dispatch_error"
-	Started       Reason = "started"
-	Success       Reason = "success"
-	Failed        Reason = "failed"
-	NotStarted    Reason = "not_started"
-	Timeout       Reason = "timeout"
+	// canary.run (server/canary.go; also error above) and cache.prewarm
+	// (server/prewarm.go)
+	Dispatched      Reason = "dispatched"
+	SkippedNoChange Reason = "skipped_no_change"
+	Coalesced       Reason = "coalesced"
+	RateLimited     Reason = "rate_limited"
+	DispatchError   Reason = "dispatch_error"
+	Started         Reason = "started"
+	Success         Reason = "success"
+	Failed          Reason = "failed"
+	NotStarted      Reason = "not_started"
+	Timeout         Reason = "timeout"
 
 	// launch.cpu_auto (launcher/autocpu.go, docs/auto-mode.md)
 	CPUAutoHistory   Reason = "history"
@@ -499,6 +516,7 @@ const (
 	CallLimit     Reason = "limit"
 	Stored        Reason = "stored"
 	Rejected      Reason = "rejected"
+	Opened        Reason = "opened"
 
 	// scaleset.reconnect: a message poll went over its deadline.
 	PollStuck Reason = "poll_stuck"
@@ -559,6 +577,7 @@ var Catalog = []Spec{
 	{GitHubBudget, []Reason{OptionalSkipped}},
 	{VMPreempted, []Reason{Rerun, AttemptLimit, RetryOff, NoRepo, RerunError, RetryUser, Cancelled, NoRunCheck}},
 	{VMPreemptUnconfirmed, []Reason{NoRecord}},
+	{VMPreemptNotice, []Reason{GuestNotice}},
 	{RunRerun, []Reason{RerunJob, RerunFailed, Cancelled, RerunRefused, RerunNone}},
 	{VMDeleted, []Reason{JobDone, JobCancelled, PoweredOff, MaxAge, MaxHours, NoRunner, RunnerIdle, RunnerHung, DeprecatedRunner, DebugHoldEnd, BootFailure, LaunchRelease, Preempted, Reconcile, External}},
 	{VMBootFailure, []Reason{BootKernel, BootFileSystem, BootEmergency, BootMemory, BootNetwork, BootGuestAgent, BootAgentLoader}},
@@ -569,7 +588,8 @@ var Catalog = []Spec{
 	{SpotFlip, []Reason{On, Off}},
 	{UsageThreshold, []Reason{Percent80, Percent100}},
 	{CacheOp, []Reason{RestoreHit, RestoreMiss, Save, SaveConflict, Restored, Uploaded, TooLarge, Denied, Error}},
-	{StickyOp, []Reason{RestoreImage, RestoreSnapshot, RestoreEmpty, RestoreFallback, SaveStarted, Save, SaveThrottled, SaveCap, SaveSkip, SaveError, Warm, WarmError}},
+	{CachePrewarm, []Reason{Dispatched, SkippedNoChange, Coalesced, RateLimited, DispatchError}},
+	{StickyOp, []Reason{RestoreImage, RestoreSnapshot, RestoreEmpty, RestoreFallback, SaveStarted, Save, SaveThrottled, SaveCap, SaveSkip, SaveError, Warm, WarmError, PruneUnused, PruneRepoSize, PruneError}},
 	{ConfigChange, []Reason{FirstStart, Version, Settings}},
 	{LicenseState, []Reason{LicenseValid, Expired, LicenseNone, Refreshed, RefreshError, CloneSuspected}},
 	{TelemetrySend, []Reason{Sent, Off, Error}},
@@ -586,6 +606,7 @@ var Catalog = []Spec{
 	{OptimizerOutcome, []Reason{Verified, NoEffect, Regressed, NotEnoughData}},
 	{OptimizerToolCall, []Reason{CallOK, Denied, CallLimit, Error}},
 	{OptimizerProposal, []Reason{Stored, Rejected}},
+	{OptimizerPR, []Reason{Opened, Rejected, Denied, Error}},
 	{JobSteps, []Reason{Complete, Truncated}},
 	{RunState, []Reason{Requested, InProgress, Completed}},
 	{JobPreemptNotice, []Reason{Complete, Partial}},
@@ -655,6 +676,12 @@ func StickyReason(op, outcome string) Reason {
 		return Warm
 	case "warm/error":
 		return WarmError
+	case "prune/unused":
+		return PruneUnused
+	case "prune/repo_size":
+		return PruneRepoSize
+	case "prune/error":
+		return PruneError
 	}
 	return Other
 }

@@ -498,7 +498,7 @@ func (c *Checker) cache(ctx context.Context) provider.Result {
 	if ageDays == 0 {
 		r = warn("add a lifecycle Delete rule (cache_retention_days)", "bucket %s has no age rule; the cache grows without limit", b)
 	} else if !uploads {
-		r = warn("add a Delete rule for actions-cache/_uploads/ (age 1)", "no rule for unfinished uploads")
+		r = warn("add a Delete rule (age 1) for the prefix actions-cache/_uploads/ with gcloud storage buckets update --lifecycle-file FILE, or run terraform apply", "no rule for unfinished uploads")
 	}
 	if bucket.IAMConfiguration.PublicAccessPrevention != "enforced" {
 		r.Status = provider.Fail
@@ -683,16 +683,16 @@ func (c *Checker) janitor(ctx context.Context) provider.Result {
 		return fail("gcloud scheduler jobs resume "+name+" --location "+c.F.Region, "%s is %s", name, job.State)
 	}
 	if job.LastAttemptTime.IsZero() {
-		return warn("wait 10 minutes", "%s has not run yet", name)
+		return warn("wait 10 minutes, then run jobvm doctor again", "%s has not run yet", name)
 	}
 	ago := c.now().Sub(job.LastAttemptTime)
 	r := pass("%s ran %s ago, OK", name, core.Short(ago))
 	r.Details = []string{"schedule " + job.Schedule}
 	if job.Status != nil && job.Status.Code != 0 {
-		r = fail("see the controller logs for /tasks/janitor",
+		r = fail("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for /tasks/janitor",
 			"last run failed: %s %s", rpcCode(job.Status.Code), core.Trunc(job.Status.Message, 60))
 	} else if ago > 30*time.Minute {
-		r = warn("check the scheduler job", "%s last ran %s ago", name, core.Short(ago))
+		r = warn("run gcloud scheduler jobs describe "+name+" --location REGION --project PROJECT; check that the job is ENABLED", "%s last ran %s ago", name, core.Short(ago))
 	}
 	if u := c.F.TasksURL(); u != "" && job.HTTPTarget.URI != "" {
 		ok := false
@@ -941,6 +941,9 @@ func (c *Checker) terraform(ctx context.Context) provider.Result {
 	cmp("cache_bucket", f.Env["JOBVM_CACHE_BUCKET"])
 	cmp("runner_service_account", f.Env["JOBVM_RUNNER_SA"])
 	cmp("gitlab_runner_service_account", f.Env["JOBVM_GITLAB_RUNNER_SA"])
+	if u := f.ConsoleIAPURL(); u != "" {
+		cmp("console_url", u+"/console")
+	}
 	switch r.Status {
 	case provider.Fail:
 		r.Reason = "Terraform state and the live install differ"

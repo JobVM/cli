@@ -45,6 +45,7 @@ type Names struct {
 	job     *regexp.Regexp // <job>(-a<n>)?(-h)?
 	fail    *regexp.Regexp // <job>-f
 	pre     *regexp.Regexp // r<run>-<k>
+	pool    *regexp.Regexp // p-<pool>-<6 hex>
 	scale   *regexp.Regexp // s<id>-<request>, s<id>-t<unix>-<k>
 	gitlab  *regexp.Regexp // g<project>-<job>(-a<n>)?
 	any     *regexp.Regexp // all formats of VM names
@@ -65,6 +66,7 @@ func NamesFor(install string) Names {
 		job:     regexp.MustCompile(`^` + p + `([0-9]+)(?:-a([0-9]+))?(?:-h)?$`),
 		fail:    regexp.MustCompile(`^` + p + `[0-9]+-f$`),
 		pre:     regexp.MustCompile(`^` + p + `r[0-9]+-[0-9]+$`),
+		pool:    regexp.MustCompile(`^` + p + `p-[a-z0-9-]+-[0-9a-f]{6}$`),
 		scale:   regexp.MustCompile(`^` + p + `s[0-9]+-(?:t[0-9]+-)?[0-9]+$`),
 		gitlab:  regexp.MustCompile(`^` + p + `g([0-9]+)-([0-9]+)(?:-a([0-9]+))?$`),
 		any:     regexp.MustCompile(`^` + p + `(?:[0-9]+(?:-a[0-9]+)?(?:-f|-h)?|p-[a-z0-9-]+-[0-9a-f]{6}|s[0-9]+-(?:t[0-9]+-)?[0-9]+|r[0-9]+-[0-9]+|g[0-9]+-[0-9]+(?:-a[0-9]+)?)$`),
@@ -120,6 +122,9 @@ func (n Names) IsPrestart(name string) bool { return n.get().pre.MatchString(nam
 // IsScaleSet tells if a name is the name of a scale set VM of this
 // install (ScaleSet or ScaleSetTopUp).
 func (n Names) IsScaleSet(name string) bool { return n.get().scale.MatchString(name) }
+
+// IsPool tells if a name is the name of a warm pool VM of this install.
+func (n Names) IsPool(name string) bool { return n.get().pool.MatchString(name) }
 
 // Fail returns the VM and runner name of the fail runner of a job.
 func (n Names) Fail(jobID int64) string { return n.Job(jobID) + "-f" }

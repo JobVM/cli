@@ -117,6 +117,25 @@ type Pool struct {
 	// MaxUSDMonth limits the idle cost of the pool: the size is at most
 	// MaxUSDMonth / (730 h x the idle cost of one VM per hour). 0: no limit.
 	MaxUSDMonth float64 `json:"max_usd_month,omitempty"`
+	// Forge selects the forge that uses this pool: "" or ForgeGitHub (the
+	// default), or ForgeGitLab (preview; needs gitlab.launch = true). Each
+	// pool serves one forge only because GitHub and GitLab VMs use
+	// different service accounts and metadata.
+	Forge string `json:"forge,omitempty"`
+}
+
+// The forge names of Pool.Forge.
+const (
+	ForgeGitHub = "github"
+	ForgeGitLab = "gitlab"
+)
+
+// EffectiveForge returns Forge, or ForgeGitHub when Forge is empty.
+func (p Pool) EffectiveForge() string {
+	if p.Forge == "" {
+		return ForgeGitHub
+	}
+	return p.Forge
 }
 
 // Predictive tells if the pool uses the predictive policy.
@@ -234,13 +253,16 @@ func (c *Catalog) check() error {
 		if c.builtin[name] {
 			c.sizer = nil
 		}
-		_, err := c.specOf(p, nil)
+		spec, err := c.specOf(p, nil)
 		c.sizer = z
 		if err != nil {
 			errs = append(errs, fmt.Errorf("catalog: preset %s: %w", name, err))
 		}
-		if err := p.Pool.check(); err != nil {
-			errs = append(errs, fmt.Errorf("catalog: preset %s: %w", name, err))
+		if perr := p.Pool.check(); perr != nil {
+			errs = append(errs, fmt.Errorf("catalog: preset %s: %w", name, perr))
+		}
+		if err == nil && p.Pool != nil && p.Pool.EffectiveForge() == ForgeGitLab && (spec.IsServerless() || spec.IsWindows()) {
+			errs = append(errs, fmt.Errorf("catalog: preset %s: gitlab warm pool needs a Linux VM spec", name))
 		}
 	}
 	for _, name := range sortedKeys(c.Fleets) {
@@ -263,11 +285,20 @@ func (c *Catalog) check() error {
 		if err := checkLocked(f.Locked); err != nil {
 			errs = append(errs, fmt.Errorf("catalog: fleet %s: %w", name, err))
 		}
-		if _, err := c.fleetSpec(f); err != nil {
+		fspec, err := c.fleetSpec(f)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("catalog: fleet %s: %w", name, err))
 		}
-		if err := f.Pool.check(); err != nil {
-			errs = append(errs, fmt.Errorf("catalog: fleet %s: %w", name, err))
+		if perr := f.Pool.check(); perr != nil {
+			errs = append(errs, fmt.Errorf("catalog: fleet %s: %w", name, perr))
+		}
+		if f.Pool != nil && f.Pool.EffectiveForge() == ForgeGitLab {
+			if err == nil && (fspec.IsServerless() || fspec.IsWindows()) {
+				errs = append(errs, fmt.Errorf("catalog: fleet %s: gitlab warm pool needs a Linux VM spec", name))
+			}
+			if f.ScaleSet {
+				errs = append(errs, fmt.Errorf("catalog: fleet %s: scale_set is GitHub only; remove pool forge %q", name, ForgeGitLab))
+			}
 		}
 		if f.Pool != nil && f.MaxVMs > 0 && f.Pool.maxSize() > f.MaxVMs {
 			errs = append(errs, fmt.Errorf("catalog: fleet %s: pool size %d is above max_vms %d", name, f.Pool.maxSize(), f.MaxVMs))
@@ -300,6 +331,11 @@ func (p *Pool) check() error {
 	case "", "static", "predictive":
 	default:
 		return fmt.Errorf("pool policy must be static or predictive, got %q", p.Policy)
+	}
+	switch p.Forge {
+	case "", ForgeGitHub, ForgeGitLab:
+	default:
+		return fmt.Errorf("pool forge must be %s or %s, got %q", ForgeGitHub, ForgeGitLab, p.Forge)
 	}
 	if p.MaxUSDMonth < 0 {
 		return errors.New("pool max_usd_month must not be negative")
@@ -395,6 +431,20 @@ func (c *Catalog) Pools() []PoolDef {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// FindPool returns the warm pool with the given name ("runner-...",
+// "fleet-...", or DefaultPoolName), if it exists.
+func (c *Catalog) FindPool(name string) (PoolDef, bool) {
+	if c == nil || name == "" {
+		return PoolDef{}, false
+	}
+	for _, d := range c.Pools() {
+		if d.Name == name {
+			return d, true
+		}
+	}
+	return PoolDef{}, false
 }
 
 // ErrNotAllowed tells that the repository may not use the fleet.
@@ -509,6 +559,9 @@ func (c *Catalog) ResolveRepo(jobLabels []string, repo string, rc *Repo) (Resolv
 	}
 	if err := base.Validate(); err != nil {
 		return Resolved{}, err
+	}
+	if base.StickySave == labels.StickySaveAlways && base.Sticky == "" {
+		return Resolved{}, errors.New("labels: sticky-save=always needs sticky=NAME")
 	}
 	if r.RepoRunner != "" || r.RepoImage != "" {
 		if err := c.RepoLimits.apply(&base, rc.source()); err != nil {

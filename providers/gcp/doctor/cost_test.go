@@ -131,3 +131,35 @@ func TestBillingExportCheck(t *testing.T) {
 	f.set("GET", bigqueryAPI+"projects/p1/datasets/jobvm_billing", &HTTPError{Code: 404})
 	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.billing-export"), provider.Fail, "not found")
 }
+
+// An export table in another project (billing_export_table =
+// PROJECT.DATASET.TABLE): the check reads that table, not the install
+// dataset.
+func TestBillingExportCheckOtherProject(t *testing.T) {
+	srv := statusServer(t, 200)
+	full := "admin-project.billing_export.gcp_billing_export_resource_v1_X"
+	tableURL := bigqueryAPI + "projects/admin-project/datasets/billing_export/tables/gcp_billing_export_resource_v1_X"
+	f := healthy(srv.URL, map[string]any{"name": "JOBVM_BILLING_TABLE", "value": full})
+	// The install dataset has no export table: the check must not read it.
+	f.set("GET", bigqueryAPI+"projects/p1/datasets/jobvm_billing/tables", map[string]any{})
+	f.set("GET", tableURL, map[string]any{"type": "TABLE", "location": "US"})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.billing-export")
+	want(t, r, provider.Pass, full)
+	if !strings.Contains(strings.Join(r.Details, "\n"), "location US") {
+		t.Errorf("details %q", r.Details)
+	}
+
+	f.set("GET", tableURL, &HTTPError{Code: 403})
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.billing-export")
+	want(t, r, provider.Pass, full)
+	if !strings.Contains(strings.Join(r.Details, "\n"), "no read access") {
+		t.Errorf("details %q", r.Details)
+	}
+
+	f.set("GET", tableURL, &HTTPError{Code: 404})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.billing-export"), provider.Fail, "not found")
+
+	// A full name in the install dataset: the old check (list tables).
+	f = healthy(srv.URL, map[string]any{"name": "JOBVM_BILLING_TABLE", "value": "p1.jobvm_billing.gcp_billing_export_resource_v1_000000_AAAAAA_000000"})
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.billing-export"), provider.Pass, "gcp_billing_export_resource_v1_")
+}

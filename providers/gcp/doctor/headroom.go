@@ -209,7 +209,7 @@ func (c *Checker) headroomOf(ctx context.Context, st apiState) provider.Result {
 	}
 	var s quotaforecast.Snapshot
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return warn("", "bad quota forecast state: %v", err)
+		return warn("delete the quota forecast object in the state bucket; the janitor writes it again (gcp.janitor)", "bad quota forecast state: %v", err)
 	}
 	return HeadroomResult(s, c.F.Project, c.now())
 }

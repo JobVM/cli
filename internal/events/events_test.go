@@ -81,7 +81,7 @@ func TestCatalog(t *testing.T) {
 	}
 	for _, op := range []string{"restore/image", "restore/snapshot", "restore/empty", "restore/fallback",
 		"save/started", "save/saved", "save/throttled", "save/cap", "save/skip_rule", "save/skip_fallback", "save/error",
-		"warm/ok", "warm/error"} {
+		"warm/ok", "warm/error", "prune/unused", "prune/repo_size", "prune/error"} {
 		o, out, _ := strings.Cut(op, "/")
 		r := StickyReason(o, out)
 		if r == Other || !Valid(StickyOp, r) {

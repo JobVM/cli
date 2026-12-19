@@ -75,7 +75,7 @@ func (c *Checker) controllerStartup(ctx context.Context) provider.Result {
 	var r provider.Result
 	switch {
 	case err != nil:
-		r = warn("check the service and its ingress setting", "GET %s: %v", startupPath, core.Trunc(err.Error(), 80))
+		r = warn("run gcloud run services describe NAME-controller --project PROJECT --region REGION and check the ingress setting", "GET %s: %v", startupPath, core.Trunc(err.Error(), 80))
 	case code == http.StatusOK:
 		r = pass("GET %s: HTTP 200 (the warm-up is done)", startupPath)
 	case code == http.StatusNotFound && probe == startupPath:
@@ -83,9 +83,9 @@ func (c *Checker) controllerStartup(ctx context.Context) provider.Result {
 	case code == http.StatusNotFound:
 		r = warn(fixStartupOldImage, "the image answers HTTP 404 on %s (an image built before the route): the next terraform apply with controller_startup_probe = true (the default) gives a revision that does not start", startupPath)
 	case code == http.StatusServiceUnavailable:
-		r = warn("run the doctor again in one minute; see the controller logs (warmup)", "GET %s: HTTP 503: the warm-up of this instance is not done", startupPath)
+		r = warn("run jobvm doctor again in one minute; or run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for warmup", "GET %s: HTTP 503: the warm-up of this instance is not done", startupPath)
 	default:
-		r = warn("see the controller logs", "GET %s: HTTP %d", startupPath, code)
+		r = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION", "GET %s: HTTP %d", startupPath, code)
 	}
 	r.Details = append(details, r.Details...)
 	return r

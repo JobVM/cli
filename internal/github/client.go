@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/jobvm/cli/provider"
 )
 
 // Client calls the GitHub REST API.
@@ -408,69 +410,13 @@ func (c *Client) Job(ctx context.Context, t Target, jobID int64) (*JobInfo, erro
 	return &out, nil
 }
 
-// RunInfo is the part of a workflow run that the public repository guard needs.
-type RunInfo struct {
-	Event string `json:"event"` // push, pull_request, pull_request_target, ...
-	// Path is the workflow file of the run, for example
-	// ".github/workflows/ci.yml" (the canary label match, server/canary.go).
-	Path string `json:"path"`
-	// WorkflowID is the ID of the workflow of the run (Workflow).
-	WorkflowID int64 `json:"workflow_id"`
-	// RunAttempt is the newest attempt of the run (1 for the first
-	// attempt). A re-run makes a new attempt (server/rerun.go).
-	RunAttempt int `json:"run_attempt"`
-	// Status and Conclusion are the run state ("completed", "in_progress",
-	// ...) and outcome ("failure", "cancelled", "success", ...).
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	// HeadRepository is the repository of the head commit. For a pull
-	// request from a fork, it is the fork. GitHub sends null when the
-	// fork is deleted.
-	HeadRepository *RunRepo `json:"head_repository"`
-	Repository     RunRepo  `json:"repository"`
-	// HeadBranch is the branch or the tag of the run (the cache write
-	// ref, server/cacheref.go).
-	HeadBranch string `json:"head_branch"`
-	// PullRequests are the pull requests of the run. GitHub sends an
-	// empty list for a pull request from a fork.
-	PullRequests []RunPull `json:"pull_requests"`
-	// HeadSHA is the head commit of the run. For a pull request run it is
-	// the head commit of the pull request (the fork lookup of the cache
-	// write ref, server/cacheref.go).
-	HeadSHA string `json:"head_sha"`
-}
-
-// ForkHead tells if the head repository of the run is known and is not
-// the repository of the run: a pull request from a fork.
-func (r *RunInfo) ForkHead() bool {
-	h := r.HeadRepository
-	return h != nil && h.ID != 0 && r.Repository.ID != 0 && h.ID != r.Repository.ID
-}
-
-// RunPull is one pull request of a workflow run.
-type RunPull struct {
-	Number int `json:"number"`
-	Head   struct {
-		Ref string `json:"ref"`
-	} `json:"head"`
-}
-
-// RunRepo identifies a repository in a workflow run.
-type RunRepo struct {
-	ID       int64  `json:"id"`
-	FullName string `json:"full_name"`
-}
-
-// FromOutside tells if code from outside the repository can run in this
-// run. This is true for a pull_request_target run, for a pull request from
-// a fork, and for a run with no known head repository.
-func (r *RunInfo) FromOutside() bool {
-	if r.Event == "pull_request_target" {
-		return true
-	}
-	h := r.HeadRepository
-	return h == nil || h.ID == 0 || h.ID != r.Repository.ID
-}
+// RunInfo, RunPull and RunRepo are the neutral types of the forge port
+// (provider.RepoReader). The JSON tags are the GitHub names.
+type (
+	RunInfo = provider.RunInfo
+	RunPull = provider.RunPull
+	RunRepo = provider.RunRepo
+)
 
 // WorkflowRun returns the event and the repositories of a workflow run.
 func (c *Client) WorkflowRun(ctx context.Context, t Target, runID int64) (*RunInfo, error) {
@@ -482,14 +428,8 @@ func (c *Client) WorkflowRun(ctx context.Context, t Target, runID int64) (*RunIn
 	return &out, nil
 }
 
-// WorkflowInfo is a workflow of a repository (GET
-// /repos/OWNER/REPO/actions/workflows/ID). Name is the name of the
-// workflow as GitHub knows it, not the run name of one run.
-type WorkflowInfo struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"path"`
-}
+// WorkflowInfo is the neutral type provider.WorkflowInfo.
+type WorkflowInfo = provider.WorkflowInfo
 
 // Workflow returns the workflow with the ID id (the migration of the
 // egress baseline key, server/egressalert.go).
@@ -503,11 +443,14 @@ func (c *Client) Workflow(ctx context.Context, t Target, id int64) (*WorkflowInf
 }
 
 // PullInfo is the part of a pull request that the fork lookup of the
-// cache write ref needs (server/cacheref.go).
+// cache write ref (server/cacheref.go) and the optimizer PR check
+// (internal/optimize) need.
 type PullInfo struct {
-	Number int    `json:"number"`
-	State  string `json:"state"`
-	Head   struct {
+	Number  int    `json:"number"`
+	State   string `json:"state"`
+	HTMLURL string `json:"html_url,omitempty"`
+	Draft   bool   `json:"draft,omitempty"`
+	Head    struct {
 		Ref  string   `json:"ref"`
 		SHA  string   `json:"sha"`
 		Repo *RunRepo `json:"repo"` // null when the fork is deleted
@@ -561,14 +504,18 @@ func (c *Client) AccountType(ctx context.Context, owner string, inst int64) (str
 	return out.Type, nil
 }
 
-// RefExists tells if the repository has the ref, for example
-// "tags/v1.0" or "heads/main" (an exact match, not a prefix).
-func (c *Client) RefExists(ctx context.Context, t Target, ref string) (bool, error) {
-	segs := strings.Split(ref, "/")
+func escapeSegments(s string) string {
+	segs := strings.Split(s, "/")
 	for i, sg := range segs {
 		segs[i] = url.PathEscape(sg)
 	}
-	path := fmt.Sprintf("/repos/%s/%s/git/ref/%s", url.PathEscape(t.Owner), url.PathEscape(t.Repo), strings.Join(segs, "/"))
+	return strings.Join(segs, "/")
+}
+
+// RefExists tells if the repository has the ref, for example
+// "tags/v1.0" or "heads/main" (an exact match, not a prefix).
+func (c *Client) RefExists(ctx context.Context, t Target, ref string) (bool, error) {
+	path := fmt.Sprintf("/repos/%s/%s/git/ref/%s", url.PathEscape(t.Owner), url.PathEscape(t.Repo), escapeSegments(ref))
 	var out struct {
 		Ref string `json:"ref"`
 	}

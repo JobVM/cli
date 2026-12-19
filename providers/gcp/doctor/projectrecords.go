@@ -80,12 +80,12 @@ func (c *Checker) projectRecords(ctx context.Context) provider.Result {
 		return res
 	}
 	if len(raw) == 0 {
-		return warn("wait for the first read (at a janitor tick after the start), then run the doctor again",
+		return warn("wait for the first read (at a janitor tick after the start), then run jobvm doctor again",
 			"no read of the project records yet")
 	}
 	var s projectrecords.Snapshot
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return warn("", "bad project records state: %v", err)
+		return warn("delete the project records object in the state bucket; the janitor writes it again (gcp.janitor)", "bad project records state: %v", err)
 	}
 	now := c.now()
 	age := now.Sub(s.Updated).Round(time.Minute)
@@ -108,7 +108,7 @@ func (c *Checker) projectRecords(ctx context.Context) provider.Result {
 	case s.Status == projectrecords.StatusDenied:
 		res = warn(recordsFix, "the Cloud Monitoring read was denied %s ago: %s", age, s.Error)
 	case s.Status == projectrecords.StatusError:
-		res = warn("check the controller logs for \"project records\"", "the last Cloud Monitoring read %s ago failed: %s", age, s.Error)
+		res = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for \"project records\"", "the last Cloud Monitoring read %s ago failed: %s", age, s.Error)
 	case age > 3*projectrecords.DefaultInterval:
 		res = warn("check the controller logs for \"project records\" and the janitor schedule (gcp.janitor)",
 			"the last read is %s old (interval %s)", age, projectrecords.DefaultInterval)

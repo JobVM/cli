@@ -555,6 +555,33 @@ func (f *Forge) Cleanup(ctx context.Context, t provider.ForgeTarget, runnerName 
 	return f.deleteToken(ctx, key)
 }
 
+// Runner implements provider.Forge. It returns the first runner of the
+// target with this description, or nil. The GitLab runner list has no
+// status and no busy flag: Status is empty and Busy is false.
+func (f *Forge) Runner(ctx context.Context, t provider.ForgeTarget, name string) (*provider.RunnerInfo, error) {
+	typ, ref, err := runnerTarget(t)
+	if err != nil {
+		return nil, err
+	}
+	list, err := f.Client.Runners(ctx, typ, ref)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range list {
+		if r.Description == name {
+			return &provider.RunnerInfo{ID: r.ID, Name: r.Description}, nil
+		}
+	}
+	return nil, nil
+}
+
+// RemoveRunner implements provider.Forge. It deletes the runner with this
+// ID. A missing runner is not an error. It keeps the stored token: use
+// Cleanup to remove both.
+func (f *Forge) RemoveRunner(ctx context.Context, _ provider.ForgeTarget, id int64) error {
+	return f.Client.DeleteRunner(ctx, id)
+}
+
 // deleteToken deletes the stored token of key and its index entry.
 func (f *Forge) deleteToken(ctx context.Context, key string) error {
 	if err := f.tokens().Delete(ctx, key); err != nil {

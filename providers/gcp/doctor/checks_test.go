@@ -89,6 +89,18 @@ func TestRunPublicRepos(t *testing.T) {
 	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.run"), provider.Warn, "acme/oss")
 }
 
+// TestRunForkPRs: fork_prs on gives a WARN that names the repositories.
+func TestRunForkPRs(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL,
+		map[string]any{"name": "JOBVM_ALLOWED_PUBLIC_REPOS", "value": "acme/oss"},
+		map[string]any{"name": "JOBVM_FORK_PRS", "value": "true"},
+		map[string]any{"name": "JOBVM_FORK_PRS_REPOS", "value": "acme/oss"})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.run")
+	want(t, r, provider.Warn, "fork rules")
+	want(t, r, provider.Warn, "fork_prs")
+}
+
 func TestRunStatus(t *testing.T) {
 	srv := statusServer(t, 503)
 	want(t, runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.run-status"), provider.Fail, "HTTP 503")

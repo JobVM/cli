@@ -59,6 +59,18 @@ func TestParse(t *testing.T) {
 		{"gpu count", []string{"jobvm/gpu=nvidia-tesla-t4:2"}, func(s *Spec) { s.GPU, s.GPUCount = "t4", 2 }},
 		{"sticky", []string{"jobvm/sticky=node-modules"}, func(s *Spec) { s.Sticky, s.StickyGB = "node-modules", DefaultStickyGB }},
 		{"sticky size", []string{"jobvm/sticky=docker:200gb"}, func(s *Spec) { s.Sticky, s.StickyGB = "docker", 200 }},
+		{"sticky save always", []string{"jobvm/sticky=deps/sticky-save=always"}, func(s *Spec) {
+			s.Sticky, s.StickyGB, s.StickySave = "deps", DefaultStickyGB, StickySaveAlways
+		}},
+		{"sticky save success", []string{"jobvm/sticky=deps/sticky-save=success"}, func(s *Spec) {
+			s.Sticky, s.StickyGB = "deps", DefaultStickyGB
+		}},
+		{"sticky save on-success", []string{"jobvm/sticky=deps/sticky-save=on-success"}, func(s *Spec) {
+			s.Sticky, s.StickyGB = "deps", DefaultStickyGB
+		}},
+		{"sticky save with preset ref", []string{"jobvm/runner=my-sticky/sticky-save=always"}, func(s *Spec) {
+			s.Runner, s.StickySave = "my-sticky", StickySaveAlways
+		}},
 		{"retry", []string{"jobvm/retry=false"}, func(s *Spec) { s.Retry = RetryFalse }},
 		{"region env", []string{"jobvm/region=europe-west4/env=Staging/zone=europe-west4-b"}, func(s *Spec) {
 			s.Region, s.Env, s.Zone = "europe-west4", "staging", "europe-west4-b"
@@ -102,7 +114,8 @@ func TestParseErrors(t *testing.T) {
 	for _, l := range []string{"jobvm/cpu=x", "jobvm/nope=1", "jobvm/spot=maybe", "jobvm/cpu", "jobvm/arch=mips", "jobvm/disk=5", "jobvm/isolation=none",
 		"jobvm/cpu=8+4", "jobvm/cpu=+4", "jobvm/ram=x+", "jobvm/family=c4**", "jobvm/family=", "jobvm/family=n2d+",
 		"jobvm/extras=gpu", "jobvm/extras=tmpfs+local-ssd", "jobvm/gpu=k80", "jobvm/gpu=l4:0", "jobvm/gpu=l4:x",
-		"jobvm/sticky=Bad_Name", "jobvm/sticky=a:5", "jobvm/retry=maybe", "jobvm/region=us central",
+		"jobvm/sticky=Bad_Name", "jobvm/sticky=a:5", "jobvm/sticky-save=always", "jobvm/sticky=deps/sticky-save=never",
+		"jobvm/sticky=deps/sticky-save=", "jobvm/sticky=deps/sticky-save=true", "jobvm/retry=maybe", "jobvm/region=us central",
 		"jobvm/region=us-east1/zone=us-central1-a", "jobvm/env=" + strings.Repeat("e", 33),
 		"jobvm/worker-pool=", "jobvm/worker-pool=p1+!p2", "jobvm/worker-pool=Bad_Name", "jobvm/worker-pool=p1+",
 		"jobvm/image=", "jobvm/arch=arm64/image=ubuntu24-full-x64", "jobvm/image=ubuntu24-full-x64/arch=arm64"} {

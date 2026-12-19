@@ -211,6 +211,10 @@ type Guest struct {
 	// Err is the error signature of the job (AttrErrSig, errsig.go);
 	// zero without an error line.
 	Err ErrSig
+	// StepNames maps GitHub step IDs (for example __run_2) to display
+	// names from the runner worker log (AttrStepNames, stepnames.go);
+	// nil when absent or invalid.
+	StepNames map[string]string
 	// Security is the security notable events of the eBPF plugin
 	// (AttrSecurity, security.go); nil without an event, or when the
 	// destination logging is off.
@@ -383,6 +387,7 @@ func ParseGuest(attrs map[string]string) Guest {
 		g.Profile = &p
 	}
 	g.Err = ParseErrSig(attrs[AttrErrSig])
+	g.StepNames = ParseStepNames(attrs[AttrStepNames])
 	if sec, ok := ParseSecurity(attrs[AttrSecurity]); ok {
 		g.Security = &sec
 	}

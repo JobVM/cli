@@ -62,11 +62,14 @@ var RequiredAPIs = []string{
 }
 
 func (c *Checker) apis(ctx context.Context) provider.Result {
-	required := RequiredAPIs
+	required := slices.Clone(RequiredAPIs)
 	if c.F.Get("JOBVM_CACHE_KEYLESS", "") == "true" || c.F.Get("JOBVM_EBPF_UPLOAD_SIGNER", "") != "" {
 		// The keyless cache and the upload policy of the per-job profile
 		// files sign with IAM signBlob.
-		required = append(slices.Clone(RequiredAPIs), "iamcredentials.googleapis.com")
+		required = append(required, "iamcredentials.googleapis.com")
+	}
+	if c.F.Get("JOBVM_CONSOLE_IAP_URL", "") != "" {
+		required = append(required, "iap.googleapis.com")
 	}
 	on := map[string]bool{}
 	tok := ""
@@ -144,6 +147,13 @@ func (c *Checker) run(ctx context.Context) provider.Result {
 		r.Details = append(r.Details, "JOBVM_SERVICE_URL is not a URL of the service: "+u)
 		r.Fix = "the OIDC audience is wrong; set JOBVM_SERVICE_URL to " + s.URI
 	}
+	if f.Env["JOBVM_ROLE"] == "console" {
+		r.Status = core.Worse(r.Status, provider.Fail)
+		r.Details = append(r.Details, "JOBVM_ROLE is \"console\" on the controller service: it trusts X-Goog-Authenticated-User-Email without IAP and refuses /webhook")
+		if r.Fix == "" {
+			r.Fix = "remove JOBVM_ROLE from " + f.ServiceName() + "; only " + f.ConsoleServiceName() + " behind IAP has JOBVM_ROLE=console"
+		}
+	}
 	if f.Env["JOBVM_ALLOWED_OWNERS"] == "" {
 		r.Status = core.Worse(r.Status, provider.Warn)
 		r.Details = append(r.Details, "JOBVM_ALLOWED_OWNERS is empty: any GitHub owner can start VMs")
@@ -153,9 +163,16 @@ func (c *Checker) run(ctx context.Context) provider.Result {
 	}
 	if p := f.Env["JOBVM_ALLOWED_PUBLIC_REPOS"]; p != "" {
 		r.Status = core.Worse(r.Status, provider.Warn)
-		r.Details = append(r.Details, "public repositories can start VMs: "+p+" (fork pull requests stay refused)")
-		if r.Fix == "" {
-			r.Fix = "keep allowed_public_repos empty unless a public repository needs these runners"
+		if f.Env["JOBVM_FORK_PRS"] == "true" {
+			r.Details = append(r.Details, "public repositories can start VMs: "+p+"; fork pull requests run under the fork rules in: "+f.Env["JOBVM_FORK_PRS_REPOS"]+" (fork_prs)")
+			if r.Fix == "" {
+				r.Fix = "keep fork_prs = false unless a public repository needs fork pull requests"
+			}
+		} else {
+			r.Details = append(r.Details, "public repositories can start VMs: "+p+" (fork pull requests stay refused)")
+			if r.Fix == "" {
+				r.Fix = "keep allowed_public_repos empty unless a public repository needs these runners"
+			}
 		}
 	}
 	// The image source (docs/distribution.md, "Release"). A tag of the
@@ -180,10 +197,10 @@ func (c *Checker) runStatus(ctx context.Context) provider.Result {
 	}
 	code, d, err := StatusOK(ctx, c.HTTP, u)
 	if err != nil {
-		return fail("check the service and its ingress setting", "GET /status: %v", core.Trunc(err.Error(), 80))
+		return fail("run gcloud run services describe NAME-controller --project PROJECT --region REGION and check the ingress setting", "GET /status: %v", core.Trunc(err.Error(), 80))
 	}
 	if code != http.StatusOK {
-		return fail("check the service logs", "GET /status: HTTP %d", code)
+		return fail("run gcloud run services logs read NAME-controller --project PROJECT --region REGION", "GET /status: HTTP %d", code)
 	}
 	r := pass("HTTP 200 in %dms", d.Milliseconds())
 	if d > 5*time.Second {
@@ -1010,7 +1027,7 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 	}
 	ip, err := netip.ParseAddr(u.Hostname())
 	if err != nil {
-		r := warn("", "proxy %s: host name, not verified from here", u.Host)
+		r := warn("set http_proxy to http://IP:PORT, or check the proxy from a runner VM: curl -x http://HOST:PORT https://github.com", "proxy %s: host name, not verified from here", u.Host)
 		return r
 	}
 	insts, err := listInstances(ctx, c.API, netProject(s.Network), "")
@@ -1026,7 +1043,7 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 		}
 	}
 	if px == nil {
-		return warn("check that the proxy runs and the runner subnet can reach it",
+		return warn("run curl -x http://HOST:PORT https://github.com from a VM in the runner subnet; check the Terraform variable http_proxy",
 			"proxy %s is not a VM in %s; not verified", u.Host, lastPart(s.Network))
 	}
 	if px.Status != "RUNNING" {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -171,6 +172,95 @@ func (c *consoleAPI) SetStatus(ctx context.Context, id, status, reason string) (
 		return nil, err
 	}
 	var r optimizewire.Record
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, fmt.Errorf("optimizer API: bad answer: %w", err)
+	}
+	return &r, nil
+}
+
+// GetInsightsFindings calls GET /console/api/insights/findings on the
+// controller (opt-in Terraform variable insights_findings). It never
+// prints the console token.
+func (c *consoleAPI) GetInsightsFindings(ctx context.Context, days, limit int, rule, repo string) (optimizewire.FactsReport, error) {
+	q := url.Values{}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	if rule != "" {
+		q.Set("rule", rule)
+	}
+	if repo != "" {
+		q.Set("repo", repo)
+	}
+	u := c.Base + "/console/api/insights/findings"
+	if enc := q.Encode(); enc != "" {
+		u += "?" + enc
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return optimizewire.FactsReport{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return optimizewire.FactsReport{}, fmt.Errorf("insights API: %w", err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return optimizewire.FactsReport{}, fmt.Errorf("insights API: %w", err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		var rep optimizewire.FactsReport
+		if err := json.Unmarshal(bytes.TrimSpace(b), &rep); err != nil {
+			return optimizewire.FactsReport{}, fmt.Errorf("insights API: bad answer: %w", err)
+		}
+		if rep.Findings == nil {
+			rep.Findings = []optimizewire.Finding{}
+		}
+		return rep, nil
+	}
+	var e struct {
+		Error *optimizewire.ToolError `json:"error"`
+	}
+	if json.Unmarshal(b, &e) != nil || e.Error == nil || e.Error.Code == "" {
+		if resp.StatusCode == http.StatusNotFound {
+			return optimizewire.FactsReport{}, fmt.Errorf("insights API: HTTP 404 from %s: is the console on (Terraform enable_console = true)?", c.Base)
+		}
+		return optimizewire.FactsReport{}, fmt.Errorf("insights API: HTTP %d", resp.StatusCode)
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound && e.Error.Code == "not_found":
+		return optimizewire.FactsReport{}, fmt.Errorf("insights API: %s (set insights_findings = true with insights = true and enable_console = true in Terraform, or omit --source findings to read the BigQuery views directly)", e.Error.Message)
+	case e.Error.Code == "unauthorized":
+		return optimizewire.FactsReport{}, fmt.Errorf("insights API: the console refused the token (HTTP 401): %s", e.Error.Message)
+	}
+	return optimizewire.FactsReport{}, e.Error
+}
+
+// OpenPR asks the controller to open a draft pull request for a finding
+// or stored proposal (POST .../v1/open_pr). The controller must have
+// optimizer_pull_requests = true (off by default).
+func (c *consoleAPI) OpenPR(ctx context.Context, findingID, proposalID, path string) (*optimizewire.OpenPRResult, error) {
+	in := map[string]string{"finding_id": findingID}
+	if proposalID != "" {
+		in["proposal_id"] = proposalID
+	}
+	if path != "" {
+		in["path"] = path
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.post(ctx, "open_pr", b)
+	if err != nil {
+		return nil, err
+	}
+	var r optimizewire.OpenPRResult
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("optimizer API: bad answer: %w", err)
 	}

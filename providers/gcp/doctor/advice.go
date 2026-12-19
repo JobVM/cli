@@ -47,12 +47,12 @@ func (c *Checker) capacityAdvice(ctx context.Context) provider.Result {
 		return res
 	}
 	if len(raw) == 0 {
-		return warn("wait for the first refresh (at the controller start and at each janitor tick), then run the doctor again",
+		return warn("wait for the first refresh (at the controller start and at each janitor tick), then run jobvm doctor again",
 			"no capacity advice cache yet; the launcher uses the plan order without advice")
 	}
 	var s capadvice.Snapshot
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return warn("", "bad capacity advice state: %v", err)
+		return warn("delete the object state/"+capadvice.StateKey+" in the state bucket; the next janitor tick writes it again (gcp.janitor)", "bad capacity advice state: %v", err)
 	}
 	now := c.now()
 	age := now.Sub(s.Updated).Round(time.Second)
@@ -69,10 +69,10 @@ func (c *Checker) capacityAdvice(ctx context.Context) provider.Result {
 			details = append([]string{"error: " + s.Error}, details...)
 		}
 	case age > 3*interval:
-		res = warn("check the controller logs for \"capacity advice\" and the janitor schedule (gcp.janitor)",
+		res = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for \"capacity advice\"; check the janitor schedule (gcp.janitor)",
 			"the capacity advice cache is %s old (interval %s); the launcher ignores entries older than %s", age, interval, 3*interval)
 	case s.Status == "error" || s.Status == "partial":
-		res = warn("check the controller logs for \"capacity advice\"", "the last refresh %s ago had errors (%s): %s", age, s.Status, s.Error)
+		res = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for \"capacity advice\"", "the last refresh %s ago had errors (%s): %s", age, s.Status, s.Error)
 	default:
 		res = pass("capacity advice cache refreshed %s ago (interval %s), %d calls, %d zone entries", age, interval, s.Calls, len(s.Entries))
 	}

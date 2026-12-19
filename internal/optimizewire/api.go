@@ -71,9 +71,21 @@ type Expected struct {
 	After  float64 `json:"after"`
 }
 
-// Proposal is a change that an agent proposes for a finding. A stored
-// proposal always passed the validator. Nothing applies it in this
-// release: a person reads it.
+// PullRequest is a draft pull request that the optimizer opened for a
+// proposal.
+type PullRequest struct {
+	Number    int       `json:"number"`
+	URL       string    `json:"url"`
+	Branch    string    `json:"branch"`
+	Base      string    `json:"base"`
+	HeadSHA   string    `json:"head_sha,omitempty"`
+	Draft     bool      `json:"draft"`
+	CreatedAt time.Time `json:"created_at,omitzero"`
+}
+
+// Proposal is a change that an agent proposes (or the optimizer
+// generates) for a finding. A stored proposal always passed the
+// validator.
 type Proposal struct {
 	ID          string    `json:"id"`
 	FindingID   string    `json:"finding_id"`
@@ -83,11 +95,12 @@ type Proposal struct {
 	Expected    *Expected `json:"expected,omitempty"`
 	Risks       []string  `json:"risks,omitempty"`
 	// Set by the tool API.
-	Caller      string    `json:"caller"`
-	Face        string    `json:"face"`
-	CreatedAt   time.Time `json:"created_at"`
-	FileChecked bool      `json:"file_checked"`
-	Suspicious  bool      `json:"suspicious_content"`
+	Caller      string       `json:"caller"`
+	Face        string       `json:"face"`
+	CreatedAt   time.Time    `json:"created_at"`
+	FileChecked bool         `json:"file_checked"`
+	Suspicious  bool         `json:"suspicious_content"`
+	PullRequest *PullRequest `json:"pull_request,omitempty"`
 }
 
 // ToolError is a refused or failed tool call. Code is one of
@@ -163,6 +176,17 @@ type ProposeResult struct {
 	ProposalID   string   `json:"proposal_id,omitempty"`
 	FailedChecks []string `json:"failed_checks,omitempty"`
 	FileChecked  bool     `json:"file_checked"`
+}
+
+// OpenPRResult is the answer of POST /console/api/optimize/v1/open_pr.
+// Result is opened, already_open or rejected.
+type OpenPRResult struct {
+	Result       string       `json:"result"`
+	FindingID    string       `json:"finding_id"`
+	ProposalID   string       `json:"proposal_id,omitempty"`
+	Generated    bool         `json:"generated,omitempty"`
+	PullRequest  *PullRequest `json:"pull_request,omitempty"`
+	FailedChecks []string     `json:"failed_checks,omitempty"`
 }
 
 // ToolSpec is the description of one tool (MCP tools/list).

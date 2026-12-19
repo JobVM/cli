@@ -84,7 +84,7 @@ func (c *Checker) insightsCoverage(ctx context.Context) provider.Result {
 		return skip("no insights dataset (Terraform insights = false)")
 	}
 	if !datasetRe.MatchString(ds) {
-		return warn("", "JOBVM_INSIGHTS_DATASET %q: want project.dataset", ds)
+		return warn("set JOBVM_INSIGHTS_DATASET to PROJECT.DATASET: set the Terraform variable insights = true and run terraform apply", "JOBVM_INSIGHTS_DATASET %q: want project.dataset", ds)
 	}
 	tables := c.F.Get("JOBVM_INSIGHTS_TABLES", "") == "true"
 	now := c.now().UTC()

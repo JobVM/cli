@@ -53,7 +53,7 @@ func (c *Checker) costAccuracy(ctx context.Context) provider.Result {
 	}
 	rep, err := cost.BuildReal(recs, real, cost.ByDay, "", q.Since, now, 0)
 	if err != nil {
-		return warn("", "%v", err)
+		return warn("run jobvm cost --real for the detail, and check the billing export (gcp.billing-export)", "%v", err)
 	}
 	return AccuracyResult(rep)
 }

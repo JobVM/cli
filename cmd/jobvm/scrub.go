@@ -34,7 +34,7 @@ var metadataAllow = map[string]bool{
 	"jobvm-installation-id": true, "jobvm-retry": true, "jobvm-fail-reason": true, "jobvm-debug": true,
 	"jobvm-debug-pause": true, "jobvm-debug-max": true, "jobvm-debug-notice": true, "jobvm-debug-hold": true, "jobvm-debug-until": true, "jobvm-debug-job-secs": true,
 	"jobvm-ssh": true, "jobvm-gpu": true, "jobvm-zram": true, "jobvm-sticky": true,
-	"jobvm-sticky-disk": true, "jobvm-sticky-source": true, "jobvm-sticky-saving": true,
+	"jobvm-sticky-disk": true, "jobvm-sticky-ref": true, "jobvm-sticky-save": true, "jobvm-sticky-source": true, "jobvm-sticky-saving": true,
 	"jobvm-traceparent": true, "jobvm-insert-start": true,
 	"jobvm-egress-race": true, "jobvm-strict-egress": true, "jobvm-strict-egress-allow": true, "jobvm-install-docker": true, "jobvm-no-proxy": true,
 	"jobvm-cache-backend": true, "jobvm-cache-bucket": true, "jobvm-cache-bundle": true,

@@ -35,4 +35,9 @@ func TestConsoleAccess(t *testing.T) {
 	if _, _, err := ConsoleAccess(ctx, newFake(), o); err == nil {
 		t.Fatal("no service: no error")
 	}
+	// IAP-only console: tells the operator about IAP and enable_console.
+	fIAP := healthy("https://ctl.example.run.app", map[string]any{"name": "JOBVM_CONSOLE_IAP_URL", "value": "https://console.example.run.app"})
+	if _, _, err := ConsoleAccess(ctx, fIAP, o); err == nil || errors.Is(err, ErrConsoleOff) {
+		t.Fatalf("IAP-only console: %v", err)
+	}
 }

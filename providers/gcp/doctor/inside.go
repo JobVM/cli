@@ -15,7 +15,7 @@ import (
 // console. They need only the controller's own env and read-only API
 // calls. A call that the controller identity may not make gives SKIP.
 var InsideIDs = []string{
-	"gcp.run-status", "gcp.tasks", "gcp.tasks-completion", "gcp.subnet", "gcp.egress", "gcp.egress-proxy", "gcp.egress-nat", "gcp.firewall",
+	"gcp.run-status", "gcp.console-iap", "gcp.tasks", "gcp.tasks-completion", "gcp.subnet", "gcp.egress", "gcp.egress-proxy", "gcp.egress-nat", "gcp.firewall",
 	"gcp.images", "gcp.image-aliases", "gcp.quota", "gcp.disk-fast-quota", "gcp.quota-headroom", "gcp.overflow-regions", "gcp.cache", "gcp.vms", "gcp.sticky", "gcp.janitor", "gcp.errors",
 	"gcp.provisioning", "gcp.webhook-intake", "gcp.github-budget", "gcp.scale-sets", "gcp.pool-advisor", "gcp.gitlab-image",
 	"gcp.gitlab-identity",
@@ -42,7 +42,11 @@ func InsideFacts(environ []string, params map[string]string) *Facts {
 			env[k] = v
 		}
 	}
-	name := strings.TrimSuffix(lookup(environ, "K_SERVICE"), "-controller")
+	name := env["JOBVM_INSTALL"]
+	if name == "" {
+		ks := lookup(environ, "K_SERVICE")
+		name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(ks, "-controller"), "-console"), "-tasks")
+	}
 	if name == "" {
 		name = "jobvm"
 	}

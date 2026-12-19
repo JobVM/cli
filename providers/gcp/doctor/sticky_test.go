@@ -4,6 +4,7 @@
 package doctor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -40,8 +41,15 @@ func TestStickyCheck(t *testing.T) {
 	r := runCheck(t, checker(t, f, srv, nil), "gcp.sticky")
 	want(t, r, provider.Warn, "key a: 5 images")
 	want(t, r, provider.Warn, "a5: READY, not warm")
+	if !strings.Contains(r.Fix, "sticky_unused_days") {
+		t.Errorf("fix %q does not name sticky_unused_days", r.Fix)
+	}
 
 	// The project quota IMAGES is almost full.
 	f.set("GET", computeAPI+"projects/p1", map[string]any{"quotas": []any{map[string]any{"metric": "IMAGES", "limit": 100, "usage": 99}}})
-	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.sticky"), provider.Warn, "99 of 100 images")
+	rq := runCheck(t, checker(t, f, srv, nil), "gcp.sticky")
+	want(t, rq, provider.Warn, "99 of 100 images")
+	if !strings.Contains(rq.Fix, "sticky_unused_days") || !strings.Contains(rq.Fix, "sticky_max_repo_gb") {
+		t.Errorf("quota fix %q does not name sticky_unused_days and sticky_max_repo_gb", rq.Fix)
+	}
 }

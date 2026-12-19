@@ -235,7 +235,7 @@ func (c *checker) kvm(context.Context) provider.Result {
 			"/dev/kvm: %v", err)
 	}
 	if fi.Mode()&os.ModeDevice == 0 {
-		return fail("check the kvm kernel module", "/dev/kvm is not a device")
+		return fail("run ls -l /dev/kvm; load kvm_intel or kvm_amd with modprobe", "/dev/kvm is not a device")
 	}
 	return pass("/dev/kvm exists")
 }
@@ -348,7 +348,7 @@ func (c *checker) controller(ctx context.Context) provider.Result {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fail("read the controller log", "GET /status: HTTP %d", resp.StatusCode)
+		return fail("run journalctl -u jobvm-controller, or docker compose logs", "GET /status: HTTP %d", resp.StatusCode)
 	}
 	return pass("HTTP 200 in %dms on %s", time.Since(t).Milliseconds(), listen)
 }
@@ -364,7 +364,7 @@ func (c *checker) instances(ctx context.Context) provider.Result {
 		return skip("%v", err)
 	}
 	if err != nil {
-		return fail("check the Incus daemon", "list instances: %v", err)
+		return fail("run systemctl status incus; run incus list", "list instances: %v", err)
 	}
 	n, stopped := 0, 0
 	for _, i := range list {
@@ -377,7 +377,7 @@ func (c *checker) instances(ctx context.Context) provider.Result {
 		}
 	}
 	if stopped > 0 {
-		return warn("the janitor deletes them; check the controller log when the number grows",
+		return warn("the janitor deletes them; run journalctl -u jobvm-controller when the number grows",
 			"%d runner instances, %d stopped for more than 20m", n, stopped)
 	}
 	return pass("%d runner instances, none orphaned", n)

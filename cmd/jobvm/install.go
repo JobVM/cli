@@ -38,18 +38,19 @@ import (
 )
 
 // cmdRunner runs the Terraform or OpenTofu binary in a folder. It returns
-// the exit code. The error is for a binary that does not start.
+// the exit code. The error is for a binary that does not start. env has
+// more "NAME=VALUE" entries for the child process only.
 type cmdRunner interface {
-	Run(ctx context.Context, dir string, stdout, stderr io.Writer, name string, args ...string) (int, error)
+	Run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error)
 }
 
 type execRunner struct{}
 
-func (execRunner) Run(ctx context.Context, dir string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+func (execRunner) Run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.Env = append(os.Environ(), "TF_IN_AUTOMATION=1")
+	cmd.Env = append(append(os.Environ(), "TF_IN_AUTOMATION=1"), env...)
 	err := cmd.Run()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -151,7 +152,8 @@ type installer struct {
 	out     io.Writer
 	approve bool
 	run     cmdRunner
-	n       int // the current step
+	n       int      // the current step
+	creds   iacCreds // the credential route of the binary (install_creds.go)
 	// The fingerprints of the plan of this run and of the last run that
 	// showed a plan (the file planSumFile). "": not known.
 	planSum, lastSum string
@@ -212,9 +214,9 @@ func (i *installer) steps(ctx context.Context) error {
 		}
 		written = true
 	}
-	inited := isDir(filepath.Join(o.Dir, ".terraform"))
+	i.creds = i.resolveCreds(ctx)
 	resources := 0
-	if written && inited {
+	if written && isDir(filepath.Join(o.Dir, ".terraform")) {
 		resources = i.stateCount(ctx)
 	}
 	applied := resources > 0
@@ -267,7 +269,7 @@ func (i *installer) steps(ctx context.Context) error {
 
 	// 5. init and plan.
 	i.step(o.IaC + " init and plan")
-	changes, err := i.plan(ctx, inited)
+	changes, err := i.plan(ctx)
 	if err != nil {
 		return err
 	}
@@ -311,7 +313,7 @@ func isDir(p string) bool {
 // stateCount is the number of resources in the state. An error is 0.
 func (i *installer) stateCount(ctx context.Context) int {
 	var stdout bytes.Buffer
-	code, err := i.run.Run(ctx, i.o.Dir, &stdout, io.Discard, i.o.IaC, "state", "list")
+	code, err := i.runIaC(ctx, &stdout, io.Discard, "state", "list")
 	if err != nil || code != 0 {
 		return 0
 	}
@@ -485,32 +487,37 @@ func tail(s string, n int) string {
 // the output.
 func (i *installer) tool(ctx context.Context, args ...string) (int, string, error) {
 	var b bytes.Buffer
-	code, err := i.run.Run(ctx, i.o.Dir, &b, &b, i.o.IaC, args...)
+	code, err := i.runIaC(ctx, &b, &b, args...)
 	if err != nil {
 		return code, b.String(), fmt.Errorf("%s %s: %w", i.o.IaC, args[0], err)
 	}
 	return code, b.String(), nil
 }
 
-// plan runs init (when the folder has no .terraform yet) and plan. It
-// returns true when the plan has changes.
-func (i *installer) plan(ctx context.Context, inited bool) (bool, error) {
+// plan runs init and plan. It returns true when the plan has changes.
+//
+// init runs on each run of jobvm install. A .terraform folder is not a
+// sign of a complete init: a failed init can leave one. A changed module
+// source in main.tf also needs a new init. "init -input=false" is
+// idempotent: it keeps the installed modules and the providers of the
+// lock file, so a second init is fast.
+func (i *installer) plan(ctx context.Context) (bool, error) {
 	o := i.o
-	if inited {
-		i.say("init: done (%s has .terraform)", o.Dir)
-	} else {
-		i.say("running %s init (downloads the module and the providers)", o.IaC)
-		code, s, err := i.tool(ctx, "init", "-input=false", "-no-color")
-		if err != nil {
-			return false, err
+	i.say("running %s init (downloads the module and the providers when they are not there)", o.IaC)
+	code, s, err := i.tool(ctx, "init", "-input=false", "-no-color")
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		fmt.Fprintln(i.out, tail(s, 30))
+		msg := fmt.Sprintf("%s init failed (exit %d). Fix the error above", o.IaC, code)
+		if i.creds == credsNone {
+			msg += ". If it is a credentials error: " + adcFix
 		}
-		if code != 0 {
-			fmt.Fprintln(i.out, tail(s, 30))
-			return false, fmt.Errorf("%s init failed (exit %d). Fix the error above", o.IaC, code)
-		}
+		return false, errors.New(msg)
 	}
 	i.say("running %s plan", o.IaC)
-	code, s, err := i.tool(ctx, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=tfplan")
+	code, s, err = i.tool(ctx, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=tfplan")
 	if err != nil {
 		return false, err
 	}
@@ -525,7 +532,7 @@ func (i *installer) plan(ctx context.Context, inited bool) (bool, error) {
 	// The plan JSON can hold secret values. It stays in memory; only the
 	// addresses and the actions are printed.
 	var js bytes.Buffer
-	code, err = i.run.Run(ctx, o.Dir, &js, io.Discard, o.IaC, "show", "-json", "tfplan")
+	code, err = i.runIaC(ctx, &js, io.Discard, "show", "-json", "tfplan")
 	if err != nil {
 		return false, err
 	}

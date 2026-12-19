@@ -87,6 +87,30 @@ var githubKeys = []string{
 // The GitLab runner writes its own cache to GCS (MetaCacheBucket).
 var githubPrefixes = []string{"jobvm-cache-", "jobvm-docker-cache"}
 
+func isGitHubKey(k string) bool {
+	return slices.Contains(githubKeys, k) || slices.ContainsFunc(githubPrefixes, func(p string) bool { return strings.HasPrefix(k, p) })
+}
+
+var _ provider.PoolForge = (*Forge)(nil)
+
+// PoolMetadata implements provider.PoolForge. It returns the creation
+// metadata of a GitLab warm pool VM from base without changing base. It
+// keeps jobvm-pool (so the agent waits for a job) and the agent loader
+// keys, drops GitHub-only keys and any credential or fetch nonce, and
+// sets jobvm-forge=gitlab and jobvm-isolation=strict.
+func (f *Forge) PoolMetadata(base map[string]string) map[string]string {
+	md := make(map[string]string, len(base)+2)
+	for k, v := range base {
+		if k != "jobvm-pool" && (isGitHubKey(k) || k == MetaTokenFetch || k == MetaTokenURL || k == MetaForgeURL) {
+			continue
+		}
+		md[k] = v
+	}
+	md[MetaForge] = "gitlab"
+	md["jobvm-isolation"] = "strict"
+	return md
+}
+
 // The checks of the agent (startup.sh) on the same values. The agent
 // checks them again; a value that it refuses stops the VM.
 var (
@@ -159,7 +183,7 @@ func (f *Forge) VMMetadata(base map[string]string, c provider.RunnerCredential, 
 
 	md := make(map[string]string, len(base)+8)
 	for k, v := range base {
-		if slices.Contains(githubKeys, k) || slices.ContainsFunc(githubPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
+		if isGitHubKey(k) {
 			continue
 		}
 		md[k] = v

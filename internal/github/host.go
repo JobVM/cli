@@ -68,13 +68,17 @@ func ParseHost(s string) (Host, error) {
 		return Host{}, fmt.Errorf("github_host %q: not a host name", s)
 	}
 	name := strings.ToLower(u.Hostname())
+	bare := name
+	if strings.Contains(name, ":") {
+		name = "[" + name + "]" // an IPv6 literal keeps its brackets in a URL
+	}
 	if p := u.Port(); p != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
 			return Host{}, fmt.Errorf("github_host %q: bad port", s)
 		}
 		if !(scheme == "https" && n == 443) {
-			name = net.JoinHostPort(name, p)
+			name = net.JoinHostPort(bare, p)
 		}
 	}
 	if scheme == "http" {

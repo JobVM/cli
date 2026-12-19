@@ -34,6 +34,9 @@ func ConsoleAccess(ctx context.Context, api API, o provider.DoctorOptions) (base
 	ref, ok := f.Secrets["JOBVM_CONSOLE_TOKEN"]
 	if !ok {
 		if f.Env["JOBVM_CONSOLE_TOKEN"] == "" {
+			if u := f.ConsoleIAPURL(); u != "" {
+				return "", "", fmt.Errorf("this install serves the console behind IAP (%s/console) with no console token: open it in a browser, or also set enable_console = true in Terraform for CLI access", u)
+			}
 			return "", "", ErrConsoleOff
 		}
 		// A plain env value (not the module): read the secret of the

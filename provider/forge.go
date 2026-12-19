@@ -26,6 +26,9 @@ type ForgeTarget struct {
 	Repo           string
 	InstallationID int64 // the credential to use (a GitHub App installation); 0 means the default
 	RunnerGroupID  int64 // 0 means the default group
+	// WorkFolder is the runner work folder. Empty means the default of the
+	// forge. GitHub uses it in the JIT config.
+	WorkFolder string
 }
 
 // JobEvent is one unit of demand in neutral form: a job that waits for a
@@ -115,6 +118,15 @@ func redact(s string) string {
 	return "(redacted)"
 }
 
+// RunnerInfo is one runner registration on the forge, in neutral form.
+type RunnerInfo struct {
+	ID     int64
+	Name   string
+	Status string // "online" or "offline"; empty when the forge does not tell
+	Busy   bool   // the runner runs a job now; false when the forge does not tell
+	Labels []string
+}
+
 // Forge is the code host port.
 type Forge interface {
 	DemandSource
@@ -126,4 +138,41 @@ type Forge interface {
 	// Cleanup removes the runner registration of a machine that is gone.
 	// A missing registration is not an error.
 	Cleanup(ctx context.Context, t ForgeTarget, runnerName string) error
+	// Runner returns the registration with this exact name, or nil and no
+	// error when there is none. The error of the forge client is not
+	// wrapped.
+	Runner(ctx context.Context, t ForgeTarget, name string) (*RunnerInfo, error)
+	// RemoveRunner deletes the registration with this ID. The error of the
+	// forge client is not wrapped.
+	RemoveRunner(ctx context.Context, t ForgeTarget, id int64) error
+}
+
+// CheckedRemover is an optional forge port. RemoveRunnerChecked is
+// RemoveRunner that also tells whether the delete removed the registration
+// (true) or found it already gone (false, nil error).
+type CheckedRemover interface {
+	RemoveRunnerChecked(ctx context.Context, t ForgeTarget, id int64) (deleted bool, err error)
+}
+
+// JobControl is an optional forge port for the state of one job and for a
+// new attempt of it. The GitHub forge implements it. The GitLab path of
+// the server does not use it. The error of the forge client is not wrapped.
+type JobControl interface {
+	// JobStatus returns the status of the job: queued, in_progress,
+	// completed, ...
+	JobStatus(ctx context.Context, t ForgeTarget, jobID int64) (string, error)
+	// RerunJob starts a new attempt of the job.
+	RerunJob(ctx context.Context, t ForgeTarget, jobID int64) error
+}
+
+// PoolForge is an optional forge port for warm pools (internal/pool). A
+// forge other than the default GitHub forge implements it so the pool
+// manager can build the creation metadata of a warm pool machine (for
+// example, GitLab drops the GitHub cache keys and sets strict isolation).
+type PoolForge interface {
+	// PoolMetadata returns the creation metadata of a warm pool machine
+	// from base. It does not change base. It keeps jobvm-pool and the
+	// agent loader keys, and it never returns a credential or a fetch
+	// nonce.
+	PoolMetadata(base map[string]string) map[string]string
 }

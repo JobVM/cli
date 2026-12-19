@@ -96,6 +96,18 @@ type MachineIdentity struct {
 	Project string
 }
 
+// JITPull is the optional pull of the JIT config by a VM that has no
+// private metadata channel (the preview AWS provider). The controller then
+// serves POST /agent/v1/jit (internal/server/jitpull.go).
+type JITPull struct {
+	// VMAuth verifies the identity token of the VM. The identity has the
+	// instance ID, the zone and the account; the VM name comes from the
+	// request and the controller compares it with the instance.
+	VMAuth VMAuth
+	// Open opens a sealed JIT config (SealRing.Open).
+	Open func(sealed string) (string, error)
+}
+
 // CacheKeyless is the optional keyless cache of a provider preset. The
 // controller then serves POST /cache/v1/{op} (internal/cachesign).
 type CacheKeyless struct {

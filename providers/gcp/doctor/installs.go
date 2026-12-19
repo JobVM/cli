@@ -248,7 +248,7 @@ func (sc *installScan) verdict(project, region, own, ownEnv, sameFix string) pro
 			"install %s has the same env %q as this install (%s): when their GitHub Apps see the same repositories, both make a VM for each job",
 			strings.Join(same, ", "), ownEnv, own)
 	case len(maybe) > 0:
-		r = warn("if that install still runs, give it another env (Terraform variable env)",
+		r = warn("if that install still runs, give it another env: set the Terraform variable env and run terraform apply",
 			"VMs of install %s have the env %q of this install (%s); its controller was not found in %s",
 			strings.Join(maybe, ", "), ownEnv, own, region)
 	default:
@@ -264,7 +264,7 @@ func (c *Checker) installs(ctx context.Context) provider.Result {
 	ownEnv := envName(c.F.Env["JOBVM_ENV"])
 	sc, err := scanInstalls(ctx, c.API, c.F.Project, c.F.Region, own, c.F.ServiceName(), false)
 	if err != nil {
-		return fail("", "%v", err)
+		return fail("grant roles/run.viewer and roles/compute.viewer to the account that runs the doctor; then run jobvm doctor --stage deployed", "%v", err)
 	}
 	return sc.verdict(c.F.Project, c.F.Region, own, ownEnv,
 		"give each install its own env (Terraform variable env), and use the label part env=NAME in the workflows of the other install; see README \"Several installs in one project\"")
@@ -277,12 +277,12 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 	own := provider.InstallID(p.Name)
 	planned := strings.ToLower(strings.TrimSpace(p.Params["env"]))
 	if err := CheckEnvName(planned); err != nil {
-		return fail("use a valid env name", "%v", err)
+		return fail("use a valid env name in jobvm init --env NAME (Terraform variable env)", "%v", err)
 	}
 	ownEnv := envName(planned)
 	sc, err := scanInstalls(ctx, p.API, p.Project, p.Region, own, p.Name+"-controller", true)
 	if err != nil {
-		return warn("run the check again; it reads the Cloud Run services and the VMs of the project", "%v", err)
+		return warn("run jobvm doctor --stage preflight again; it reads the Cloud Run services and the VMs of the project", "%v", err)
 	}
 	if sc.listed == 0 && sc.off == 2 {
 		r := pass("the Cloud Run and Compute Engine APIs are off in project %s, so it has no JobVM install (this install: %s, env %s)", p.Project, own, ownEnv)
@@ -297,7 +297,7 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 	r := sc.verdict(p.Project, p.Region, own, ownEnv,
 		"give this install its own env: jobvm init --env NAME (Terraform variable env), and use the label part env=NAME in its workflows; see README \"Several installs in one project\"")
 	if sc.selfEnv != "" && sc.selfEnv != ownEnv && r.Status != provider.Fail {
-		w := warn("if this is a second install, use another --name; to change the env of this install, keep the plan",
+		w := warn("if this is a second install, use another --name with jobvm init; to change the env of this install, keep the Terraform variable env",
 			"install %s exists with env %q; the plan has env %q", own, sc.selfEnv, ownEnv)
 		w.Details = r.Details
 		return w
@@ -472,12 +472,17 @@ func Installs(svcs []ProjectService) []string {
 }
 
 // whoUses names a Cloud Run service or job for a "keep it" line. own is
-// true for the controller and the serverless runners of install own in
-// region: terraform destroy deletes them with the install.
+// true for the controller, the tasks and console services, and the
+// serverless runners of install own in region: terraform destroy deletes
+// them with the install.
 func whoUses(s ProjectService, region, own string) (who string, isOwn bool) {
 	if s.Kind != "job" {
 		if id, ok := controllerInstall(s.Service); ok {
 			return "the controller of install " + id, id == own && s.Region == region
+		}
+		if k := s.Labels["jobvm"]; (k == "tasks" || k == "console") && s.Labels[provider.LabelInstall] != "" {
+			id := s.Labels[provider.LabelInstall]
+			return "the " + k + " service of install " + id, id == own && s.Region == region
 		}
 	}
 	if s.Labels["jobvm"] == "serverless" && s.Labels[provider.LabelInstall] != "" {

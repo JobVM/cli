@@ -70,3 +70,16 @@ func TestImageAliases(t *testing.T) {
 	want(t, r, provider.Warn, "JOBVM_IMAGE_PATHS is *")
 	want(t, r, provider.Warn, "stock: u-1, x64, 10 GB, x64 jobs only, public")
 }
+
+// The JobVM release images are shared on each image (allAuthenticatedUsers),
+// not in the project policy: the alias check must not ask for a project role.
+func TestPublicImageProjectRelease(t *testing.T) {
+	for _, p := range []string{ReleaseImageProject, "ubuntu-os-cloud", "deeplearning-platform-release"} {
+		if !publicImageProject(p) {
+			t.Errorf("%s: not public", p)
+		}
+	}
+	if publicImageProject("acme-images") {
+		t.Errorf("acme-images: public")
+	}
+}

@@ -36,6 +36,12 @@ type toolCall func(ctx context.Context, tool string, args json.RawMessage) (json
 type mcpServer struct {
 	Call    toolCall
 	Version string // the JobVM version
+	// Ext is set by --extensions. Nil: the server is as before (tools
+	// only). See docs/design/mcp-skills-apps.md, "Built in v0.2".
+	Ext *mcpExt
+
+	tasks      taskStore
+	clientTask bool // the client declared the tasks extension in initialize
 }
 
 type rpcMsg struct {
@@ -115,18 +121,28 @@ func (s *mcpServer) handle(ctx context.Context, m rpcMsg) (any, *rpcErr) {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
+			Capabilities    struct {
+				Extensions map[string]json.RawMessage `json:"extensions"`
+			} `json:"capabilities"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
 		v := mcpVersions[0]
 		if slices.Contains(mcpVersions, p.ProtocolVersion) {
 			v = p.ProtocolVersion
 		}
-		return map[string]any{
+		res := map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "jobvm-optimize", "version": s.Version},
 			"instructions":    mcpInstructions,
-		}, nil
+		}
+		if s.Ext != nil {
+			_, s.clientTask = p.Capabilities.Extensions[extTasks]
+			res["capabilities"] = s.extCapabilities()
+			res["serverInfo"] = map[string]any{"name": "jobvm", "version": s.Version}
+			res["instructions"] = mcpInstructions + extInstructions
+		}
+		return res, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
@@ -134,6 +150,11 @@ func (s *mcpServer) handle(ctx context.Context, m rpcMsg) (any, *rpcErr) {
 		for _, t := range optimizewire.Tools() {
 			tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema,
 				"annotations": map[string]any{"readOnlyHint": t.ReadOnly, "destructiveHint": false, "openWorldHint": false}})
+		}
+		if s.Ext != nil {
+			for _, t := range s.Ext.toolSpecs() {
+				tools = append(tools, t)
+			}
 		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
@@ -144,19 +165,44 @@ func (s *mcpServer) handle(ctx context.Context, m rpcMsg) (any, *rpcErr) {
 		if err := json.Unmarshal(m.Params, &p); err != nil || p.Name == "" {
 			return nil, &rpcErr{rpcInvalidParams, "params: want name and arguments"}
 		}
-		env, err := s.Call(ctx, p.Name, p.Arguments)
-		var te *optimizewire.ToolError
-		if errors.As(err, &te) && te.Code == "unknown_tool" {
-			return nil, &rpcErr{rpcInvalidParams, te.Error()}
+		if s.Ext != nil && p.Name == "doctor" && s.wantsTask(m.Params) {
+			t := s.tasks.start(ctx, func(c context.Context) (map[string]any, error) {
+				r, rerr := s.callTool(c, p.Name, p.Arguments)
+				if rerr != nil {
+					return nil, errors.New(rerr.Message)
+				}
+				return r, nil
+			})
+			v, _ := s.tasks.view(t.ID)
+			return v, nil
 		}
-		if err != nil {
-			b, _ := json.Marshal(map[string]any{"error": err})
-			if te == nil {
-				b, _ = json.Marshal(map[string]any{"error": map[string]string{"code": "internal", "message": err.Error()}})
-			}
-			return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}, "isError": true}, nil
+		r, rerr := s.callTool(ctx, p.Name, p.Arguments)
+		if rerr != nil {
+			return nil, rerr
 		}
-		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(env)}}, "structuredContent": env, "isError": false}, nil
+		return r, nil
+	}
+	if s.Ext != nil {
+		if r, e, ok := s.handleExt(m); ok {
+			return r, e
+		}
 	}
 	return nil, &rpcErr{rpcNoMethod, "method not found: " + m.Method}
+}
+
+// callTool runs one tool through the guard and shapes the MCP result.
+func (s *mcpServer) callTool(ctx context.Context, name string, args json.RawMessage) (map[string]any, *rpcErr) {
+	env, err := s.Call(ctx, name, args)
+	var te *optimizewire.ToolError
+	if errors.As(err, &te) && te.Code == "unknown_tool" {
+		return nil, &rpcErr{rpcInvalidParams, te.Error()}
+	}
+	if err != nil {
+		b, _ := json.Marshal(map[string]any{"error": err})
+		if te == nil {
+			b, _ = json.Marshal(map[string]any{"error": map[string]string{"code": "internal", "message": err.Error()}})
+		}
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}, "isError": true}, nil
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(env)}}, "structuredContent": env, "isError": false}, nil
 }

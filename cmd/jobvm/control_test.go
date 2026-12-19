@@ -66,7 +66,7 @@ func TestControlStatusAndSetMode(t *testing.T) {
 		t.Fatalf("same mode: %d %v %s", code, err, out)
 	}
 
-	code, out, _ = runOut("control", "status", "--project", "p1")
+	_, out, _ = runOut("control", "status", "--project", "p1")
 	for _, want := range []string{"jobvm control: draining", `by "ops" (claimed): "image upgrade"`, "new jobs: held", "jobvm control set-mode active"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status has no %q:\n%s", want, out)

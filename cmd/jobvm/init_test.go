@@ -541,3 +541,69 @@ func TestLicenseNotice(t *testing.T) {
 		t.Errorf("licenseEnforced %v, output:\n%s", licenseEnforced, out.String())
 	}
 }
+
+var tfBlockRe = regexp.MustCompile(`(?m)^(variable|output)\s+"([^"]+)"\s*\{`)
+
+// tfBlocks returns the variable and output blocks of an HCL source as
+// kind, name and body. It counts braces and skips braces in strings.
+func tfBlocks(src string) (kinds, names, bodies []string) {
+	for _, m := range tfBlockRe.FindAllStringSubmatchIndex(src, -1) {
+		depth, inStr, i := 1, false, m[1]
+		for ; i < len(src) && depth > 0; i++ {
+			switch c := src[i]; {
+			case inStr && c == '\\':
+				i++
+			case c == '"':
+				inStr = !inStr
+			case !inStr && c == '{':
+				depth++
+			case !inStr && c == '}':
+				depth--
+			}
+		}
+		kinds = append(kinds, src[m[2]:m[3]])
+		names = append(names, src[m[4]:m[5]])
+		bodies = append(bodies, src[m[1]:i])
+	}
+	return
+}
+
+// TestTerraformVariablesDocumented fails when a variable or an output of
+// the GCP module or of a submodule has no description, when a variable has
+// no type, or when an output of a random_password is not sensitive.
+func TestTerraformVariablesDocumented(t *testing.T) {
+	needSourceRepo(t)
+	attr := func(k string) *regexp.Regexp { return regexp.MustCompile(`(?m)^\s*` + k + `\s*=`) }
+	var files []string
+	for _, pat := range []string{"*.tf", "modules/*/*.tf"} {
+		m, err := filepath.Glob(filepath.Join(moduleDir, pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	n := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds, names, bodies := tfBlocks(string(b))
+		for i, body := range bodies {
+			n++
+			id := fmt.Sprintf("%s %s %q", filepath.Base(f), kinds[i], names[i])
+			if !attr("description").MatchString(body) {
+				t.Errorf("%s has no description", id)
+			}
+			if kinds[i] == "variable" && !attr("type").MatchString(body) {
+				t.Errorf("%s has no type", id)
+			}
+			if kinds[i] == "output" && strings.Contains(body, "random_password") && !regexp.MustCompile(`sensitive\s*=\s*true`).MatchString(body) {
+				t.Errorf("%s uses random_password and is not sensitive", id)
+			}
+		}
+	}
+	if n < 50 {
+		t.Fatalf("only %d blocks parsed", n)
+	}
+}

@@ -28,14 +28,21 @@ type fakeRunner struct {
 	planExit  int      // the exit code of plan -detailed-exitcode
 	showJSON  string
 	applyExit int
+	initExit  int        // the exit code of init; a failed init also leaves .terraform
+	envs      [][]string // the extra env of each call
 }
 
-func (f *fakeRunner) Run(_ context.Context, dir string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+func (f *fakeRunner) Run(_ context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	f.envs = append(f.envs, env)
 	switch args[0] {
 	case "init":
 		if err := os.MkdirAll(filepath.Join(dir, ".terraform"), 0o755); err != nil {
 			return 1, err
+		}
+		if f.initExit != 0 {
+			fmt.Fprintln(stderr, "Error: storage.NewClient() failed: dialing: google: could not find default credentials.")
+			return f.initExit, nil
 		}
 		fmt.Fprintln(stdout, "OpenTofu has been successfully initialized!")
 	case "state":
@@ -146,6 +153,9 @@ func installFakes(t *testing.T, input string) (*initFake, *fakeRunner, *fakeDoct
 	oldR, oldD, oldIn, oldPolls := installRunner, installDoctor, stdin, installPolls
 	t.Cleanup(func() { installRunner, installDoctor, stdin, installPolls = oldR, oldD, oldIn, oldPolls })
 	installRunner, installDoctor, stdin, installPolls = r, d.run, strings.NewReader(input), 3
+	// Credentials: ADC is there. The tests never read the host
+	// credentials and never call gcloud.
+	fakeCreds(t, true, "", errors.New("no gcloud in the tests"))
 	// Only tofu: the tests below count tofu calls. TestInstallIaC
 	// tests the tool choice.
 	onPath(t, "tofu")
@@ -289,8 +299,10 @@ func TestInstallResume(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "main.tf")); !strings.HasSuffix(string(b), "# my change\n") {
 		t.Error("run 2 changed main.tf")
 	}
-	if r.count("tofu init") != 1 {
-		t.Errorf("init ran %d times", r.count("tofu init"))
+	// init runs on each run that gets to the plan (a .terraform folder is
+	// not a sign of a complete init).
+	if r.count("tofu init") != 2 {
+		t.Errorf("init ran %d times, want 2", r.count("tofu init"))
 	}
 	for _, w := range []string{"APIs of the install are on", "main.tf exists"} {
 		if !strings.Contains(s, w) {

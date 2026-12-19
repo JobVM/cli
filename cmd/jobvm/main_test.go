@@ -31,7 +31,7 @@ func TestAgentLines(t *testing.T) {
 // Until 2026-11-27 most commands gave "flag: help requested" and code 2.
 func TestHelpExitCode(t *testing.T) {
 	for _, args := range [][]string{{"cost", "-h"}, {"events", "-h"}, {"doctor", "-h"}, {"status", "-h"},
-		{"timeline", "--help"}, {"rightsize", "-h"}, {"version", "-h"}, {"install", "-h"}} {
+		{"timeline", "--help"}, {"rightsize", "-h"}, {"insights", "-h"}, {"version", "-h"}, {"install", "-h"}} {
 		var out bytes.Buffer
 		if code, err := run(context.Background(), args, &out); code != 0 || err != nil {
 			t.Errorf("%v: code %d, err %v", args, code, err)
@@ -67,5 +67,22 @@ func TestRunCommands(t *testing.T) {
 	}
 	if _, err := run(context.Background(), []string{"doctor", "--project", "", "--repo", "bad"}, &b); err == nil {
 		t.Error("bad --repo accepted")
+	}
+}
+
+func TestDoctorAWSPreview(t *testing.T) {
+	t.Setenv("JOBVM_AWS_PREVIEW", "")
+	var b bytes.Buffer
+	if code, err := run(context.Background(), []string{"doctor", "--provider", "aws", "--stage", "preflight"}, &b); code != 2 || err == nil || !strings.Contains(err.Error(), "JOBVM_AWS_PREVIEW") {
+		t.Fatalf("without opt-in: code=%d err=%v", code, err)
+	}
+	t.Setenv("JOBVM_AWS_PREVIEW", "true")
+	b.Reset()
+	code, err := run(context.Background(), []string{"doctor", "--provider", "aws", "--region", "us-east-1", "--stage", "preflight", "--json"}, &b)
+	if code != 0 || err != nil {
+		t.Fatalf("offline preview: code=%d err=%v out=%s", code, err, b.String())
+	}
+	if !strings.Contains(b.String(), `"provider": "aws"`) || !strings.Contains(b.String(), `"pre.aws.credentials"`) {
+		t.Fatalf("unexpected json output: %s", b.String())
 	}
 }

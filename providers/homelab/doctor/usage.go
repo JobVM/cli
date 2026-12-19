@@ -10,6 +10,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -85,7 +86,7 @@ func (c *checker) jobUsage(ctx context.Context) provider.Result {
 	case usage.LevelOver:
 		res = warn("jobs still run; to stay within the license, move to a larger tier and raise JOBVM_JOB_LIMIT_MONTHLY", "%s; the limit is reached", reason)
 	case usage.LevelWarning:
-		res = warn("jobs still run; plan a larger tier if the count keeps growing", "%s; 80%% of the limit is reached", reason)
+		res = warn(docsurl.Links("jobs still run; plan a larger tier if the count keeps growing (docs/license.md)"), "%s; 80%% of the limit is reached", reason)
 	default:
 		res = pass("%s", reason)
 	}

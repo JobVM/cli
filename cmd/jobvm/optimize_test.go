@@ -118,6 +118,32 @@ func (f *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSONTest(w, 200, env(optimizewire.FindingDetail{Record: *rec}))
 	case "propose_change":
 		writeJSONTest(w, 200, env(optimizewire.ProposeResult{Result: "rejected", FailedChecks: []string{"file_not_checked"}}))
+	case "open_pr":
+		var in struct {
+			FindingID  string `json:"finding_id"`
+			ProposalID string `json:"proposal_id"`
+			Path       string `json:"path"`
+		}
+		_ = json.Unmarshal(b, &in)
+		if in.Path == ".github/workflows/stale.yml" {
+			writeJSONTest(w, 200, optimizewire.OpenPRResult{Result: "rejected", FindingID: in.FindingID, FailedChecks: []string{"stale_old_value"}})
+			return
+		}
+		if in.Path == ".github/workflows/existing.yml" {
+			writeJSONTest(w, 200, optimizewire.OpenPRResult{
+				Result: "already_open", FindingID: in.FindingID,
+				PullRequest: &optimizewire.PullRequest{Number: 5, URL: "https://github.com/acme/web/pull/5", Branch: "jobvm-optimizer/" + in.FindingID, Base: "main", Draft: true},
+			})
+			return
+		}
+		pid := in.ProposalID
+		if pid == "" {
+			pid = "p-111111111111"
+		}
+		writeJSONTest(w, 200, optimizewire.OpenPRResult{
+			Result: "opened", FindingID: in.FindingID, ProposalID: pid, Generated: in.ProposalID == "",
+			PullRequest: &optimizewire.PullRequest{Number: 12, URL: "https://github.com/acme/web/pull/12", Branch: "jobvm-optimizer/" + in.FindingID, Base: "main", Draft: true},
+		})
 	default:
 		writeJSONTest(w, 404, map[string]any{"error": optimizewire.ToolError{Code: "unknown_tool", Message: "no tool"}})
 	}
@@ -332,5 +358,66 @@ func TestMCPCommand(t *testing.T) {
 	}
 	if code, _ := run(context.Background(), []string{"mcp", "--project", "p1", "--scope", "admin"}, &out); code != 2 {
 		t.Errorf("bad scope: %d", code)
+	}
+}
+
+func TestOptimizePRCommandAndMCPGuard(t *testing.T) {
+	f := newFakeConsole(t)
+	var out bytes.Buffer
+
+	// Happy path: generate + open draft PR.
+	code, err := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/ci.yml"}, &out)
+	if err != nil || code != 0 || !strings.Contains(out.String(), "opened draft PR #12") || !strings.Contains(out.String(), "p-111111111111") {
+		t.Fatalf("pr open: %d %v\n%s", code, err, out.String())
+	}
+
+	// Stored proposal + JSON.
+	out.Reset()
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--proposal", "p-222222222222", "--json"}, &out)
+	if err != nil || code != 0 || !strings.Contains(out.String(), `"proposal_id": "p-222222222222"`) {
+		t.Fatalf("pr json: %d %v\n%s", code, err, out.String())
+	}
+
+	// Already open PR.
+	out.Reset()
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/existing.yml"}, &out)
+	if err != nil || code != 0 || !strings.Contains(out.String(), "already open") {
+		t.Fatalf("pr already open: %d %v\n%s", code, err, out.String())
+	}
+
+	// Rejected proposal exits 1.
+	out.Reset()
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/stale.yml"}, &out)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "stale_old_value") {
+		t.Fatalf("pr rejected: %d %v", code, err)
+	}
+
+	// Bad IDs exit 2 before calling the console.
+	if code, _ := run(context.Background(), []string{"optimize", "pr", "p-0123456789ab", "--project", "proj"}, &out); code != 2 {
+		t.Errorf("proposal ID as finding ID: %d", code)
+	}
+	if code, _ := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--proposal", "f-0123456789ab"}, &out); code != 2 {
+		t.Errorf("finding ID as proposal ID: %d", code)
+	}
+
+	// mcpGuard refuses open_pr (not in the tool allow-list) and never hits the console.
+	callsBefore := len(f.calls)
+	oldIn := mcpStdin
+	t.Cleanup(func() { mcpStdin = oldIn })
+	mcpStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"open_pr","arguments":{"finding_id":"f-0123456789ab"}}}` + "\n")
+	out.Reset()
+	auditFile := t.TempDir() + "/audit.jsonl"
+	if code, err := run(context.Background(), []string{"mcp", "--project", "proj", "--scope", "propose", "--audit", auditFile}, &out); err != nil || code != 0 {
+		t.Fatalf("mcp: %d %v", code, err)
+	}
+	if !strings.Contains(out.String(), "-32602") || !strings.Contains(out.String(), "unknown_tool") {
+		t.Errorf("mcp open_pr not refused: %s", out.String())
+	}
+	if len(f.calls) != callsBefore {
+		t.Errorf("mcpGuard forwarded open_pr to console: %v", f.calls[callsBefore:])
+	}
+	b, err := os.ReadFile(auditFile)
+	if err != nil || !strings.Contains(string(b), `"tool":"open_pr"`) {
+		t.Errorf("audit missing open_pr: %v\n%s", err, b)
 	}
 }

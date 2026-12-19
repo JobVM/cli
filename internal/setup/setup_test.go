@@ -232,7 +232,7 @@ func TestManifestFlow(t *testing.T) {
 		t.Errorf("calls %v, want [change done]", calls)
 	}
 	// After the first App, the page is off (setup_page "auto").
-	if rec := c.get("/setup"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "exists already") ||
+	if rec := c.get("/setup"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "so the setup page is off") ||
 		!strings.Contains(rec.Body.String(), "setup_token[0]") {
 		t.Errorf("the page must be off after the first App: %d %s", rec.Code, rec.Body)
 	}
@@ -864,5 +864,36 @@ func TestPagesForPhones(t *testing.T) {
 	}
 	if !strings.Contains(pages["form"].Body.String(), `<table class="perms">`) {
 		t.Errorf("form page: %s", pages["form"].Body)
+	}
+}
+
+func TestManifestPushEvent(t *testing.T) {
+	h := &Handler{ServiceURL: "https://ctl.example", AppName: "JobVM p"}
+	if got := fmt.Sprint(h.manifestFor(1, PermOptions{})["default_events"]); got != "[workflow_job workflow_run]" {
+		t.Errorf("default PushEvent=false: %s", got)
+	}
+	h.PushEvent = true
+	if got := fmt.Sprint(h.manifestFor(1, PermOptions{})["default_events"]); got != "[workflow_job workflow_run push]" {
+		t.Errorf("PushEvent=true with contents: %s", got)
+	}
+	if got := fmt.Sprint(h.manifestFor(1, PermOptions{NoRepoFiles: true})["default_events"]); got != "[workflow_job workflow_run]" {
+		t.Errorf("PushEvent=true without contents: %s", got)
+	}
+}
+
+func TestManifestCallbackURL(t *testing.T) {
+	h := &Handler{
+		Token:       "tok",
+		ServiceURL:  "https://jobvm-controller-1.us-central1.run.app/",
+		CallbackURL: "https://jobvm-console-1.us-central1.run.app/",
+		AppName:     "JobVM test",
+	}
+	m := h.Manifest()
+	if got := m["redirect_url"]; got != "https://jobvm-console-1.us-central1.run.app/setup/callback" {
+		t.Errorf("redirect_url %v", got)
+	}
+	hook, _ := m["hook_attributes"].(map[string]any)
+	if got := hook["url"]; got != "https://jobvm-controller-1.us-central1.run.app/webhook" {
+		t.Errorf("webhook url %v", got)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"io"
 	"net/http"
 	"net/url"
@@ -84,7 +85,7 @@ func (c *Checker) spendCheck(ctx context.Context) provider.Result {
 		problems = append(problems, "max_vms and max_vcpus must be 0 or more")
 	}
 	if len(problems) > 0 {
-		r := fail("fix the Terraform spend settings and apply", "spend settings do not fit together: %s", problems[0])
+		r := fail(docsurl.Links("fix the Terraform variables spend_limit_daily_usd, spend_limit_monthly_usd and budget_amount (docs/spend-controls.md), then terraform apply"), "spend settings do not fit together: %s", problems[0])
 		r.Details = problems
 		return r
 	}
@@ -112,7 +113,7 @@ func (c *Checker) spendCheck(ctx context.Context) provider.Result {
 		details = append(details, r.Details...)
 	}
 	if len(warns) > 0 {
-		r := warn("check the Terraform spend settings", "%s", warns[0])
+		r := warn(docsurl.Links("check the Terraform variables spend_limit_daily_usd, spend_limit_monthly_usd and budget_amount (docs/spend-controls.md)"), "%s", warns[0])
 		r.Details = append(details, warns...)
 		return r
 	}

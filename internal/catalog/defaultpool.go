@@ -198,7 +198,7 @@ func defaultPoolSpec(l string) (labels.Spec, error) {
 		return s, fmt.Errorf("default pool labels %q: runner=, fleet= and worker-pool= have their own pools", l)
 	case s.IsWindows() || s.IsServerless():
 		return s, fmt.Errorf("default pool labels %q: a warm pool runs Linux VMs only", l)
-	case s.SSH || s.DebugMinutes > 0 || s.Sticky != "":
+	case s.SSH || s.DebugMinutes > 0 || s.Sticky != "" || s.StickySave != "":
 		return s, fmt.Errorf("default pool labels %q: ssh=, debug= and sticky= do not use a warm pool", l)
 	}
 	if err := s.Validate(); err != nil {

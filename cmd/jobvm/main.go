@@ -19,6 +19,7 @@
 //	jobvm timeline --project P [--name jobvm] [--since 24h] [--json]
 //	jobvm rightsize --project P [--name jobvm] [--since 14d] [--all] [--json]
 //	jobvm cache report --project P [--name jobvm] [--since 7d] [--json]
+//	jobvm insights --project P [--name jobvm] [--dataset P.D] [--since 14d] [--repo owner/name] [--kind K] [--limit 10] [--json]
 //	jobvm optimize [list|show ID|accept ID|dismiss ID|fixed ID|reopen ID] --project P [--since 14d] [--dry-run] [--json]
 //	jobvm mcp     --project P [--scope read|propose] [--print-schema]
 //	jobvm prices  [--region R[,R2]] [--pricing-table P.D.T --project P [--billing-account ID]] [--json]
@@ -35,8 +36,9 @@
 // stop state, "control set-mode", which writes the operator mode, and
 // "optimize" and "mcp", which write the optimizer findings and proposals
 // (the optimize/ objects of the state bucket; "optimize --dry-run" writes
-// nothing). "prices --pricing-table" runs a BigQuery query job, which
-// only reads the table.
+// nothing). "insights" reads the BigQuery insights views (or the opt-in
+// console findings endpoint) and changes nothing. "prices --pricing-table"
+// runs a BigQuery query job, which only reads the table.
 // Google APIs use Application Default Credentials
 // (or a gcloud token). GitHub uses GITHUB_TOKEN or `gh auth token`.
 package main
@@ -58,6 +60,7 @@ import (
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/internal/vmnames"
 	"github.com/jobvm/cli/provider"
+	_ "github.com/jobvm/cli/providers/aws/doctor"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 	_ "github.com/jobvm/cli/providers/homelab/doctor"
 )
@@ -98,6 +101,7 @@ const usage = `jobvm: install, inspect and check a JobVM install
   jobvm timeline start timeline per phase (p50, p95) and the failure classes (--since 24h)
   jobvm rightsize  shape suggestions from the p95 CPU and memory use of the jobs (--since 14d)
   jobvm cache report  cache hit rate, times and findings with fixes per repository and key (--since 7d)
+  jobvm insights ranked report from the BigQuery insights views (--source views|findings, --since 14d, --json)
   jobvm optimize the optimizer findings: rules, evidence, saving and change; status (accept, dismiss, fixed)
   jobvm migrate  rewrite the runs-on labels of other runners in .github/workflows to JobVM labels (diff; --write)
   jobvm mcp      the optimizer tool API as an MCP server on stdio (for an agent; no writes to GitHub)
@@ -174,6 +178,8 @@ func dispatch(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return rightsizeCmd(ctx, args[1:], out)
 	case "cache":
 		return cacheCmd(ctx, args[1:], out)
+	case "insights":
+		return insightsCmd(ctx, args[1:], out)
 	case "optimize":
 		return optimizeCmd(ctx, args[1:], out)
 	case "migrate":
@@ -399,6 +405,18 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		if c.name != "jobvm" {
 			flags += " --name " + c.name
 		}
+	} else if c.provider == "aws" {
+		var parts []string
+		if c.project != "" {
+			parts = append(parts, "--project "+c.project)
+		}
+		if c.region != "" {
+			parts = append(parts, "--region "+c.region)
+		}
+		if c.name != "jobvm" {
+			parts = append(parts, "--name "+c.name)
+		}
+		flags = strings.Join(parts, " ")
 	} else if *envFile != "" {
 		flags = "--env-file " + *envFile
 	}
@@ -421,7 +439,13 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			names[i] = string(s)
 		}
 		where := c.project + "/" + c.region
-		if c.provider != "gcp" {
+		if c.provider == "aws" {
+			where = strings.Trim(c.project+"/"+c.region, "/")
+			if where == "" {
+				where = "default region"
+			}
+			where += " (preview)"
+		} else if c.provider != "gcp" {
 			where = "local host"
 		}
 		header := fmt.Sprintf("jobvm doctor (%s): %s on %s %s", strings.Join(names, ","), c.name, c.provider, where)

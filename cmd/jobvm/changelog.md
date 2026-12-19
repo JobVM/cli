@@ -9,6 +9,295 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.1.0] - 2026-12-19
+
+### Added
+
+- Capacity advice: the setting `JOBVM_CAPACITY_ADVICE_QUOTA=true` (off
+  by default) stops the advice call for a machine type that no regional
+  quota can hold. See `docs/capacity-advice.md`.
+- The server asks the forge port for the runner credential (the JIT
+  config). No change of behavior.
+- The server asks the forge port to find and delete a runner (the port
+  methods `Runner` and `RemoveRunner`). No change of behavior.
+- The server asks the forge port for the status of a job and for a job
+  rerun (the optional port `JobControl`). No change of behavior.
+- The server asks the forge port to read a workflow run, a workflow and
+  a ref (the optional port `RepoReader`). The public repository guard
+  still fails closed on each error. No change of behavior.
+- Ten more fuzz targets in the nightly fuzz run: the CHANGELOG parser of
+  `jobvm upgrade`, the GitLab Job Hook and its setting, the cron parser,
+  the service account map, the Docker registry path, the GitHub host and
+  version, the job profile report, and the Terraform variable file.
+- Seven more fuzz targets: the flow file and the subject list of an
+  attestation, the catalog JSON, the guest attributes, a git module
+  source, a Terraform plan, and a GitLab token store key. The fuzz run
+  found no bug in them.
+- Table tests for the optimizer tool API types, the quota hints, the
+  worker pool configuration and status, the fault injector, and the
+  Firecracker worker provider.
+- More unit tests for `jobvm` commands and for the provider packages.
+  The tests change no product behavior.
+- `jobvm mcp --extensions` (preview, off by default): the install skill
+  through the MCP Skills extension (`skills/list`, `skills/get`,
+  resources, and the tools `list_skills` and `get_skill`), and the
+  read-only tool `doctor`. A client that supports MCP tasks gets a task
+  for `doctor`. Without the flag, the server does not change.
+- Warm pools for GitLab CI (preview, off by default). Set `forge =
+  "gitlab"` in the `pool` block of a Linux VM preset (`runner_presets`)
+  or fleet (`fleets`) with `gitlab.launch = true`. GitLab warm pools
+  stay separate from GitHub warm pools: they run with the GitLab runner
+  service account, strict isolation and no GitHub cache keys, and fetch
+  their one-time runner token only after a job takes the VM. Tested only
+  against fakes and the agent harness, not on a real GitLab or Google
+  Cloud.
+- Terraform variable `spot_early_notice` (default `false`;
+  `JOBVM_SPOT_EARLY_NOTICE=on`). The cleanup of a failed job on a spot
+  VM now writes the event `vm.preempt_notice` (`guest_notice`) when it
+  reads the spot notice from the guest attribute `jobvm/preempt`. The
+  event comes before the wait for the Google preemption record and
+  before the VM delete. The guest writes the notice, so the event is not
+  proof: only the Google record re-runs the job.
+- Opt-in support for pull requests from forks on public repositories
+  (`fork_prs`, default `false`, with `fork_prs_repos`, `fork_max_vcpus`,
+  `fork_max_concurrent`, `fork_max_run_minutes` and
+  `fork_egress_allow`). With the default, a fork pull request stays
+  refused. When on, a `pull_request` run from a fork of a listed public
+  repository gets a VM with strict isolation, spot capacity only, a size
+  limit, a run limit, a forced egress allow list, no cache write and no
+  repository identity. A `pull_request_target` run stays refused. See
+  [docs/security.md](https://jobvm.dev/docs/security#fork-pull-requests-opt-in).
+- Terraform `cache_prewarm` (default `false`): opt-in cache pre-warm on
+  a push to the default branch. A repository sets `prewarm.workflow` and
+  `prewarm.paths` in `.github/jobvm.yml`. When a push to the default
+  branch changes a matching lock file (or GitHub cuts the push file
+  list), the controller sends `workflow_dispatch` for that workflow on
+  the default branch, with at most one run in flight per repository
+  (coalesced) and at most 6 dispatches per repository per hour. New
+  decision event `cache.prewarm`
+  ([docs/cache.md](https://jobvm.dev/docs/cache#cache-pre-warm)).
+- Console access behind Identity-Aware Proxy (IAP): new Terraform
+  variable `console_iap_members` (default `[]`, off). When not empty,
+  the module enables `iap.googleapis.com` and deploys a second Cloud Run
+  service, `NAME-console` (same image, `JOBVM_ROLE=console`), with Cloud
+  Run direct IAP (`iap_enabled = true`), `roles/run.invoker` for the IAP
+  service agent only, and `roles/iap.httpsResourceAccessor` for the
+  listed members. The console trusts `X-Goog-Authenticated-User-Email`
+  only on `JOBVM_ROLE=console`; the controller service never trusts IAP
+  headers. New `jobvm doctor` check `gcp.console-iap` (stage
+  `deployed`).
+- Sticky disks: a stored image size limit per repository
+  (`sticky_max_repo_gb`, `JOBVM_STICKY_MAX_REPO_GB`, default `0`) and a
+  cleanup of the images of keys that no job uses any more
+  (`sticky_unused_days`, `JOBVM_STICKY_UNUSED_DAYS`, default `0`;
+  [docs/sticky-disks.md](https://jobvm.dev/docs/sticky-disks)). A
+  restore updates the last-used label of the image (`jobvm-sticky-used`)
+  at most once every 6 hours so active read-only keys stay; the janitor
+  deletes unused keys and evicts the oldest images of a repository over
+  its size limit.
+- Sticky disks: the label `sticky-save=always` saves a sticky disk after
+  a failed trusted job too, off by default (`sticky_save_always = true`,
+  `JOBVM_STICKY_SAVE_ALWAYS=true`;
+  [docs/sticky-disks.md](https://jobvm.dev/docs/sticky-disks)). Without
+  `sticky-save=always`, only successful trusted jobs save
+  (`sticky-save=success`). Cancelled jobs, spot preemptions, `max-hours`
+  timeouts, lost runners and `debug=` pauses still do not save.
+- Sticky disks: branch lineages, off by default (`sticky_branch_lineages
+  = true`, `JOBVM_STICKY_BRANCH_LINEAGES=true`;
+  [docs/sticky-disks.md](https://jobvm.dev/docs/sticky-disks)). A
+  trusted `push` or `workflow_dispatch` job on another branch saves to
+  the lineage of that branch (image label `jobvm-sticky-ref`), and a job
+  on another branch of the repository restores that branch lineage first
+  and falls back to the default branch lineage. Fork jobs still restore
+  only the default branch lineage and never save.
+- Opt-in GitHub step ID to step name mapping from the runner worker
+  diagnostic log (Terraform `insights_step_names`, default `false`,
+  needs `insights = true`). When enabled, Linux VMs read
+  `_diag/Worker_*.log` once after the runner exits (no background
+  watcher) and write the guest attribute `jobvm/stepnames` (at most 60
+  steps, 8 KiB, names cut to 128 bytes). The controller validates it and
+  adds `details.step_names` and matching `details.health.steps[].name`
+  entries to `job.timeline`, and `step_facts` uses that direct name
+  before falling back to the positional `job.steps` join. See
+  [docs/events.md](https://jobvm.dev/docs/events#jobtimeline-details).
+- `jobvm insights` CLI command for a short ranked report in text or
+  `--json` (read-only). By default (`--source views`), it reads the
+  BigQuery insights views `daily_rollup` and `regressions` in
+  `PROJECT.<name>_insights` (or `--dataset` / `JOBVM_INSIGHTS_DATASET`)
+  and ranks regressions, flaky jobs, preemptions, failures, unused VMs,
+  OOM kills, infrastructure failures and low cache hit rates. With
+  `--source findings`, it calls the opt-in `GET
+  /console/api/insights/findings` console endpoint. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#jobvm-insights).
+- Opt-in insights findings from `job_facts` and `step_facts` (Terraform
+  `insights_findings`, default `false`). With `insights` and
+  `enable_console`, the controller adds `GET
+  /console/api/insights/findings` (console auth). The endpoint reads
+  scalar columns only from the two BigQuery views and returns a ranked
+  list of findings with minutes and USD saved for VM sizes, cache
+  health, flaky jobs, step regressions and network problems.
+- Opt-in draft pull requests for the optimizer (Terraform
+  `optimizer_pull_requests`, default `false`; needs `enable_console =
+  true`). From an open finding with a `runs-on` label change or from a
+  stored validated proposal, an operator can generate the edit, validate
+  it against the default branch and open a draft pull request on
+  `jobvm-optimizer/<finding-id>` through the console, `POST
+  /console/api/optimize/v1/open_pr` or `jobvm optimize pr ID`. The
+  action uses the GitHub credential of the install (needs `Contents:
+  write` and `Pull requests: write`), never merges or force-pushes,
+  keeps the 5-tool MCP allow-list closed to GitHub writes, checks
+  excluded repositories, `allowed_owners`, workflow paths and a daily
+  limit of 20 pull requests, and writes the event `optimizer.pr`. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#draft-pull-requests).
+- The VM agent start script and the release scripts pass `shellcheck` at
+  the warning level. The agent now logs a line when it cannot change
+  into the runner directory. No other behaviour changes.
+- The CLI reference `docs/cli.md` names the flags `--max` (events,
+  timeline, rightsize, cache report), `--json` (version), `--no-doctor`
+  (logs) and the no-effect flags of `mcp`. A new test fails when the
+  page names a command or flag that the CLI does not have, or leaves a
+  flag out of the row of its command.
+- Each doctor WARN and FAIL now has a `fix` text that names a command, a
+  Terraform variable, a role or a document. About 40 fix texts, such as
+  "check the service logs", now give the exact command. A test in the
+  source tree keeps this true for new checks.
+- The `controller_service_account` output of the Terraform module has a
+  description. A new test fails when a variable or an output of the
+  module has no description, when a variable has no type, or when an
+  output of a generated password is not sensitive.
+- Module tests for the validation of 95 variables: `setup_page`,
+  `runner_scope`, `runner_group_id`, `cache_mode`, `default_isolation`,
+  `strict_egress`, `strict_egress_allow`, `spot_strategy`,
+  `pool_policy`, `optimize_default`, `cpu_auto_max`, `nat_ip_count`,
+  `git_cache_max_mib`, `build_caches`, `sticky_max_saves`, `idle_limit`,
+  `free_runner_stop_after` and `swap_new_runner_delay`. A third file
+  adds 49 more, among them `private_egress`, `http_proxy`,
+  `runner_presets`, `worker_pools`, the hedge and pre-start settings,
+  and the spend limits. A fourth file adds 28 more, among them
+  `kms_key`, the `ebpf_*` and `gateway_ebpf_*` settings, the Docker
+  layer cache days, the serverless backoff and shapes,
+  `registry_mirrors`, `proxy_zones` and `images`. Each variable has
+  accept runs and reject runs in
+  `terraform/tests/variables_validation_*.tftest.hcl`. The tests use
+  mock providers and make no resource.
+- Tests of `jobvm-cache`: the start-up code of `cmd/jobvm-cache` now has
+  tests (flags helpers, metadata attributes, keyless mode, S3 gateway
+  and error paths). The statement coverage of the package rises from
+  17.9% to 68.7%. The behavior does not change.
+- More tests of `jobvm-cache`: table tests for the Cloud Storage client
+  and its token sources (coverage 63.4% to 93.4%), the controller client
+  of keyless mode (66.3% to 95.5%) and the object mode of
+  `jobvm-gocacheprog` (52.4% to 84.6%). The tests use fakes and local
+  HTTP servers only. The behavior does not change.
+- More tests for the log cap processor. They cover the size of spans,
+  metrics and attribute values, and the config checks.
+- The preview AWS doctor reads the age of the oldest SQS task message
+  from CloudWatch (`GetMetricStatistics`,
+  `ApproximateAgeOfOldestMessage`, maximum of the last 5 minutes). A
+  missing datapoint means 0. The check `aws.queues` now warns on an old
+  message. The preview AWS Terraform module has a new output,
+  `doctor_reader_policy_json`. It is an optional read-only IAM policy
+  for the doctor. The module does not create or attach it.
+- The preview AWS doctor transport also reads Service Quotas, the SQS
+  task queue and its dead-letter queue, EventBridge Scheduler schedules
+  and EventBridge rules, all read-only. The checks `pre.aws.vcpu_quota`,
+  `aws.quota`, `aws.queues`, `aws.scheduler` and `aws.events` now run
+  with the build tag `jobvm_awsdoctor`. No AWS check is offline now.
+- The preview AWS doctor transport also reads EC2 (zones, launch
+  templates, runner instances), SSM image parameters with their AMIs,
+  and IAM runner roles, all read-only. The checks `pre.aws.region`,
+  `aws.images`, `aws.runner_role`, `aws.imds` and `aws.vms` now run with
+  the build tag `jobvm_awsdoctor`.
+- Preview AWS doctor transport on the AWS SDK, read-only: STS identity,
+  the S3 state bucket, the controller Lambda and the seal key secret
+  (`aws.seal_key`, without a read of the value). The CLI links it only
+  with the build tag `jobvm_awsdoctor`. Off by default
+  (`JOBVM_AWS_PREVIEW=true`).
+- Preview AWS provider skeleton, off by default
+  (`JOBVM_AWS_PREVIEW=true`). It adds the EC2 `CreateFleet` compute
+  adapter interface, an EC2 sizer for common x64 and arm64 families
+  (without price data yet), a draft Terraform module under
+  `terraform/aws/` (`enable_aws_preview = false`), and preview
+  `pre.aws.*` and `aws.*` checks for `jobvm doctor --provider aws`. The
+  controller has a live EC2 transport on `aws-sdk-go-v2`, tested only
+  with a local test server. No runner AMI is included yet; `jobvm init
+  --provider aws` stays unavailable. The preview also has the pull route
+  `POST /agent/v1/jit` for VMs with no private metadata channel (off
+  unless the AWS provider has a pull URL), an EC2 identity check on the
+  signed instance identity document, and an agent bootstrap script that
+  uses IMDSv2. The preview also keeps the shared controller state in an
+  S3 bucket (`JOBVM_STATE_BUCKET`, conditional writes), reads the
+  pull-mode seal key from a Secrets Manager secret, and reports the EC2
+  spot notice from IMDSv2 on the VM. The Terraform variable
+  `enable_jit_pull` (default `false`) wires the pull-mode settings. The
+  route `POST /agent/v1/facts` (on with the pull URL, same VM identity
+  auth) lets an EC2 VM send its guest facts, for example the spot
+  notice, because EC2 has no guest attributes.
+
+### Changed
+
+- CI workflows: updated pinned GitHub Actions to their newest releases
+  older than 3 days and added missing dependency caches. All 19 actions
+  were already on their newest major; bumped `actions/setup-node` to
+  v7.2.0, `anchore/sbom-action` to v0.24.4 and
+  `sigstore/cosign-installer` to v4.1.4. Added caches in `ci.yml` and
+  `fuzz.yml` for the `cache` module fuzz jobs, the `cache` and `ebpf` Go
+  modules in `cli-release`, the `govulncheck` and `actionlint` binaries,
+  and the Windows template Packer binary and plugin in
+  `supply-chain-lint`. Published release outputs and the uncached
+  release builds did not change.
+
+### Fixed
+
+- Jobs that were queued before the GitHub App was installed on their
+  repository never started. They had no `queued` webhook, so the scan of
+  queued jobs did not read the repository. Now the webhooks
+  `installation` and `installation_repositories` note the listed
+  repositories, and the next janitor run (at most 10 min later) launches
+  their queued jobs that are less than 24 h old. The webhook makes no
+  GitHub call. A webhook with no repository list notes nothing. See
+  `docs/architecture.md`.
+- A launch that waits for a cap (`max_vms`, `max_vcpus`, a fork or
+  license cap) now answers HTTP 429 and logs an INFO line. Before, it
+  answered HTTP 500 and logged an ERROR line, so normal waits showed as
+  errors. Cloud Tasks still retries the launch.
+- A `github_host` value that is an IPv6 address, for example `[::1]`,
+  lost its brackets. The web and API URLs of the host were then wrong.
+  The host name now keeps the brackets. Found by a fuzz test.
+- `jobvm install`: `tofu init` failed when the user had a gcloud login
+  but no Application Default Credentials (ADC). Now, with no ADC and no
+  credential variable, `jobvm install` puts a gcloud access token in
+  `GOOGLE_OAUTH_ACCESS_TOKEN` of the `tofu` or `terraform` child process
+  only. It does not print the token or write it to a file. With no
+  route, it prints the fix `gcloud auth application-default login`.
+- `jobvm install`: a second run after a failed `init` skipped `init`,
+  because the failed `init` left a `.terraform` folder. The plan then
+  failed. Now each run runs `init -input=false` again. It is idempotent.
+- The preflight check `pre.gcp.project` gives WARN when the checks use a
+  gcloud token because ADC is not set up. A manual `terraform` or `tofu`
+  run needs ADC.
+- The view of the real cost per job (`billing_export_table`) can read an
+  export table in another project. One billing account has one export
+  dataset, often in a shared admin project. Set `billing_export_table`
+  to the full name `PROJECT.DATASET.TABLE`. The new variable
+  `billing_export_access = "authorized_view"` makes the view
+  `NAME_billing_export_rows` with only the rows of the install project
+  and adds it to the export dataset as an authorized view. The doctor
+  check `gcp.billing-export` reads that table (env
+  `JOBVM_BILLING_TABLE`). See docs/cost-reporting.md.
+- The view of the real cost per job failed when its source was a view: a
+  view has no `_PARTITIONTIME`. The column `export_partition` is now the
+  day of `export_time` for a source that is not an export table
+  (`billing_export_partition`, default `auto`). An export table keeps
+  `_PARTITIONTIME`, so a query reads only the partitions of its period.
+- The first `terraform apply` with `alerts` in a new Google Cloud
+  project no longer fails with "The following PromQL metric(s) are
+  invalid". Each PromQL alert condition now sets
+  `disable_metric_validation = true`, so Cloud Monitoring accepts a
+  policy on a metric that has no data yet. The queries and the
+  thresholds do not change. An existing install gets an in-place update
+  of its alert policies.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added
@@ -4958,6 +5247,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.1.0]: https://github.com/jobvm/cli/releases/tag/v1.1.0
 [1.0.0]: https://github.com/jobvm/cli/releases/tag/v1.0.0
 [0.1.2]: https://github.com/jobvm/cli/releases/tag/v0.1.2
 [0.1.1]: https://github.com/jobvm/cli/releases/tag/v0.1.1

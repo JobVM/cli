@@ -87,6 +87,7 @@ type HealthOut struct {
 // plugin sends none of them.
 type HealthStep struct {
 	Step string `json:"step"`
+	Name string `json:"name,omitempty"`
 	HealthOut
 	StepFacts
 }
@@ -186,6 +187,8 @@ func ParseHealth(s string, validGroup func(string) bool) (Health, bool) {
 		if len(steps) >= maxHealthSteps || !validStepID(st.Step) {
 			continue
 		}
+		// Name comes only from the opt-in jobvm/stepnames attribute (ApplyStepNames).
+		st.Name = ""
 		st.clean()
 		st.cleanStep()
 		steps = append(steps, st)
@@ -210,6 +213,18 @@ func ParseHealth(s string, validGroup func(string) bool) (Health, bool) {
 // groups when valid is nil).
 func (h *Health) KeepGroups(valid func(string) bool) {
 	h.Groups = slices.DeleteFunc(h.Groups, func(g HealthGroup) bool { return valid == nil || !valid(g.Host) })
+}
+
+// ApplyStepNames sets Name on each step whose Step ID is in names.
+func (h *Health) ApplyStepNames(names map[string]string) {
+	if h == nil || len(names) == 0 {
+		return
+	}
+	for i := range h.Steps {
+		if name := names[h.Steps[i].Step]; name != "" {
+			h.Steps[i].Name = name
+		}
+	}
 }
 
 func pct(a, b uint64) float64 {

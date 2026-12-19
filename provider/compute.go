@@ -9,7 +9,10 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -494,7 +497,7 @@ type StickyStore interface {
 }
 
 // StickyPolicy limits how often sticky disks save (docs/sticky-disks.md,
-// "Save frequency").
+// "Save frequency" and "Repository size limit").
 type StickyPolicy struct {
 	// Gap is the shortest time between the starts of two saves of one
 	// key. 0: no gap.
@@ -502,6 +505,57 @@ type StickyPolicy struct {
 	// MaxInFlight is the largest number of saves of the install in flight
 	// at one time (all keys). 0: no limit. Each key has at most 1.
 	MaxInFlight int
+	// Repo is the repository of the job ("owner/repo"). StickyThrottle
+	// uses it when MaxRepoBytes > 0.
+	Repo string
+	// MaxRepoBytes is the stored size limit of all sticky copies of one
+	// repository in bytes. 0: no limit.
+	MaxRepoBytes int64
+}
+
+// StickyLimits configures the periodic cleanup of sticky disk copies
+// (docs/sticky-disks.md). A zero field turns that rule off.
+type StickyLimits struct {
+	// UnusedAge deletes all copies of a sticky key when no job saved or
+	// restored the key for longer than UnusedAge. 0: off.
+	UnusedAge time.Duration
+	// MaxRepoBytes deletes the oldest ready copies of a repository until
+	// the stored bytes of the repository are at most MaxRepoBytes (and
+	// deletes any ready copy larger than MaxRepoBytes). 0: off.
+	MaxRepoBytes int64
+}
+
+// StickySweepResult counts the copies deleted by StickySweeper.SweepSticky.
+type StickySweepResult struct {
+	// UnusedImages is the number of copies deleted because their key was
+	// unused for longer than StickyLimits.UnusedAge.
+	UnusedImages int
+	// UnusedKeys is the number of unused keys whose copies were deleted.
+	UnusedKeys int
+	// RepoSizeImages is the number of copies deleted to fit
+	// StickyLimits.MaxRepoBytes.
+	RepoSizeImages int
+	// RepoSizeRepos is the number of repositories trimmed to
+	// StickyLimits.MaxRepoBytes.
+	RepoSizeRepos int
+}
+
+// StickySweeper is an optional port of StickyStore: the janitor calls
+// SweepSticky to clean up unused sticky keys and to enforce the
+// per-repository stored size limit.
+type StickySweeper interface {
+	SweepSticky(ctx context.Context, limits StickyLimits) (StickySweepResult, error)
+}
+
+// StickyRepoKey returns the 20-hex-character label value for a repository
+// ("owner/repo", case-insensitive). Empty input returns "".
+func StickyRepoKey(repo string) string {
+	repo = strings.TrimSpace(strings.ToLower(repo))
+	if repo == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(repo))
+	return hex.EncodeToString(h[:10])
 }
 
 // Verdicts of StickyStore.StickyThrottle.
@@ -553,8 +607,9 @@ var ErrStickySource = errors.New("sticky disk source refused")
 // StickySave tells which lineage a sticky disk save writes to, and why.
 // The values go to the snapshot labels for audit.
 type StickySave struct {
-	Key   string // the snapshot key (launcher.StickyKey)
-	Ref   string // the ref scope of the lineage: StickyRefDefault
+	Key   string // the snapshot key (launcher.StickyKey or launcher.StickyRefKey)
+	Repo  string // "owner/repo", for the repository label and size limit
+	Ref   string // the ref scope of the lineage: StickyRefDefault or "refs/heads/BRANCH"
 	Event string // the workflow run event of the job (push, schedule, ...)
 	RunID int64  // the workflow run of the job
 	// Disk is the name of the sticky disk that the save copies. WarmSticky
@@ -563,6 +618,10 @@ type StickySave struct {
 	// Zones are the zones that WarmSticky prepares the copy in: the
 	// zones of the launch plan (Launcher.Cfg.Zones).
 	Zones []string
+	// MaxRepoBytes is the stored size limit of all sticky copies of Repo
+	// in bytes (0: no limit). WarmSticky prunes the oldest copies of Repo
+	// down to this limit after the warm-up.
+	MaxRepoBytes int64
 }
 
 // StickyRefDefault is the ref scope of the default branch lineage.

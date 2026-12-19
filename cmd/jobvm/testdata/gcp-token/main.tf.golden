@@ -61,7 +61,7 @@ module "jobvm" {
   # runner_scope = "auto"
 
   # Public repositories ("owner/name") that may use the runners. Empty means
-  # none. Fork pull requests and pull_request_target runs stay refused.
+  # none. Fork pull requests stay refused (see fork_prs).
   # allowed_public_repos = []
 
   # The runner image (or image family) for x64 VMs. Empty: the public JobVM

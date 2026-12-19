@@ -153,13 +153,21 @@ func (p *Preflight) checkProject(ctx context.Context) provider.Result {
 		return fail("gcloud auth application-default login", "get project %s: %v", p.Project, err)
 	}
 	if pi.LifecycleState != "ACTIVE" {
-		return fail("use an active project", "project %s is %s", p.Project, pi.LifecycleState)
+		return fail("use an active project: gcloud projects describe PROJECT, or restore it with gcloud projects undelete PROJECT", "project %s is %s", p.Project, pi.LifecycleState)
 	}
 	r := pass("%s can read %s (number %s)", who, p.Project, pi.ProjectNumber)
 	if pi.Parent.Type == "" {
 		r.Details = append(r.Details, "no organization: organization policies do not apply")
 	} else {
 		r.Details = append(r.Details, "parent: "+pi.Parent.Type+" "+pi.Parent.ID)
+	}
+	// The checks can use a gcloud token, but terraform and tofu need
+	// Application Default Credentials. jobvm install gives them the
+	// gcloud token. A manual terraform or tofu run fails in init.
+	if h, ok := p.API.(*HTTPAPI); ok && h.Token != "" {
+		r.Status = provider.Warn
+		r.Reason += "; no Application Default Credentials: the checks use a gcloud token. jobvm install gives tofu or terraform a gcloud token, but your own tofu or terraform commands fail in init"
+		r.Fix = "gcloud auth application-default login"
 	}
 	return r
 }

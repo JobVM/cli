@@ -146,10 +146,10 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 		r = fail("gcloud compute instance-groups managed list-instances "+c.proxyName()+"-0 --zone ZONE; read the serial port of the proxy VMs",
 			"no healthy proxy VM: runner VMs have no egress")
 	case healthy < 2:
-		r = warn("wait for autohealing (up to 10 min), or read the serial port of the unhealthy VM",
+		r = warn("wait for autohealing (up to 10 min), or run gcloud compute instances get-serial-port-output VM --zone ZONE --project PROJECT",
 			"%d of %d proxy VMs healthy: egress works, but without a spare", healthy, len(all))
 	case stale > 0:
-		r = warn("read the serial port of the proxy VM; the self test writes guest attribute jobvm/egress",
+		r = warn("run gcloud compute instances get-serial-port-output VM --zone ZONE --project PROJECT; the self test writes guest attribute jobvm/egress",
 			"%d proxy VMs healthy, but %d self tests are not ok or older than %s", healthy, stale, selfTestMaxAge)
 	default:
 		r = pass("%d proxy VMs healthy in load balancer %s; self tests ok", healthy, c.proxyName())

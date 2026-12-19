@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"net/http"
 	"time"
 
@@ -182,6 +183,11 @@ func (c *Checker) Checks() []provider.Check {
 		// (docs/design/launch-async-2026-11.md).
 		cs = append(cs, provider.Check{ID: "gcp.tasks-service", Title: "Tasks service: image, role, invoker IAM check and the task URLs", Run: c.tasksService})
 	}
+	if c.F.Get("JOBVM_CONSOLE_IAP_URL", "") != "" {
+		// Only an install with console_iap_members has this check
+		// (docs/design/doctor.md, "Access with IAP").
+		cs = append(cs, provider.Check{ID: "gcp.console-iap", Title: "Console IAP service: image, role, IAP flag, invoker IAM and IAP members", Run: c.consoleIAP})
+	}
 	if len(c.F.serverlessServices()) > 0 {
 		// Only an install with serverless_mode = "service" has this check
 		// (docs/serverless.md, "Large bursts").
@@ -223,5 +229,5 @@ func apiErr(what string, err error) provider.Result {
 	if IsDenied(err) {
 		return skip("%s: no permission to read (%v)", what, err)
 	}
-	return fail("", "%s: %v", what, err)
+	return fail(docsurl.Links("run gcloud auth application-default login; check the roles of the account (docs/ai/gcp.md); then run jobvm doctor again"), "%s: %v", what, err)
 }

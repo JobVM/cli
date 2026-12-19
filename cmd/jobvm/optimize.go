@@ -27,6 +27,7 @@ import (
 var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--status S] [--all] [--json] [--console-url URL]
        jobvm optimize show ID --project P [--json]
        jobvm optimize accept|dismiss|fixed|reopen ID --project P [--reason TEXT]
+       jobvm optimize pr ID --project P [--proposal PID] [--path .github/workflows/NAME.yml] [--json]
 
   The optimizer findings (docs/optimize.md): deterministic rules over the
   job data of the install (right-sizing, cache health, duration
@@ -38,11 +39,12 @@ var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--n
   enable_console = true. On GCP, the CLI reads the console URL from the
   Cloud Run service and the console token from Secret Manager
   (secret NAME-console-token) with your Google credentials. Or set
-  --console-url and JOBVM_CONSOLE_TOKEN. JobVM changes no workflow and
-  no setting: you make the change.
+  --console-url and JOBVM_CONSOLE_TOKEN. By default JobVM changes no
+  workflow and no setting: "pr" opens a draft pull request only when the
+  controller has optimizer_pull_requests = true.
 `)
 
-var mcpUsage = docsurl.Links(`usage: jobvm mcp --project P [--name jobvm] [--scope read|propose] [--exclude owner/name,...] [--audit FILE] [--console-url URL]
+var mcpUsage = docsurl.Links(`usage: jobvm mcp --project P [--name jobvm] [--scope read|propose] [--exclude owner/name,...] [--audit FILE] [--console-url URL] [--extensions]
        jobvm mcp --print-schema
 
   The optimizer tool API as an MCP server on stdio (docs/optimize.md):
@@ -53,6 +55,12 @@ var mcpUsage = docsurl.Links(`usage: jobvm mcp --project P [--name jobvm] [--sco
   patch and stores it for a person to review; no tool writes to GitHub.
   Each tool call writes the audit event optimizer.tool_call as a JSON line
   to --audit (default: stderr).
+
+  --extensions (preview, off by default) adds the install skill (MCP
+  Skills extension: skills/list, skills/get, resources, and the tools
+  list_skills and get_skill) and the read-only tool doctor. A client that
+  declares the MCP Tasks extension gets a task for doctor. Without the
+  flag, the server is as before.
 `)
 
 // mcpStdin is the input of jobvm mcp. Tests replace it.
@@ -95,11 +103,11 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 			id, args = args[0], args[1:]
 		}
 	}
-	if verb != "list" && verb != "show" && statusVerbs[verb] == "" {
+	if verb != "list" && verb != "show" && verb != "pr" && statusVerbs[verb] == "" {
 		fmt.Fprint(out, optimizeUsage)
 		return 2, fmt.Errorf("optimize: unknown command %q", verb)
 	}
-	if id != "" && !optimizewire.ValidID(id) {
+	if id != "" && (!optimizewire.ValidID(id) || (verb == "pr" && !strings.HasPrefix(id, "f-"))) {
 		return 2, fmt.Errorf("optimize: %q is not a finding ID (f- and 12 hex characters)", id)
 	}
 	fs := flag.NewFlagSet("optimize", flag.ContinueOnError)
@@ -112,9 +120,14 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	all := fs.Bool("all", false, "also the findings that the last run did not find (gone)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	reason := fs.String("reason", "", "the reason of a status change (stays in the findings store)")
+	proposalID := fs.String("proposal", "", "the stored proposal ID (p-...) to open as a draft PR")
+	wfPath := fs.String("path", "", "the workflow file path (.github/workflows/NAME.yml) when generating a runs-on PR")
 	consoleURL := fs.String("console-url", "", "the controller URL (default: JOBVM_CONSOLE_URL, or the Cloud Run service URL)")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
+	}
+	if *proposalID != "" && (!optimizewire.ValidID(*proposalID) || !strings.HasPrefix(*proposalID, "p-")) {
+		return 2, fmt.Errorf("--proposal: %q is not a proposal ID (p- and 12 hex characters)", *proposalID)
 	}
 	if *status != "" && !slices.Contains(optimizewire.Statuses, *status) {
 		return 2, fmt.Errorf("--status: want one of %s", strings.Join(optimizewire.Statuses, ", "))
@@ -148,6 +161,37 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 		}
 		printFinding(out, &d.Record, d.Proposals)
 		return 0, nil
+	case "pr":
+		res, err := a.OpenPR(ctx, id, *proposalID, *wfPath)
+		if err != nil {
+			return 1, err
+		}
+		if *asJSON {
+			if res.Result == "rejected" {
+				_ = writeIndented(out, res)
+				return 1, fmt.Errorf("optimize pr: proposal rejected (%s)", strings.Join(res.FailedChecks, ", "))
+			}
+			return 0, writeIndented(out, res)
+		}
+		switch res.Result {
+		case "opened":
+			if res.PullRequest == nil {
+				return 1, errors.New("optimize pr: missing pull request in answer")
+			}
+			fmt.Fprintf(out, "%s: opened draft PR #%d (proposal %s, branch %s): %s\n",
+				res.FindingID, res.PullRequest.Number, res.ProposalID, res.PullRequest.Branch, res.PullRequest.URL)
+			return 0, nil
+		case "already_open":
+			if res.PullRequest == nil {
+				return 1, errors.New("optimize pr: missing pull request in answer")
+			}
+			fmt.Fprintf(out, "%s: draft PR #%d is already open (branch %s): %s\n",
+				res.FindingID, res.PullRequest.Number, res.PullRequest.Branch, res.PullRequest.URL)
+			return 0, nil
+		case "rejected":
+			return 1, fmt.Errorf("optimize pr: proposal rejected (%s)", strings.Join(res.FailedChecks, ", "))
+		}
+		return 1, fmt.Errorf("optimize pr: unexpected result %q", res.Result)
 	case "list":
 	default:
 		r, err := a.SetStatus(ctx, id, statusVerbs[verb], *reason)
@@ -276,6 +320,9 @@ func printFinding(out io.Writer, r *optimizewire.Record, ps []optimizewire.Propo
 		for _, e := range p.Patch.Edits {
 			fmt.Fprintf(out, "  %s %s: %q -> %q\n", p.Patch.Path, e.YAMLPath, e.Old, e.New)
 		}
+		if pr := p.PullRequest; pr != nil {
+			fmt.Fprintf(out, "  PR #%d (draft=%v, %s -> %s): %s\n", pr.Number, pr.Draft, pr.Branch, pr.Base, pr.URL)
+		}
 	}
 }
 
@@ -290,6 +337,10 @@ type mcpGuard struct {
 	Exclude []string
 	Caller  string
 	Emit    func(ctx context.Context, ev events.Event)
+	// Ext holds the tools of --extensions (skills, doctor). Nil: none.
+	// They are read only, so every scope may call them. They pass the
+	// same allow-list, exclude and audit as the optimizer tools.
+	Ext *mcpExt
 }
 
 func toolErr(code, format string, a ...any) *optimizewire.ToolError {
@@ -325,10 +376,15 @@ func (g *mcpGuard) Call(ctx context.Context, tool string, args json.RawMessage) 
 				"tool": toolName(tool), "face": "mcp", "caller": g.Caller, "args_sha256": hex.EncodeToString(sum[:8]), "result_bytes": len(env)}})
 		}
 	}()
-	if !slices.ContainsFunc(optimizewire.Tools(), func(t optimizewire.ToolSpec) bool { return t.Name == tool }) {
+	if g.Ext != nil && g.Ext.has(tool) {
+		return g.Ext.call(ctx, tool, args)
+	}
+	tools := optimizewire.Tools()
+	ti := slices.IndexFunc(tools, func(t optimizewire.ToolSpec) bool { return t.Name == tool })
+	if ti < 0 {
 		return nil, toolErr("unknown_tool", "no tool %q", toolName(tool))
 	}
-	if tool == "propose_change" && g.Scope != optimizewire.ScopePropose {
+	if !tools[ti].ReadOnly && g.Scope != optimizewire.ScopePropose {
 		return nil, toolErr("denied", "the scope %q cannot propose; it needs %q", g.Scope, optimizewire.ScopePropose)
 	}
 	if len(strings.TrimSpace(string(args))) == 0 || strings.TrimSpace(string(args)) == "null" {
@@ -403,6 +459,7 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	audit := fs.String("audit", "", "a file for the audit events (JSON lines); default: stderr")
 	since, _ := bindOld(fs)
 	schema := fs.Bool("print-schema", false, "print the tool list and exit")
+	extensions := fs.Bool("extensions", false, "also serve the skills and the doctor (MCP Skills and Tasks extensions, preview)")
 	consoleURL := fs.String("console-url", "", "the controller URL (default: JOBVM_CONSOLE_URL, or the Cloud Run service URL)")
 	if err := fs.Parse(args); err != nil {
 		return 2, err
@@ -447,5 +504,13 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	g := &mcpGuard{API: a, Scope: *scope, Exclude: ex, Caller: caller, Emit: em.Emit}
 	s := &mcpServer{Call: g.Call, Version: versionString()}
+	if *extensions {
+		sk, err := loadSkills(skillsFS)
+		if err != nil {
+			return 1, err
+		}
+		g.Ext = &mcpExt{Skills: sk, Doctor: doctorViaCLI(c, ex)}
+		s.Ext = g.Ext
+	}
 	return 0, s.Serve(ctx, mcpStdin, out)
 }

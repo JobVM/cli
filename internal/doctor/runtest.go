@@ -6,6 +6,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,7 +74,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 		return skip("no GitHub token (GITHUB_TOKEN or gh auth login)")
 	}
 	if t.Workflow == "" {
-		return fail("give --workflow FILE, for example --workflow smoke.yml", "no workflow to dispatch")
+		return fail("run jobvm doctor --stage first-job --workflow FILE, for example --workflow smoke.yml", "no workflow to dispatch")
 	}
 	poll := t.Poll
 	if poll <= 0 {
@@ -89,7 +90,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			DefaultBranch string `json:"default_branch"`
 		}
 		if _, err := t.GH.Get(ctx, t.Token, "/repos/"+t.Repo, &repo); err != nil {
-			return fail("check the repository name and the token scope", "read %s: %v", t.Repo, err)
+			return fail("check the repository name; run jobvm doctor --stage github for the token scope", "read %s: %v", t.Repo, err)
 		}
 		ref = repo.DefaultBranch
 	}
@@ -107,7 +108,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 		}
 		path := "/repos/" + t.Repo + "/actions/workflows/" + wf + "/runs?event=workflow_dispatch&per_page=10"
 		if _, err := t.GH.Get(ctx, t.Token, path, &out); err != nil {
-			return fail("", "list runs: %v", err)
+			return fail("check the token with jobvm doctor --stage github, then run the test again", "list runs: %v", err)
 		}
 		for i := range out.Runs {
 			if !out.Runs[i].CreatedAt.Before(start) {
@@ -123,7 +124,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			return fail("check the Actions tab of "+t.Repo, "no run appeared in %s", Short(timeout))
 		}
 		if err := t.sleep(ctx, poll); err != nil {
-			return fail("", "wait for the run: %v", err)
+			return fail("run jobvm doctor --stage first-job again", "wait for the run: %v", err)
 		}
 	}
 	for {
@@ -131,7 +132,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			Jobs []Job `json:"jobs"`
 		}
 		if _, err := t.GH.Get(ctx, t.Token, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", t.Repo, run.ID), &out); err != nil {
-			return fail("", "list jobs of run %d: %v", run.ID, err)
+			return fail("check the token with jobvm doctor --stage github, then run the test again", "list jobs of run %d: %v", run.ID, err)
 		}
 		var mine []Job
 		for _, j := range out.Jobs {
@@ -146,7 +147,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			}
 		}
 		if len(out.Jobs) > 0 && len(mine) == 0 {
-			return fail("use runs-on: jobvm/... in the workflow", "run %d has no jobvm job", run.ID)
+			return fail(docsurl.Links("set runs-on: jobvm/... in the workflow file (docs/ai/README.md)"), "run %d has no jobvm job", run.ID)
 		}
 		if len(mine) > 0 && waiting == 0 {
 			r := pass("run %d: %d jobvm jobs started", run.ID, len(mine))
@@ -174,7 +175,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			return r
 		}
 		if err := t.sleep(ctx, poll); err != nil {
-			return fail("", "wait for the jobs: %v", err)
+			return fail("run jobvm doctor --stage first-job again", "wait for the jobs: %v", err)
 		}
 	}
 }

@@ -21,7 +21,9 @@ const testCatalog = `{
   "presets": {
     "4cpu-x64": {"labels": "cpu=4/ram=16/family=n2d/image=ubuntu", "locked": ["family"]},
     "big":      {"labels": "type=c3d-standard-30/disk=200", "locked": ["*"]},
-    "small":    {"labels": "cpu=2", "pool": {"size": 1}}
+    "small":    {"labels": "cpu=2", "pool": {"size": 1}},
+    "sticky":   {"labels": "cpu=2/sticky=deps"},
+    "sticky-a": {"labels": "cpu=2/sticky=deps/sticky-save=always", "locked": ["sticky"]}
   },
   "fleets": {
     "linux-small": {
@@ -80,6 +82,12 @@ func TestResolve(t *testing.T) {
 			s.SpotStrategy = labels.StrategyOnDemand
 		}, ""},
 		{"empty fleet", []string{"jobvm/fleet=plain"}, "x/y", func(s *labels.Spec) { s.Fleet = "plain" }, ""},
+		{"sticky preset with sticky-save=always", []string{"jobvm/runner=sticky/sticky-save=always"}, "x/y", func(s *labels.Spec) {
+			s.Runner, s.Sticky, s.StickyGB, s.StickySave = "sticky", "deps", labels.DefaultStickyGB, labels.StickySaveAlways
+		}, ""},
+		{"sticky-save=always preset overridden to success", []string{"jobvm/runner=sticky-a/sticky-save=success"}, "x/y", func(s *labels.Spec) {
+			s.Runner, s.Sticky, s.StickyGB = "sticky-a", "deps", labels.DefaultStickyGB
+		}, ""},
 		// env= is not an override: the pool stays.
 		{"fleet with env", []string{"jobvm/fleet=linux-small/env=production"}, "acme/web", func(s *labels.Spec) {
 			s.CPU, s.RAMGB, s.Family, s.Image, s.Runner, s.Fleet, s.Spot, s.Env = 4, 16, "n2d", img, "4cpu-x64", "linux-small", false, "production"
@@ -137,6 +145,7 @@ func TestResolveErrors(t *testing.T) {
 		{[]string{"jobvm/fleet=plain/runner=small"}, "a/b", "not both"},
 		{[]string{"jobvm/runner=Bad!Name"}, "a/b", "must match"},
 		{[]string{"jobvm/fleet=bad_name"}, "a/b", "must match"},
+		{[]string{"jobvm/runner=4cpu-x64/sticky-save=always"}, "a/b", "sticky-save=always needs sticky=NAME"},
 	}
 	for _, tc := range tests {
 		_, err := c.Resolve(tc.labels, tc.repo)
@@ -158,6 +167,7 @@ func TestParseErrors(t *testing.T) {
 		`{"presets": {"x": {"labels": "family=zz9"}}}`:                            "unknown family",
 		`{"presets": {"x": {"labels": "fleet=y"}}}`:                               "cannot refer",
 		`{"presets": {"x": {"labels": "cpu=2", "locked": ["colour"]}}}`:           "not a label key",
+		`{"presets": {"x": {"labels": "cpu=2/sticky-save=always"}}}`:              "sticky-save=always needs sticky=NAME",
 		`{"fleets": {"f": {"runner": "none"}}}`:                                   "unknown preset",
 		`{"fleets": {"f": {"scale_set": true}}}`:                                  "needs scale_set_url",
 		`{"fleets": {"f": {"max_vms": 1, "pool": {"size": 2}}}}`:                  "above max_vms",

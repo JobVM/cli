@@ -91,15 +91,16 @@ type Spec struct {
 	Isolation   string // "standard" or "strict"; empty means the install default
 
 	// Runner capabilities (see README "Capabilities").
-	SSH      bool   // open SSH through IAP for this VM (network tag jobvm-ssh)
-	Extras   Extras // extras=a+b+c
-	GPU      string // accelerator kind: l4, t4, a100, a100-80gb, h100; empty means none
-	GPUCount int    // number of GPUs; 0 when GPU is empty
-	Sticky   string // sticky disk name; empty means none
-	StickyGB int    // sticky disk size in GB
-	Retry    string // "when-interrupted" (re-run after a spot preemption) or "false"
-	Region   string // region from the controller region list; empty means the default region
-	Env      string // controller environment; empty means the default environment
+	SSH        bool   // open SSH through IAP for this VM (network tag jobvm-ssh)
+	Extras     Extras // extras=a+b+c
+	GPU        string // accelerator kind: l4, t4, a100, a100-80gb, h100; empty means none
+	GPUCount   int    // number of GPUs; 0 when GPU is empty
+	Sticky     string // sticky disk name; empty means none
+	StickyGB   int    // sticky disk size in GB
+	StickySave string // StickySaveAlways ("always"); empty means save on success only
+	Retry      string // "when-interrupted" (re-run after a spot preemption) or "false"
+	Region     string // region from the controller region list; empty means the default region
+	Env        string // controller environment; empty means the default environment
 	// DebugMinutes is the pause on failure (label key debug=,
 	// docs/debug.md): after a failed job, the VM stays for this many
 	// minutes for SSH. 0: no pause. The launcher applies it only when the
@@ -203,6 +204,12 @@ const (
 
 // DefaultStickyGB is the sticky disk size when the label gives none.
 const DefaultStickyGB = 50
+
+// Values of the sticky-save= label key (docs/sticky-disks.md).
+const (
+	StickySaveSuccess = "success" // default: save after a successful job only (Spec.StickySave == "")
+	StickySaveAlways  = "always"  // save after a failed job too
+)
 
 // Defaults returns the spec for a bare "jobvm" label.
 func Defaults() Spec {
@@ -440,6 +447,8 @@ func (s *Spec) set(k, v string) error {
 		s.GPU, s.GPUCount, err = parseGPU(v)
 	case "sticky":
 		s.Sticky, s.StickyGB, err = parseSticky(v)
+	case "sticky-save":
+		s.StickySave, err = parseStickySave(v)
 	case "retry":
 		switch strings.ToLower(v) {
 		case RetryWhenInterrupted, "true", "yes", "on":
@@ -497,7 +506,7 @@ func (s Spec) Validate() error {
 	if a := image.RunsOnArch(s.Image); a != "" && a != s.Arch {
 		return fmt.Errorf("labels: image %s is for arch %s, but the job asks for arch=%s", s.Image, a, s.Arch)
 	}
-	if s.Region != "" && s.Zone != "" && !strings.HasPrefix(s.Zone, s.Region+"-") {
+	if s.Region != "" && s.Zone != "" && !ZoneInRegion(s.Zone, s.Region) {
 		return fmt.Errorf("labels: zone %s is not in region %s", s.Zone, s.Region)
 	}
 	if err := s.validateWindows(); err != nil {
@@ -508,6 +517,9 @@ func (s Spec) Validate() error {
 	}
 	if err := s.validateSMT(); err != nil {
 		return err
+	}
+	if s.StickySave == StickySaveAlways && s.Sticky == "" && s.Runner == "" && s.Fleet == "" {
+		return errors.New("labels: sticky-save=always needs sticky=NAME")
 	}
 	if s.MachineType != "" {
 		if s.CPUAuto {
@@ -554,7 +566,7 @@ func (s Spec) validateWindows() error {
 	for _, x := range []struct {
 		on   bool
 		name string
-	}{{s.Sticky != "", "sticky="}, {s.Extras.Tmpfs, "extras=tmpfs"}, {s.Extras.LocalSSD, "extras=local-ssd"},
+	}{{s.Sticky != "", "sticky="}, {s.StickySave != "", "sticky-save="}, {s.Extras.Tmpfs, "extras=tmpfs"}, {s.Extras.LocalSSD, "extras=local-ssd"},
 		{s.DiskClass == DiskFast, "disk=fast"},
 		{s.Extras.EBPF, "extras=ebpf"}, {s.Extras.DockerCache, "extras=docker-cache"}, {s.GPU != "", "gpu="},
 		{s.DebugMinutes > 0, "debug="}} {
@@ -778,6 +790,7 @@ func (s Spec) validateServerless() error {
 		{s.GPU != "", "gpu="},
 		{s.RAMAuto, "ram=auto"},
 		{s.Sticky != "", "sticky="},
+		{s.StickySave != "", "sticky-save="},
 		{s.SSH, "ssh="},
 		{s.DebugMinutes > 0, "debug="},
 		{s.Private, "private="},
@@ -1084,6 +1097,18 @@ func parseSticky(v string) (string, int, error) {
 		}
 	}
 	return name, gb, nil
+}
+
+// parseStickySave reads "success" (or "on-success") or "always". The
+// default ("success") returns "", so Spec keeps its zero value.
+func parseStickySave(v string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case StickySaveSuccess, "on-success":
+		return "", nil
+	case StickySaveAlways:
+		return StickySaveAlways, nil
+	}
+	return "", fmt.Errorf("labels: sticky-save must be %s or %s, got %q", StickySaveSuccess, StickySaveAlways, v)
 }
 
 func parseName(k, v string, maxLen int) (string, error) {

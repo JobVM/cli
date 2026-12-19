@@ -53,6 +53,7 @@ func TestParseWindowsErrors(t *testing.T) {
 		{[]string{"jobvm/image=windows25-base-x64/os=linux"}, "image windows25-base-x64 is for os windows, but the job asks for os=linux"},
 		{[]string{"jobvm/os=windows/image=ubuntu24-full-x64"}, "image ubuntu24-full-x64 is for os linux, but the job asks for os=windows"},
 		{[]string{"jobvm/os=windows/sticky=deps"}, "os=windows does not support sticky= yet"},
+		{[]string{"jobvm/os=windows/sticky-save=always"}, "os=windows does not support sticky-save= yet"},
 		{[]string{"jobvm/os=windows/extras=tmpfs"}, "os=windows does not support extras=tmpfs yet"},
 		{[]string{"jobvm/os=windows/gpu=l4"}, "os=windows does not support gpu= yet"},
 	}

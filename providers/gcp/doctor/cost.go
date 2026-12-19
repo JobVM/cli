@@ -323,6 +323,12 @@ func (c *Checker) billingExport(ctx context.Context) provider.Result {
 	if p, d, ok := strings.Cut(ds, "."); ok {
 		project, dataset = p, d
 	}
+	// billing_export_table can name a table in another dataset, often of
+	// a shared admin project (env JOBVM_BILLING_TABLE, project.dataset.table).
+	if full := c.F.Get("JOBVM_BILLING_TABLE", ""); tableRe.MatchString(full) &&
+		!strings.HasPrefix(full, project+"."+dataset+".") {
+		return c.billingExportTable(ctx, full)
+	}
 	base := bigqueryAPI + "projects/" + url.PathEscape(project) + "/datasets/" + url.PathEscape(dataset)
 	var meta struct {
 		Location string `json:"location"`
@@ -365,6 +371,40 @@ func (c *Checker) billingExport(ctx context.Context) provider.Result {
 	}
 	if meta.Location != "" {
 		r.Details = append(r.Details, "dataset location "+meta.Location)
+	}
+	return r
+}
+
+// billingExportTable checks an export table in another dataset
+// (Terraform billing_export_table = PROJECT.DATASET.TABLE). The caller
+// of the doctor can have no read access to that dataset: with
+// billing_export_access = authorized_view, only the view needs it.
+func (c *Checker) billingExportTable(ctx context.Context, full string) provider.Result {
+	i := strings.LastIndex(full, ".")
+	j := strings.LastIndex(full[:i], ".")
+	project, dataset, table := full[:j], full[j+1:i], full[i+1:]
+	var meta struct {
+		Type     string `json:"type"`
+		Location string `json:"location"`
+	}
+	u := bigqueryAPI + "projects/" + url.PathEscape(project) + "/datasets/" + url.PathEscape(dataset) + "/tables/" + url.PathEscape(table)
+	if err := c.API.Get(ctx, u, &meta); err != nil {
+		if IsNotFound(err) {
+			return fail("set billing_export_table to the table of the export (PROJECT.DATASET.TABLE), then terraform apply", "billing export table %s not found", full)
+		}
+		if IsDenied(err) {
+			r := pass("billing export table %s (in another project; Terraform billing_export_table)", full)
+			r.Details = append(r.Details, "no read access to the table for this caller; the check did not read it")
+			return r
+		}
+		return apiErr("get table", err)
+	}
+	r := pass("billing export table %s (in another project; Terraform billing_export_table)", full)
+	if meta.Type != "" {
+		r.Details = append(r.Details, "table type "+meta.Type)
+	}
+	if meta.Location != "" {
+		r.Details = append(r.Details, "location "+meta.Location+"; billing_export_location must be the same location")
 	}
 	return r
 }

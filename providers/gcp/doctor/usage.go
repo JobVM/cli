@@ -10,6 +10,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"strconv"
 
 	"github.com/jobvm/cli/internal/usage"
@@ -64,7 +65,7 @@ func (c *Checker) jobUsage(ctx context.Context) provider.Result {
 		res.Details = details
 		return res
 	case r.Level == usage.LevelWarning:
-		res := warn("jobs still run; plan a larger tier if the count keeps growing",
+		res := warn(docsurl.Links("jobs still run; plan a larger tier if the count keeps growing (docs/license.md)"),
 			"%s; 80%% of the limit is reached", r.Summary())
 		res.Details = details
 		return res

@@ -141,3 +141,21 @@ func TestClientGHES(t *testing.T) {
 		t.Errorf("calls %v", calls)
 	}
 }
+
+// An IPv6 literal keeps its brackets in the host name, so the web URL
+// parses again. Found by FuzzParseHost.
+func TestParseHostIPv6Brackets(t *testing.T) {
+	for _, in := range []string{"[::]", "https://[2001:db8::1]", "https://[2001:db8::1]:443", "https://[2001:db8::1]:8443"} {
+		h, err := ParseHost(in)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		h2, err := ParseHost(h.Web())
+		if err != nil || h2.Name() != h.Name() {
+			t.Fatalf("%q: name %q, web %q does not parse back: %v", in, h.Name(), h.Web(), err)
+		}
+	}
+	if h, _ := ParseHost("[::]"); h.Name() != "[::]" {
+		t.Fatalf("name %q", h.Name())
+	}
+}

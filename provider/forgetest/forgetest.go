@@ -64,6 +64,9 @@ func Run(t *testing.T, h Harness) {
 	}
 	t.Run("webhook", func(t *testing.T) { webhook(t, h) })
 	t.Run("credential", func(t *testing.T) { credential(t, h) })
+	if pf, ok := h.Forge.(provider.PoolForge); ok {
+		t.Run("pool", func(t *testing.T) { poolMetadata(t, h, pf) })
+	}
 }
 
 func webhook(t *testing.T, h Harness) {
@@ -148,6 +151,29 @@ func credential(t *testing.T, h Harness) {
 		t.Error("AgentConfig: no metadata value gives the secret to the agent")
 	}
 
+	// Runner finds a registration by name. A name that the forge never had
+	// gives nil and no error.
+	if h.Registered != nil && h.Registered(r.Name) {
+		if got, err := f.Runner(ctx, r.Target, r.Name); err != nil || got == nil || got.Name != r.Name || got.ID == 0 {
+			t.Errorf("Runner(%q) of a registered runner: %+v, %v", r.Name, got, err)
+		}
+	}
+	if got, err := f.Runner(ctx, r.Target, r.Name+"-missing"); err != nil || got != nil {
+		t.Errorf("Runner of a missing name: %+v, %v; want nil and no error", got, err)
+	}
+
+	// Cleanup of a warm pool VM name that differs from r.Name leaves the
+	// runner registration alone (a ScopeLabelSet runner is shared across VMs).
+	const poolVM = "jobvm-p-pool-010203"
+	if r.Name != poolVM {
+		if err := f.Cleanup(ctx, r.Target, poolVM); err != nil {
+			t.Errorf("Cleanup of a pool VM name: %v", err)
+		}
+		if h.Registered != nil && !h.Registered(r.Name) {
+			t.Errorf("runner %q disappeared after Cleanup(%q)", r.Name, poolVM)
+		}
+	}
+
 	// Cleanup removes the runner. A second Cleanup, and a Cleanup of a
 	// name that the forge never had, are not errors.
 	for i := range 2 {
@@ -158,7 +184,55 @@ func credential(t *testing.T, h Harness) {
 	if h.Registered != nil && h.Registered(r.Name) {
 		t.Errorf("runner %q is still on the forge after Cleanup", r.Name)
 	}
+	if got, err := f.Runner(ctx, r.Target, r.Name); err != nil || got != nil {
+		t.Errorf("Runner after Cleanup: %+v, %v; want nil and no error", got, err)
+	}
 	if err := f.Cleanup(ctx, r.Target, r.Name+"-missing"); err != nil {
 		t.Errorf("Cleanup of a missing runner: %v", err)
+	}
+}
+
+func poolMetadata(t *testing.T, h Harness, pf provider.PoolForge) {
+	base := map[string]string{
+		"startup-script":           "#!/bin/bash",
+		"jobvm-agent-gz":           "H4sIAAAA",
+		"jobvm-pool":               "fleet-small",
+		"jobvm-http-proxy":         "http://10.0.0.1:3128",
+		"jobvm-disk":               "hyperdisk-balanced",
+		"jobvm-isolation":          "standard",
+		"jobvm-jit-config":         "secret-jit",
+		"jobvm-runner-token":       "secret-token",
+		"jobvm-runner-token-fetch": "secret-nonce",
+		"jobvm-cache-bucket":       "gh-cache",
+		"jobvm-docker-cache":       "true",
+		"jobvm-labels":             "jobvm/cpu=2",
+	}
+	md := pf.PoolMetadata(base)
+	for _, k := range []string{"startup-script", "jobvm-agent-gz", "jobvm-pool", "jobvm-http-proxy", "jobvm-disk"} {
+		if md[k] != base[k] {
+			t.Errorf("PoolMetadata: %s = %q, want %q", k, md[k], base[k])
+		}
+	}
+	for _, k := range []string{"jobvm-jit-config", "jobvm-runner-token", "jobvm-runner-token-fetch",
+		"jobvm-cache-bucket", "jobvm-docker-cache", "jobvm-labels"} {
+		if v, ok := md[k]; ok {
+			t.Errorf("PoolMetadata: %s = %q, want absent", k, v)
+		}
+	}
+	for k, v := range md {
+		if _, existed := base[k]; !existed && !strings.HasPrefix(k, MetadataPrefix) {
+			t.Errorf("PoolMetadata: added key %q has no prefix %q", k, MetadataPrefix)
+		}
+		for _, secret := range []string{"secret-jit", "secret-token", "secret-nonce"} {
+			if strings.Contains(v, secret) {
+				t.Errorf("PoolMetadata: %s contains a secret", k)
+			}
+		}
+	}
+	if h.Scope == provider.ScopeLabelSet && md["jobvm-isolation"] != "strict" {
+		t.Errorf("PoolMetadata: jobvm-isolation = %q, want strict for labelset scope", md["jobvm-isolation"])
+	}
+	if base["jobvm-isolation"] != "standard" || base["jobvm-jit-config"] != "secret-jit" {
+		t.Error("PoolMetadata changed the base map")
 	}
 }

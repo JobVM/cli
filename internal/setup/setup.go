@@ -95,8 +95,12 @@ const ReopenHelp = `To open it again: set setup_page = "on" in the jobvm module 
 // Handler serves /setup, /setup/session and /setup/callback.
 type Handler struct {
 	Token      string // the setup token; empty disables the setup pages
-	ServiceURL string // https://... of this controller
-	AppName    string // GitHub App name; must be unique on GitHub
+	ServiceURL string // https://... of the webhook controller
+	// CallbackURL is the base URL of /setup/callback when the manifest
+	// form starts on another origin (the IAP console service,
+	// JOBVM_ROLE=console). Empty: ServiceURL.
+	CallbackURL string
+	AppName     string // GitHub App name; must be unique on GitHub
 	// Where tells where the runner VMs run, for the App description.
 	// Empty: WhereGCP.
 	Where      string
@@ -130,6 +134,9 @@ type Handler struct {
 	Expires time.Time
 	// Perms selects the App permissions (runner scope).
 	Perms PermOptions
+	// PushEvent adds "push" to default_events when contents: read is
+	// selected (cache_prewarm).
+	PushEvent bool
 	// OwnerType returns "Organization" or "User" for an account. Nil: an
 	// anonymous GET /users/NAME on the GitHub API.
 	OwnerType func(ctx context.Context, owner string) (string, error)
@@ -250,7 +257,7 @@ func (h *Handler) off() string {
 	case h.expired():
 		return "The setup token expired at " + h.Expires.UTC().Format(time.RFC3339) + "."
 	case h.Page != PageOn && h.Configured != nil && h.Configured():
-		return "The setup page is off: a GitHub App exists already."
+		return "JobVM has a GitHub App, so the setup page is off. To run jobs of more repositories, install the App on them in GitHub (the settings of the account, Applications)."
 	}
 	return ""
 }
@@ -360,12 +367,20 @@ func (h *Handler) appDescription(n int, perms PermOptions) string {
 // two times. The permissions come from AppPermissions (permissions.go).
 func (h *Handler) manifestFor(n int, perms PermOptions) map[string]any {
 	base := strings.TrimRight(h.ServiceURL, "/")
+	cb := strings.TrimRight(h.CallbackURL, "/")
+	if cb == "" {
+		cb = base
+	}
+	events := []string{"workflow_job", "workflow_run"}
+	if h.PushEvent && !perms.NoRepoFiles {
+		events = append(events, "push")
+	}
 	return map[string]any{
 		"name":         h.appName(n),
 		"url":          AppHomepage,
 		"description":  h.appDescription(n, perms),
 		"public":       false,
-		"redirect_url": base + "/setup/callback",
+		"redirect_url": cb + "/setup/callback",
 		"hook_attributes": map[string]any{
 			"url":    base + "/webhook",
 			"active": n <= 1,
@@ -374,7 +389,7 @@ func (h *Handler) manifestFor(n int, perms PermOptions) map[string]any {
 		// server/runs.go). The "Actions" permission (read or write)
 		// covers it. GitHub does not add an event to an App that exists:
 		// an older App needs it by hand (docs/github-apps.md).
-		"default_events":      []string{"workflow_job", "workflow_run"},
+		"default_events":      events,
 		"default_permissions": perms.ManifestPermissions(),
 	}
 }
@@ -385,6 +400,7 @@ const styleText = pagestyle.Base + `h1{margin-top:1rem}
 .steps li{margin:.6rem 0}.choices{list-style:none;padding:0}.choices a{display:flex;align-items:center;min-height:var(--target);padding:.6rem .8rem;margin:.4rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);font-weight:600}
 form p{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}form label{flex:1 1 14rem}form label input{margin-top:.25rem}
 .perms td:first-child{white-space:nowrap}
+pre{overflow-x:auto;white-space:pre-wrap;word-break:break-all;background:#8882;padding:.6rem .8rem;border-radius:6px;margin:.5rem 0}pre code{background:none;padding:0}
 @media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--line)}.perms td{display:block;border:0;padding:.1rem 0}.perms td:first-child{white-space:normal}
 form button,a.button{width:100%}}
 `
@@ -432,6 +448,11 @@ var page = template.Must(template.New("p").Parse(`<!doctype html>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Warn}}<p class="warn">{{.Warn}}</p>{{end}}
 {{if .Help}}<p>{{.Help}}</p>{{end}}
+{{if .Reopen}}<h2>Open the setup page again</h2>
+<p>You need this only to add another GitHub App.</p>
+<ol class="steps"><li>In the <code>jobvm</code> module block, set <code>setup_page = "on"</code>.</li>
+<li>Make a new setup token. It is valid for 24 h:<pre><code>tofu apply -replace='module.jobvm.random_password.setup_token[0]'</code></pre>With Terraform, write <code>terraform</code> in place of <code>tofu</code>.</li>
+<li>Open the new setup URL:<pre><code>tofu output -raw setup_url</code></pre></li></ol>{{end}}
 {{if .DeleteLink}}<ol><li>Open <a href="{{.DeleteLink}}">{{.DeleteLink}}</a> and click "Delete GitHub App".</li>
 <li>Sign in to GitHub as an owner of the correct organization.</li>
 <li><a href="/setup">Start again</a>.</li></ol>{{end}}
@@ -494,19 +515,21 @@ type choice struct{ Name, Link string }
 
 type pageData struct {
 	Message, Warn, Help, Owner, Action, Manifest, Install string
-	Form                                                  bool
-	Extra                                                 bool // App number 2 or more
-	Personal                                              bool // an App of a user account
-	Number                                                int
-	Name                                                  string
-	Apps                                                  []AppConfig
-	AddLink                                               string
-	Choices                                               []choice
-	AskOwner, AddParam                                    bool
-	Perms                                                 []Permission
-	FilesLink                                             string
-	NoFiles                                               bool
-	DeleteLink                                            string
+	// Reopen shows the steps that open the setup page again (ReopenHelp as a list).
+	Reopen             bool
+	Form               bool
+	Extra              bool // App number 2 or more
+	Personal           bool // an App of a user account
+	Number             int
+	Name               string
+	Apps               []AppConfig
+	AddLink            string
+	Choices            []choice
+	AskOwner, AddParam bool
+	Perms              []Permission
+	FilesLink          string
+	NoFiles            bool
+	DeleteLink         string
 }
 
 func (h *Handler) headers(w http.ResponseWriter) {
@@ -537,11 +560,11 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 		h.Log.Warn("setup: a request with the token in the URL query; the token is refused there")
 		h.render(w, http.StatusBadRequest, pageData{
 			Message: "This setup link has the old format: the token is in the address query, and the request log keeps the address. JobVM does not take the token there.",
-			Help:    "Make a new token and use the new setup_url output (the token is after #). " + ReopenHelp})
+			Help:    "Make a new token and use the new setup_url output (the token is after #).", Reopen: true})
 		return
 	}
 	if why := h.off(); why != "" {
-		h.render(w, http.StatusNotFound, pageData{Message: why, Help: ReopenHelp})
+		h.render(w, http.StatusNotFound, pageData{Message: why, Reopen: true})
 		return
 	}
 	if !h.validSession(r) {
@@ -560,7 +583,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if why := h.off(); why != "" {
-		h.render(w, http.StatusNotFound, pageData{Message: why, Help: ReopenHelp})
+		h.render(w, http.StatusNotFound, pageData{Message: why, Reopen: true})
 		return
 	}
 	// Compare the MACs, not the values: a compare of two values with
@@ -763,7 +786,7 @@ func (h *Handler) deleteLink(owner, ownerType, slug string) string {
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if why := h.off(); why != "" {
-		h.render(w, http.StatusNotFound, pageData{Message: why, Help: ReopenHelp})
+		h.render(w, http.StatusNotFound, pageData{Message: why, Reopen: true})
 		return
 	}
 	if !h.validSession(r) || !h.validState(r) {
@@ -814,7 +837,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	d := pageData{Message: fmt.Sprintf("The GitHub App %q (%s) is ready.", cfg.Slug, cfg.Name),
 		Install: install, Extra: len(apps) > 1, Apps: apps}
 	if h.Page != PageOn {
-		d.Help = "The setup page is off from now on. " + ReopenHelp
+		d.Help, d.Reopen = "The setup page is off from now on.", true
 	}
 	h.render(w, http.StatusOK, d)
 }

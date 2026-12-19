@@ -66,6 +66,9 @@ func (c *Catalog) PoolsOnlyOwnIdentity(m *identity.Map, repoScope bool, owners [
 	}
 	var out []string
 	for _, p := range c.Pools() {
+		if p.Pool.EffectiveForge() != ForgeGitHub {
+			continue // repo_service_accounts maps GitHub repositories only
+		}
 		f := c.Fleets[p.Fleet]
 		switch {
 		case p.Fleet == "" || f == nil:

@@ -51,7 +51,11 @@ also gives a release CLI. Ask before you install a tool.
 
 Credentials: `gcloud auth application-default login` (the user runs it; it
 opens a browser). The doctor uses Application Default Credentials, or
-`gcloud auth print-access-token` when ADC is not set up.
+`gcloud auth print-access-token` when ADC is not set up. Without ADC, the
+preflight check `pre.gcp.project` gives WARN: a manual `terraform` or
+`tofu` run needs ADC. `jobvm install` works without ADC. It puts a gcloud
+token in `GOOGLE_OAUTH_ACCESS_TOKEN` for its `tofu` or `terraform` child
+process only. It does not print the token or write it to a file.
 
 ## The short path: `jobvm install`
 

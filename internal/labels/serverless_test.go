@@ -42,7 +42,7 @@ func TestServerlessRuntime(t *testing.T) {
 func TestServerlessRejectsVMKeys(t *testing.T) {
 	for _, part := range []string{
 		"os=windows", "type=e2-small", "family=n2d", "zone=us-central1-a",
-		"disk=200", "disk-type=pd-ssd", "gpu=l4", "sticky=deps", "ssh=true", "private=true",
+		"disk=200", "disk-type=pd-ssd", "gpu=l4", "sticky=deps", "sticky-save=always", "ssh=true", "private=true",
 		"worker-pool=p1", "extras=tmpfs", "extras=local-ssd", "nested-virt=true", "extras=docker-cache", "extras=docker-nosync",
 		"extras=ebpf", "extras=otel", "extras=go-cache", "isolation=strict", "spot=spot-only",
 	} {

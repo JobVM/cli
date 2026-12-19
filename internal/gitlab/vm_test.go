@@ -99,6 +99,54 @@ func TestVMMetadata(t *testing.T) {
 	}
 }
 
+func TestPoolMetadata(t *testing.T) {
+	base := map[string]string{
+		"startup-script":            "#!/bin/bash",
+		"jobvm-agent-gz":            "H4sIAAAA",
+		"jobvm-pool":                "fleet-small",
+		"enable-oslogin":            "TRUE",
+		"jobvm-disk":                "hyperdisk-balanced",
+		"jobvm-isolation":           "standard",
+		"jobvm-jit-config":          "jit",
+		"jobvm-runner-version":      "2.338.2",
+		"jobvm-cache-bucket":        "gh-cache",
+		"jobvm-cache-bundle":        "gs://b/jobvm-cache-{arch}.tar.gz",
+		"jobvm-docker-cache":        "true",
+		"jobvm-labels":              "jobvm/cpu=4",
+		gitlab.MetaRunnerToken:      vmToken,
+		gitlab.MetaTokenFetch:       vmNonce,
+		gitlab.MetaTokenURL:         vmURL,
+		gitlab.MetaForgeURL:         "https://gitlab.example.com",
+		"jobvm-otelcol-bundle":      "gs://b/otelcol.tar.gz",
+		"jobvm-strict-egress":       "allowlist",
+		"jobvm-strict-egress-allow": "pypi.org",
+	}
+	md := vmForge("https://gitlab.example.com").PoolMetadata(base)
+	want := map[string]string{
+		"startup-script":            "#!/bin/bash",
+		"jobvm-agent-gz":            "H4sIAAAA",
+		"jobvm-pool":                "fleet-small",
+		"enable-oslogin":            "TRUE",
+		"jobvm-disk":                "hyperdisk-balanced",
+		"jobvm-isolation":           "strict",
+		gitlab.MetaForge:            "gitlab",
+		"jobvm-otelcol-bundle":      "gs://b/otelcol.tar.gz",
+		"jobvm-strict-egress":       "allowlist",
+		"jobvm-strict-egress-allow": "pypi.org",
+	}
+	if len(md) != len(want) {
+		t.Fatalf("%d keys, want %d: %v", len(md), len(want), keys(md))
+	}
+	for k, v := range want {
+		if md[k] != v {
+			t.Errorf("%s = %q, want %q", k, md[k], v)
+		}
+	}
+	if base["jobvm-isolation"] != "standard" || base[gitlab.MetaTokenFetch] != vmNonce {
+		t.Error("PoolMetadata changed the base map")
+	}
+}
+
 func keys(m map[string]string) []string {
 	var out []string
 	for k := range m {

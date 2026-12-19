@@ -62,6 +62,19 @@ func (f *memForge) Cleanup(_ context.Context, _ provider.ForgeTarget, name strin
 	return nil
 }
 
+func (f *memForge) Runner(_ context.Context, _ provider.ForgeTarget, name string) (*provider.RunnerInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.runners[name] {
+		return nil, nil
+	}
+	return &provider.RunnerInfo{ID: 1, Name: name}, nil
+}
+
+func (f *memForge) RemoveRunner(_ context.Context, _ provider.ForgeTarget, _ int64) error {
+	return nil
+}
+
 func (f *memForge) has(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -157,3 +157,73 @@ type WorkflowRunEvent struct {
 		ID int64 `json:"id"`
 	} `json:"installation"`
 }
+
+// PushEvent is the part of the "push" webhook payload that JobVM reads
+// (cache pre-warm on a push to the default branch, server/prewarm.go).
+// The App gets the event with the "Contents: read" repository permission.
+type PushEvent struct {
+	Ref        string       `json:"ref"`
+	Before     string       `json:"before"`
+	After      string       `json:"after"`
+	Created    bool         `json:"created"`
+	Deleted    bool         `json:"deleted"`
+	Forced     bool         `json:"forced"`
+	Commits    []PushCommit `json:"commits"`
+	Repository struct {
+		ID            int64  `json:"id"`
+		Name          string `json:"name"`
+		FullName      string `json:"full_name"`
+		Private       bool   `json:"private"`
+		DefaultBranch string `json:"default_branch"`
+		Owner         struct {
+			Login string `json:"login"`
+			ID    int64  `json:"id"`
+			Type  string `json:"type"`
+		} `json:"owner"`
+	} `json:"repository"`
+	Installation struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
+	Sender Login `json:"sender"`
+}
+
+// PushCommit is one commit of a PushEvent.
+type PushCommit struct {
+	ID       string   `json:"id"`
+	Added    []string `json:"added"`
+	Removed  []string `json:"removed"`
+	Modified []string `json:"modified"`
+}
+
+// InstallationEvent is the part of the "installation" and the
+// "installation_repositories" webhook payloads that JobVM reads. GitHub
+// sends these events to each App, with no subscription. JobVM notes the
+// listed repositories for the scan of queued jobs (server/installscan.go).
+//
+// The "installation" actions are created, deleted, suspend, unsuspend and
+// new_permissions_accepted. Repositories has the repositories of the
+// installation. GitHub can send it empty, for example for an action
+// other than created.
+//
+// The "installation_repositories" actions are added and removed.
+// RepositoriesAdded and RepositoriesRemoved have the changed repositories.
+type InstallationEvent struct {
+	Action       string `json:"action"`
+	Installation struct {
+		ID      int64 `json:"id"`
+		Account Login `json:"account"`
+		// RepositorySelection is "all" or "selected".
+		RepositorySelection string `json:"repository_selection"`
+	} `json:"installation"`
+	Repositories        []InstallationRepo `json:"repositories"`
+	RepositoriesAdded   []InstallationRepo `json:"repositories_added"`
+	RepositoriesRemoved []InstallationRepo `json:"repositories_removed"`
+}
+
+// InstallationRepo is a repository in an InstallationEvent.
+type InstallationRepo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	FullName string `json:"full_name"` // "owner/name"
+	Private  bool   `json:"private"`
+}

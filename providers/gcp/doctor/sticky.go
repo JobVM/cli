@@ -100,14 +100,14 @@ func (c *Checker) sticky(ctx context.Context) provider.Result {
 		if free := q.Limit - q.Usage; free < float64(provider.StickyKeep+2) || q.Usage > 0.8*q.Limit {
 			r.Status = provider.Warn
 			r.Reason = fmt.Sprintf("the project has %.0f of %.0f images: a new sticky key or save can fail", q.Usage, q.Limit)
-			r.Fix = "ask for more of the Compute Engine quota IMAGES, or delete old images; each sticky key uses 2 to 3 images"
+			r.Fix = "ask for more of the Compute Engine quota IMAGES, set sticky_unused_days or sticky_max_repo_gb, or delete old images; each sticky key uses 2 to 3 images"
 			return r
 		}
 	}
 	if len(many) > 0 || len(old) > 0 {
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d keys have too many images, %d images are old and not warm", len(many), len(old))
-		r.Fix = "the controller prunes a key at its next save; delete the images of a key that no job uses (label jobvm-sticky)"
+		r.Fix = "the controller prunes a key at its next save; set sticky_unused_days or delete the images of a key that no job uses (label jobvm-sticky)"
 	}
 	return r
 }

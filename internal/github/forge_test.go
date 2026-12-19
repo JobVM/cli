@@ -106,3 +106,111 @@ func TestForgeAgentConfigKey(t *testing.T) {
 		t.Errorf("AgentConfig = %v, want only jobvm-jit-config", md)
 	}
 }
+
+// Runner and RemoveRunner answer from the runner API. A missing runner is
+// nil with no error. A delete of an unknown ID is not an error, and the
+// checked delete tells that it removed nothing.
+func TestForgeRunnerAndRemove(t *testing.T) {
+	fr := &fakeRunners{byName: map[string]int64{"r1": 11}}
+	srv := httptest.NewServer(fr)
+	defer srv.Close()
+	f := Forge{Client: &Client{BaseURL: srv.URL, Tokens: StaticToken("ghs_test")}}
+	tgt := provider.ForgeTarget{Owner: "acme", Repo: "web"}
+	r, err := f.Runner(t.Context(), tgt, "r1")
+	if err != nil || r == nil || r.ID != 11 || r.Name != "r1" {
+		t.Fatalf("runner %+v err %v", r, err)
+	}
+	if r, err := f.Runner(t.Context(), tgt, "none"); r != nil || err != nil {
+		t.Errorf("missing runner %+v, %v; want nil, nil", r, err)
+	}
+	if deleted, err := f.RemoveRunnerChecked(t.Context(), tgt, 99); err != nil || deleted {
+		t.Errorf("unknown ID: %v, %v", deleted, err)
+	}
+	if err := f.RemoveRunner(t.Context(), tgt, 99); err != nil {
+		t.Errorf("unknown ID error %v; the client takes the HTTP 404 as done", err)
+	}
+	if err := f.RemoveRunner(t.Context(), tgt, 11); err != nil {
+		t.Fatal(err)
+	}
+	if fr.has("r1") {
+		t.Error("the runner is still there")
+	}
+}
+
+// JobStatus and RerunJob call the job API of the repository. A client
+// with no job calls gives an error.
+func TestForgeJobStatusAndRerun(t *testing.T) {
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/web/actions/jobs/7":
+			w.Write([]byte(`{"status":"queued"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/web/actions/jobs/7/rerun":
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	f := Forge{Client: &Client{BaseURL: srv.URL, Tokens: StaticToken("ghs_test")}}
+	tgt := provider.ForgeTarget{Owner: "acme", Repo: "web"}
+	if st, err := f.JobStatus(t.Context(), tgt, 7); err != nil || st != "queued" {
+		t.Errorf("status %q err %v", st, err)
+	}
+	if err := f.RerunJob(t.Context(), tgt, 7); err != nil {
+		t.Errorf("rerun err %v", err)
+	}
+	if _, err := f.JobStatus(t.Context(), tgt, 8); !IsStatus(err, 404) {
+		t.Errorf("status error %v, want the HTTP 404 unchanged", err)
+	}
+	if len(gotPaths) != 3 {
+		t.Errorf("paths %v", gotPaths)
+	}
+	if _, err := (Forge{Client: runnersOnly{}}).JobStatus(t.Context(), tgt, 7); err == nil {
+		t.Error("a client with no job calls must give an error")
+	}
+}
+
+// runnersOnly is a RunnerAPI with no job calls.
+type runnersOnly struct{ RunnerAPI }
+
+// WorkflowRun, Workflow and RefExists call the repository API. A client
+// error is not wrapped. A client with no such calls gives an error.
+func TestForgeRepoReads(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/web/actions/runs/7":
+			w.Write([]byte(`{"event":"push","head_branch":"main","repository":{"id":1}}`))
+		case "/repos/acme/web/actions/workflows/5":
+			w.Write([]byte(`{"id":5,"name":"ci","path":".github/workflows/ci.yml"}`))
+		case "/repos/acme/web/git/ref/tags/v1":
+			w.Write([]byte(`{"ref":"refs/tags/v1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	f := Forge{Client: &Client{BaseURL: srv.URL, Tokens: StaticToken("ghs_test")}}
+	tgt := provider.ForgeTarget{Owner: "acme", Repo: "web"}
+	ctx := t.Context()
+	if run, err := f.WorkflowRun(ctx, tgt, 7); err != nil || run.Event != "push" || run.HeadBranch != "main" {
+		t.Errorf("run %+v err %v", run, err)
+	}
+	if _, err := f.WorkflowRun(ctx, tgt, 8); !IsStatus(err, 404) {
+		t.Errorf("run error %v, want the HTTP 404 unchanged", err)
+	}
+	if w, err := f.Workflow(ctx, tgt, 5); err != nil || w.Name != "ci" || w.Path != ".github/workflows/ci.yml" {
+		t.Errorf("workflow %+v err %v", w, err)
+	}
+	if ok, err := f.RefExists(ctx, tgt, "tags/v1"); err != nil || !ok {
+		t.Errorf("tag %v err %v", ok, err)
+	}
+	if ok, err := f.RefExists(ctx, tgt, "tags/v2"); err != nil || ok {
+		t.Errorf("missing tag %v err %v", ok, err)
+	}
+	none := Forge{Client: runnersOnly{}}
+	if _, err := none.WorkflowRun(ctx, tgt, 7); err == nil {
+		t.Error("a client with no run call must give an error")
+	}
+}

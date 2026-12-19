@@ -42,3 +42,18 @@ func TestNamesGitLab(t *testing.T) {
 		t.Error("another install parses the name")
 	}
 }
+
+func TestNamesIsPool(t *testing.T) {
+	n := NamesFor("")
+	if got := n.Pool("fleet-small"); !n.IsPool(got) || !n.Mine(got) {
+		t.Errorf("Pool name %q: IsPool %v Mine %v", got, n.IsPool(got), n.Mine(got))
+	}
+	for _, bad := range []string{"jobvm-1977", "jobvm-g380-11", "jobvm-p-small-xyz", "jobvm-p-small-12345", "other-p-small-a1b2c3"} {
+		if n.IsPool(bad) {
+			t.Errorf("IsPool(%q) = true", bad)
+		}
+	}
+	if NamesFor("jobvm-byo").IsPool("jobvm-p-small-a1b2c3") {
+		t.Error("another install matches the pool name")
+	}
+}

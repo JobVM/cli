@@ -22,8 +22,12 @@ import (
 
 // publicImageProjects are the Google public image projects. Each
 // authenticated principal can use their images.
+// The JobVM release images (ReleaseImageProject) count too: each image
+// grants roles/compute.imageUser to allAuthenticatedUsers, and GCP does not
+// allow that member in a project policy (images/publish-public.sh).
 func publicImageProject(p string) bool {
-	return strings.HasSuffix(p, "-cloud") || strings.HasSuffix(p, "-cloud-devel") || p == "deeplearning-platform-release"
+	return strings.HasSuffix(p, "-cloud") || strings.HasSuffix(p, "-cloud-devel") || p == "deeplearning-platform-release" ||
+		p == ReleaseImageProject
 }
 
 // imageUseRoles are the roles that give compute.images.useReadOnly.
@@ -49,7 +53,7 @@ func (c *Checker) imageAliases(ctx context.Context) provider.Result {
 	}
 	if js := c.F.Get("JOBVM_CATALOG", ""); js != "" {
 		if err := json.Unmarshal([]byte(js), &cat); err != nil {
-			return fail("fix the Terraform variable images", "JOBVM_CATALOG: %v", err)
+			return fail("fix the Terraform variable images, then terraform apply", "JOBVM_CATALOG: %v", err)
 		}
 	}
 	paths := c.F.List("JOBVM_IMAGE_PATHS")

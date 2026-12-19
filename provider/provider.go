@@ -125,6 +125,9 @@ type Set struct {
 	// controller URL. Nil: no machine identity; the GitLab launch then
 	// cannot give a VM its runner token.
 	Identity *MachineIdentity
+	// JITPull turns on the pull route of the JIT config for VMs that have
+	// no private metadata channel. Nil: off.
+	JITPull *JITPull
 
 	// Housekeeping runs on each Scheduler tick before the janitor, for
 	// work that the provider does itself (for example: delete machines
