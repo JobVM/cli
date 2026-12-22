@@ -9,7 +9,7 @@
 //
 // The package has only the stored form. The arrival model and the
 // advisor stay in internal/poolpredict, so that the jobvm CLI can read
-// the advice without them (docs/design/cli-split-2026-11.md).
+// the advice without them (the design notes).
 package poolwire
 
 import (

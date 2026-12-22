@@ -15,7 +15,7 @@ import (
 // repository.
 //
 // To add a production key
-// (docs/design/license-keys-and-release-build.md, "Keys"):
+// (the design notes):
 //
 //  1. Make the key pair on the signing host of the license server.
 //  2. Put the base64 (standard encoding) of the 32-byte public key here
@@ -27,7 +27,7 @@ import (
 //     lease sets the time.
 //
 // A compromised key is different: remove its key ID at once
-// (docs/design/license-keys-and-release-build.md, "Compromised key").
+// (the design notes).
 //
 // The test key "dev-0" is not here. It is in keys_devkeys.go, and only a
 // build with the Go build tag jobvm_devkeys has that file. Anyone can

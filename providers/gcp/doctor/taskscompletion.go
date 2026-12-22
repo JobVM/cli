@@ -8,7 +8,7 @@ package doctor
 // cleanup, swap, sticky, rerun, cancelstop, freestop and prestart-expire
 // tasks go to these queues, so that the error answers of launch tasks
 // cannot delay them
-// (docs/research/cleanup-delay-2026-11-28.md). All calls are read-only.
+// (a study). All calls are read-only.
 //
 // PASS: each queue exists, is RUNNING, and the controller can enqueue to
 // it. WARN: JOBVM_TASKS_COMPLETION_QUEUE is not set (an older Terraform

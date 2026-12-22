@@ -6,7 +6,7 @@ package provider
 // The cost ports of the jobvm CLI ("jobvm cost"). A provider reads the
 // per-job cost lines of the controller from its log store, and the real
 // cost from its billing export. Both are optional. They have no cloud SDK
-// imports here; see docs/design/cost-and-placement.md, section 1.
+// imports here; see the design notes.
 
 import (
 	"context"
@@ -45,7 +45,7 @@ type CostRecord struct {
 	GitHubUSD     float64 `json:"github_usd"` // GitHub-hosted price for the same minutes; 0 when no equivalent
 	// Unused is true for a VM that ran no job: the other VM of a hedge
 	// pair that the cleanup of the job deleted (row 5 of
-	// docs/design/delete-paths.md). The record has the VM cost, but no
+	// the design notes). The record has the VM cost, but no
 	// GitHub-hosted price: the record of the job VM has it.
 	Unused bool `json:"unused,omitempty"`
 	// OnDemandUSD is the list price estimate of the same VM life at the
@@ -97,6 +97,11 @@ type CostQuery struct {
 	// (project.dataset.view, Terraform billing_export_table). Empty: no
 	// real cost per job.
 	BillingView string
+	// EventOrigin and EventOriginSince select the log lines that the
+	// controller wrote (docs/events.md, "Origin of an event"). Empty: all
+	// lines.
+	EventOrigin      string
+	EventOriginSince time.Time
 }
 
 // CostSource reads the cost data of one install.

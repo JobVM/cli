@@ -808,3 +808,15 @@ func TestDoctorResultNeverFails(t *testing.T) {
 		}
 	}
 }
+
+// TestRefreshUserAgent: the header has no version. The body has it, as
+// docs/license.md says.
+func TestRefreshUserAgent(t *testing.T) {
+	var got string
+	hs := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.UserAgent() }))
+	defer hs.Close()
+	_, _, _ = Client{URL: hs.URL}.Refresh(context.Background(), Request{Version: "1.2.3"})
+	if got != "jobvm-controller" {
+		t.Errorf("User-Agent %q; want jobvm-controller", got)
+	}
+}

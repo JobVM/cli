@@ -87,9 +87,10 @@ const sessionLifetime = 30 * time.Minute
 const sessionCookie = "jobvm_setup"
 
 // ReopenHelp tells how to open the setup page again. The docs have the
-// same text (docs/github-apps.md, "Open the setup page again").
+// same text (docs/github-apps.md, "Open the setup page again"). DIR is
+// the folder of main.tf.
 const ReopenHelp = `To open it again: set setup_page = "on" in the jobvm module block (only to add an App), then run ` +
-	`"tofu apply -replace='module.jobvm.random_password.setup_token[0]'" (or terraform). This makes a new token that is valid for 24 h. ` +
+	`"terraform -chdir=DIR apply -replace='module.jobvm.random_password.setup_token[0]'" (or tofu). This makes a new token that is valid for 24 h. ` +
 	`Then open the new setup_url output.`
 
 // Handler serves /setup, /setup/session and /setup/callback.
@@ -191,7 +192,7 @@ const stateCookie = "jobvm_setup_state"
 const stateLifetime = time.Hour
 
 // newState returns a state for one form and the cookie that goes with it
-// (F-08 of docs/research/security-review-2026-11-27.md). The state is
+// (F-08 of the security review of 2026-11-27). The state is
 // EXPIRY.NONCE.MAC. NONCE is random for each form; MAC binds the expiry,
 // the nonce and the session cookie value with the setup token. GitHub
 // sends the state back in the query of the callback, so the request log
@@ -344,7 +345,7 @@ const (
 // appDescription returns the App description of App number n. The text
 // tells what the App does, what data it reads and where the runners run,
 // and it ends with the URL of the docs page of the Apps. GitHub shows it
-// on the App page (docs/research/github-app-listing-2026-11-29.md).
+// on the App page (a study).
 func (h *Handler) appDescription(n int, perms PermOptions) string {
 	if n > 1 {
 		return "More GitHub API rate limit for JobVM (App " + strconv.Itoa(n) + "). It gets no webhooks."
@@ -399,9 +400,9 @@ func (h *Handler) manifestFor(n int, perms PermOptions) map[string]any {
 const styleText = pagestyle.Base + `h1{margin-top:1rem}
 .steps li{margin:.6rem 0}.choices{list-style:none;padding:0}.choices a{display:flex;align-items:center;min-height:var(--target);padding:.6rem .8rem;margin:.4rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);font-weight:600}
 form p{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}form label{flex:1 1 14rem}form label input{margin-top:.25rem}
-.perms td:first-child{white-space:nowrap}
+.perms th{white-space:nowrap}.perms code{color:var(--fg)}.perms td{overflow-wrap:anywhere}
 pre{overflow-x:auto;white-space:pre-wrap;word-break:break-all;background:#8882;padding:.6rem .8rem;border-radius:6px;margin:.5rem 0}pre code{background:none;padding:0}
-@media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--line)}.perms td{display:block;border:0;padding:.1rem 0}.perms td:first-child{white-space:normal}
+@media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--line)}.perms :is(th,td){display:block;border:0;padding:.1rem 0}.perms th{white-space:normal}
 form button,a.button{width:100%}}
 `
 
@@ -444,15 +445,15 @@ func (h *Handler) csp() string {
 var page = template.Must(template.New("p").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
-<body><h1>JobVM setup</h1>
+<body><main><h1>JobVM setup</h1>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Warn}}<p class="warn">{{.Warn}}</p>{{end}}
 {{if .Help}}<p>{{.Help}}</p>{{end}}
 {{if .Reopen}}<h2>Open the setup page again</h2>
-<p>You need this only to add another GitHub App.</p>
-<ol class="steps"><li>In the <code>jobvm</code> module block, set <code>setup_page = "on"</code>.</li>
-<li>Make a new setup token. It is valid for 24 h:<pre><code>tofu apply -replace='module.jobvm.random_password.setup_token[0]'</code></pre>With Terraform, write <code>terraform</code> in place of <code>tofu</code>.</li>
-<li>Open the new setup URL:<pre><code>tofu output -raw setup_url</code></pre></li></ol>{{end}}
+{{if .HasApp}}<p>You need this only to add another GitHub App.</p>{{end}}
+<ol class="steps">{{if .PageStep}}<li>In the <code>jobvm</code> module block, set <code>setup_page = "on"</code>.</li>{{end}}
+<li>Make a new setup token. It is valid for 24 h:<pre><code>terraform -chdir=DIR apply -replace='module.jobvm.random_password.setup_token[0]'</code></pre>DIR is the folder of your <code>main.tf</code> (the default of <code>jobvm install</code> is <code>jobvm-install</code>). With OpenTofu, write <code>tofu</code> in place of <code>terraform</code>.</li>
+<li>Open the new setup URL:<pre><code>terraform -chdir=DIR output -raw setup_url</code></pre></li></ol>{{end}}
 {{if .DeleteLink}}<ol><li>Open <a href="{{.DeleteLink}}">{{.DeleteLink}}</a> and click "Delete GitHub App".</li>
 <li>Sign in to GitHub as an owner of the correct organization.</li>
 <li><a href="/setup">Start again</a>.</li></ol>{{end}}
@@ -476,7 +477,7 @@ A personal App cannot be installed on an organization.</p>
 {{else}}<p class="warn">Sign in to GitHub as an owner of <code>{{.Owner}}</code> before you click.
 If GitHub shows "404", the account is not an organization or you are not its owner.</p>{{end}}
 <p>The App asks for these permissions:</p>
-<table class="perms">{{range .Perms}}<tr><td><code>{{.Name}}: {{.Level}}</code></td><td>{{.Why}}</td></tr>{{end}}</table>
+<table class="perms" aria-label="Permissions">{{range .Perms}}<tr><th scope="row"><code>{{.Name}}: {{.Level}}</code></th><td>{{.Why}}</td></tr>{{end}}</table>
 {{if .FilesLink}}<p>{{if .NoFiles}}This App does not read repository files: the repository config, the matrix max-parallel cap, the optimizer, and the sticky disk save do not work.
 <a href="{{.FilesLink}}">Ask for "contents: read"</a>.{{else}}You can leave out "contents: read". Then the repository config, the matrix max-parallel cap, the optimizer, and the sticky disk save do not work.
 <a href="{{.FilesLink}}">Leave it out</a>.{{end}}</p>{{end}}
@@ -495,19 +496,19 @@ Two JobVM installs on the same repository both start a VM for the same job. One 
 <li>Click "Install".</li>
 </ol>
 {{if .Extra}}<p>JobVM uses the new App at once. A restart is not necessary.</p>{{else}}<p>Then add <code>runs-on: jobvm/cpu=2</code> to a job.</p>{{end}}{{end}}
-</body></html>`))
+</main></body></html>`))
 
 // unlock is the page that moves the token from the URL fragment into a
 // POST body. The script runs only on this page.
 var unlock = template.Must(template.New("u").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
-<body><h1>JobVM setup</h1>
-{{if .}}<p class="warn">{{.}}</p>{{end}}
+<body><main><h1>JobVM setup</h1>
+{{if .}}<p class="warn" id="error" role="alert">{{.}}</p>{{end}}
 <form id="f" method="post" action="/setup/session">
-<p><label>Setup token <input type="password" name="token" autocomplete="off" required></label>
+<p><label>Setup token <input type="password" name="token" autocomplete="off"{{if .}} aria-invalid="true" aria-describedby="error"{{end}} required></label>
 <button type="submit">Open the setup page</button></p></form>
-<p>Open the <code>setup_url</code> output in this browser: the page then reads the token from the address, and you do not type it.</p>
+<p>Open the <code>setup_url</code> output in this browser: the page then reads the token from the address, and you do not type it.</p></main>
 <script>` + unlockScript + `</script>
 </body></html>`))
 
@@ -516,7 +517,13 @@ type choice struct{ Name, Link string }
 type pageData struct {
 	Message, Warn, Help, Owner, Action, Manifest, Install string
 	// Reopen shows the steps that open the setup page again (ReopenHelp as a list).
-	Reopen             bool
+	Reopen bool
+	// HasApp: an App exists. render sets it and PageStep for Reopen.
+	HasApp bool
+	// PageStep shows the step setup_page = "on": the page is off for an
+	// existing App or for setup_page = "off". An expired token before
+	// the first App needs only a new token.
+	PageStep           bool
 	Form               bool
 	Extra              bool // App number 2 or more
 	Personal           bool // an App of a user account
@@ -541,6 +548,10 @@ func (h *Handler) headers(w http.ResponseWriter) {
 }
 
 func (h *Handler) render(w http.ResponseWriter, code int, d pageData) {
+	if d.Reopen {
+		d.HasApp = d.HasApp || len(d.Apps) > 0 || (h.Configured != nil && h.Configured())
+		d.PageStep = d.HasApp || h.Page == PageOff
+	}
 	h.headers(w)
 	w.WriteHeader(code)
 	page.Execute(w, d)
@@ -782,7 +793,7 @@ func (h *Handler) deleteLink(owner, ownerType, slug string) string {
 // callback serves GET /setup/callback: GitHub sends the browser back
 // with the manifest code. The callback needs the page mode on (off), the
 // session cookie, and the state of the last form of the same browser
-// (F-08 of docs/research/security-review-2026-11-27.md).
+// (F-08 of the security review of 2026-11-27).
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if why := h.off(); why != "" {

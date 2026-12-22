@@ -20,6 +20,9 @@ func TestHealthyInstallPasses(t *testing.T) {
 	c := checker(t, healthy(srv.URL), srv, nil)
 	for _, ch := range c.Checks() {
 		r := ch.Run(context.Background())
+		if ch.ID == "gcp.event-origin" && r.Status == provider.Skip {
+			continue // the healthy install has no event origin (eventorigin_test.go)
+		}
 		if ch.ID == "gcp.capacity-advice" && r.Status == provider.Skip {
 			continue // the healthy install has no capacity advice setting (advice_test.go)
 		}
@@ -66,7 +69,13 @@ func TestRun(t *testing.T) {
 	srv := statusServer(t, 200)
 	f := healthy(srv.URL)
 	f.set("GET", runAPI+"projects/p1/locations/us-central1/services/jobvm-controller", &HTTPError{Code: 404})
-	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.run"), provider.Fail, "not found")
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.run")
+	want(t, r, provider.Fail, "not found")
+	// The fix names the region and the name first: the doctor does not
+	// read them from main.tf.
+	if !strings.HasPrefix(r.Fix, "check --region (now us-central1; the doctor default is us-central1; with --tf DIR the doctor reads it from DIR/main.tf) and --name (now jobvm).") {
+		t.Errorf("fix: %q", r.Fix)
+	}
 
 	f = healthy(srv.URL)
 	f.set("GET", runAPI+"projects/p1/locations/us-central1/services/jobvm-controller", map[string]any{
@@ -74,7 +83,7 @@ func TestRun(t *testing.T) {
 		"terminalCondition": map[string]any{"state": "CONDITION_FAILED", "message": "image not found"},
 		"template":          map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"name": "JOBVM_SERVICE_URL", "value": "https://wrong"}}}}},
 	})
-	r := runCheck(t, checker(t, f, srv, nil), "gcp.run")
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.run")
 	want(t, r, provider.Fail, "image not found")
 	want(t, r, provider.Fail, "missing env")
 	want(t, r, provider.Fail, "not a URL of the service")
@@ -103,7 +112,12 @@ func TestRunForkPRs(t *testing.T) {
 
 func TestRunStatus(t *testing.T) {
 	srv := statusServer(t, 503)
-	want(t, runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.run-status"), provider.Fail, "HTTP 503")
+	r := runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.run-status")
+	want(t, r, provider.Fail, "HTTP 503")
+	// The fix has the real service, project and region, no placeholders.
+	if r.Fix != "run gcloud run services logs read jobvm-controller --project p1 --region us-central1" {
+		t.Errorf("fix: %q", r.Fix)
+	}
 	srv2 := statusServer(t, 200)
 	want(t, runCheck(t, checker(t, healthy(srv2.URL), srv2, nil), "gcp.run-status"), provider.Pass, "HTTP 200")
 }
@@ -179,7 +193,7 @@ func TestTasks(t *testing.T) {
 }
 
 // TestTasksCompletion: the completion queues (Cause C,
-// docs/research/cleanup-delay-2026-11-28.md).
+// a study).
 func TestTasksCompletion(t *testing.T) {
 	srv := statusServer(t, 200)
 	want(t, runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.tasks-completion"), provider.Pass, "1 completion queues RUNNING")
@@ -558,4 +572,46 @@ func TestSerialAndFind(t *testing.T) {
 	if err != nil || out != "a\nb\n" {
 		t.Fatalf("SerialOutput: %q %v", out, err)
 	}
+}
+
+// gcp.errors reads only the log lines of the controller service. The
+// Cloud Audit Logs entries of GCE are not in its filter: a delete that
+// cancels a hedge insert gives an expected ERROR entry there
+// (OPERATION_CANCELED_BY_USER), and the check must not count it.
+func TestErrorsFilterControllerOnly(t *testing.T) {
+	got := errorsFilter("jobvm-controller", now)
+	for _, w := range []string{`resource.type="cloud_run_revision"`, `resource.labels.service_name="jobvm-controller"`, "severity>=WARNING"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("filter %q; want %q", got, w)
+		}
+	}
+	for _, no := range []string{"cloudaudit", "gce_instance", "activity"} {
+		if strings.Contains(got, no) {
+			t.Errorf("filter %q reads the audit log (%q)", got, no)
+		}
+	}
+}
+
+// TestTerraformRemoteState: with a gcs backend in main.tf, the doctor
+// does not read a local state. The check is a SKIP with a fix that the
+// user can do, not a WARN about a missing terraform.tfstate.
+func TestTerraformRemoteState(t *testing.T) {
+	srv := statusServer(t, 200)
+	dir := t.TempDir()
+	mainTF := "terraform {\n  backend \"gcs\" {\n    bucket = \"b\"\n    prefix = \"jobvm/p/jobvm\"\n  }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(mainTF), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := healthy(srv.URL)
+	fx := Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
+	c := &Checker{API: f, F: fx, HTTP: srv.Client(), Now: func() time.Time { return now }}
+	r := runCheck(t, c, "gcp.terraform")
+	want(t, r, provider.Skip, "remote state (backend gcs): the doctor reads only local state")
+	if !strings.Contains(r.Fix, "terraform -chdir="+dir+" output") {
+		t.Errorf("fix %q does not name terraform -chdir=DIR output", r.Fix)
+	}
+	// A commented backend block is not a remote state.
+	os.WriteFile(filepath.Join(dir, "main.tf"), []byte("# backend \"gcs\" {\n"), 0o600)
+	c.F = Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
+	want(t, runCheck(t, c, "gcp.terraform"), provider.Warn, "state:")
 }

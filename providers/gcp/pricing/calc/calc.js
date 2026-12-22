@@ -3,7 +3,7 @@
 // page. calc_test.js and the Go test TestCalculatorJS check it.
 "use strict";
 const Calc = (() => {
-  // Cloud Run limits. Read (docs/research/serverless-vs-spot-arm.md):
+  // Cloud Run limits (measured in a study):
   // at most 8 vCPU and 32 GiB; below 1 vCPU only on gen1, with at most
   // 1 GiB. NOT VERIFIED (from memory): the CPU values 1, 2, 4, 6, 8, at
   // most 4 GiB per vCPU, and the minimum memory of 4, 6 and 8 vCPU.

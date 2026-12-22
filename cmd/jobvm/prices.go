@@ -51,6 +51,9 @@ func pricesCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if *table != "" && *project == "" {
 		return 2, errors.New("--pricing-table needs --project (the project that runs the query job)")
 	}
+	if *project != "" && !reProjectRead.MatchString(*project) {
+		return 2, fmt.Errorf("--project %q: want a Google Cloud project ID", *project)
+	}
 	api, err := newPricesAPI(ctx, *project)
 	if err != nil {
 		return 2, err

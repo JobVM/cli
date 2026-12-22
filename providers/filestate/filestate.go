@@ -3,7 +3,7 @@
 
 // Package filestate is a provider.StateStore in a directory (a home lab).
 // It has no queue and no launcher code, so that the doctor of the jobvm CLI
-// can read the state without them (docs/design/cli-split-2026-11.md).
+// can read the state without them (the design notes).
 package filestate
 
 import (

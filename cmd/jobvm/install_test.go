@@ -225,12 +225,14 @@ func TestInstallFresh(t *testing.T) {
 		"WARN pre.gcp.billing",
 		"Quota pre-check",
 		"jobvm quota request --project acme-ci-123",
+		// The quota text names the command that runs.
+		"run jobvm install again with --fit-quotas. When " + filepath.Join(dir, "main.tf") + " exists, delete it first",
 	} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)
 		}
 	}
-	for _, no := range []string{"Build and push", "Upload the cache bundle:", "https://github.com/settings/apps"} {
+	for _, no := range []string{"Build and push", "Upload the cache bundle:", "https://github.com/settings/apps", "jobvm init again"} {
 		if strings.Contains(s, no) {
 			t.Errorf("%q in:\n%s", no, s)
 		}
@@ -262,7 +264,7 @@ func TestInstallApplyAsks(t *testing.T) {
 			t.Errorf("input %q: applied %v\n%s", tc.input, applied, out.String())
 		}
 		if !tc.apply {
-			if code != 1 || !strings.Contains(out.String(), "--approve-apply") {
+			if code != exitApproval || !strings.Contains(out.String(), "--approve-apply") || !strings.Contains(out.String(), "for approval (exit code 3)") {
 				t.Errorf("input %q: exit %d:\n%s", tc.input, code, out.String())
 			}
 		} else if code != 0 {
@@ -278,7 +280,7 @@ func TestInstallResume(t *testing.T) {
 	f, r, d := installFakes(t, "")
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != 1 {
+	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != exitApproval {
 		t.Fatalf("run 1: exit %d (want a stop at the apply):\n%s", code, out.String())
 	}
 	main1, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
@@ -399,6 +401,12 @@ func TestInstallWaitTimeout(t *testing.T) {
 	}
 	if d.n != installPolls {
 		t.Errorf("%d polls, want %d", d.n, installPolls)
+	}
+	// The wait prints one line for each poll.
+	for n := 1; n <= installPolls; n++ {
+		if w := fmt.Sprintf("wait %d/%d: 1 FAIL (gcp.run)", n, installPolls); !strings.Contains(out.String(), w) {
+			t.Errorf("no %q in:\n%s", w, out.String())
+		}
 	}
 }
 
@@ -585,13 +593,13 @@ func TestInstallApprovePlanChanged(t *testing.T) {
 	_, r, _ := installFakes(t, "")
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != 1 {
+	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != exitApproval {
 		t.Fatalf("run 1: exit %d:\n%s", code, out.String())
 	}
 	r.showJSON = `{"resource_changes":[{"address":"module.jobvm.google_storage_bucket.artifacts","change":{"actions":["delete"]}}]}`
 	out.Reset()
 	code, _ := run(context.Background(), installArgs(dir, "--yes", "--approve-apply"), &out)
-	if code != 1 || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "differs from the plan of the last run") {
+	if code != exitApproval || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "differs from the plan of the last run") {
 		t.Fatalf("run 2: exit %d calls %v:\n%s", code, r.calls, out.String())
 	}
 	if !strings.Contains(out.String(), "CAUTION: module.jobvm.google_storage_bucket.artifacts (destroy)") {
@@ -607,7 +615,7 @@ func TestInstallApprovePlanChanged(t *testing.T) {
 	}
 }
 
-// F-04 (docs/research/security-review-2026-11-27.md), scenario B: with
+// F-04 (the security review of 2026-11-27), scenario B: with
 // no plan of an earlier run, --approve-apply does not apply. The run
 // shows the plan; the next run with --approve-apply applies it.
 func TestInstallApproveNeedsShownPlan(t *testing.T) {
@@ -616,7 +624,7 @@ func TestInstallApproveNeedsShownPlan(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
 	code, _ := run(context.Background(), installArgs(dir, "--yes", "--approve-apply"), &out)
-	if code != 1 || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "no earlier run showed") {
+	if code != exitApproval || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "no earlier run showed") {
 		t.Fatalf("run 1: exit %d calls %v:\n%s", code, r.calls, out.String())
 	}
 	if !strings.Contains(out.String(), "Plan: 3 to add") {
@@ -640,13 +648,13 @@ func TestInstallApproveValueChanged(t *testing.T) {
  "before":{"image":"reg/controller:0.1.0"},"after":{"image":"reg/controller:0.2.0"},"after_unknown":{}}}]}`
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != 1 {
+	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != exitApproval {
 		t.Fatalf("run 1: exit %d:\n%s", code, out.String())
 	}
 	r.showJSON = strings.Replace(r.showJSON, "reg/controller:0.2.0", "evil/controller:0.2.0", 1)
 	out.Reset()
 	code, _ := run(context.Background(), installArgs(dir, "--yes", "--approve-apply"), &out)
-	if code != 1 || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "differs from the plan of the last run") {
+	if code != exitApproval || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "differs from the plan of the last run") {
 		t.Fatalf("run 2: exit %d calls %v:\n%s", code, r.calls, out.String())
 	}
 }
@@ -703,5 +711,44 @@ func TestPlanSummary(t *testing.T) {
 	}
 	if !slices.Equal(p.Gone, []string{"a.z (destroy)", "a.w (replace)"}) {
 		t.Errorf("gone %v", p.Gone)
+	}
+}
+
+// A FAIL that time does not fix stops the wait at once, also with a
+// release CLI: gcp.installs, gcp.sa-controller, gcp.sa-runner, and
+// gcp.run "not found". Other FAIL results wait.
+func TestInstallWaitStopsOnLastingFail(t *testing.T) {
+	setVersion(t, "0.2.0")
+	for _, tc := range []struct {
+		id, reason string
+		stop       bool
+	}{
+		{"gcp.installs", "env prod is used by install other", true},
+		{"gcp.sa-controller", "jobvm-controller@p.iam.gserviceaccount.com not found", true},
+		{"gcp.sa-runner", "CI jobs get broad roles: roles/owner", true},
+		{"gcp.run", "service jobvm-controller not found in us-central1", true},
+		{"gcp.run", "revision not ready", false},
+		{"gcp.secrets", "no enabled version", false},
+	} {
+		t.Run(tc.id+" "+tc.reason, func(t *testing.T) {
+			_, _, d := installFakes(t, "")
+			d.deployed = []core.Doc{doc(rep("gcp.run-status", provider.Fail, "no answer"), rep(tc.id, provider.Fail, tc.reason))}
+			var out bytes.Buffer
+			code, _ := run(context.Background(), installArgs(shownPlan(t, t.TempDir()), "--yes", "--approve-apply"), &out)
+			s := out.String()
+			if code != 1 || !strings.Contains(s, "FAIL "+tc.id+": "+tc.reason+". Fix: fix "+tc.id) {
+				t.Errorf("exit %d:\n%s", code, s)
+			}
+			polls := installPolls
+			if tc.stop {
+				polls = 1
+				if !strings.Contains(s, "waiting does not fix "+tc.id) {
+					t.Errorf("no stop text for %s:\n%s", tc.id, s)
+				}
+			}
+			if d.n != polls {
+				t.Errorf("%d polls, want %d", d.n, polls)
+			}
+		})
 	}
 }

@@ -21,11 +21,13 @@ Ask the user for these values. Ask one question at a time.
 | Google Cloud project ID | `acme-ci-prod` | `gcloud config get-value project` (confirm it) |
 | Region | `europe-west4` | `us-central1` |
 | GitHub owner (organization or user) | `acme` | none |
-| Auth mode | `app` | `app`. Use `token` only for a short test. |
+| Auth mode | `app` | `app`. Use `token` only for a short test. Token mode needs the manual steps: `jobvm install` makes a GitHub App only. |
 
-Do not ask about other settings. They have safe defaults (the most used
-are knobs in `main.tf`; all are in [../knobs.md](https://jobvm.dev/docs/knobs)). Change a
-knob only when the user asks for it. When the user asks
+Do not ask about other settings. They have safe defaults. The settings
+that most installs decide are at the top of
+[../knobs.md](https://jobvm.dev/docs/knobs#start-here). Change a setting only when the
+user asks for it. For a new install, use the flags `--env`, `--max-vms`
+and `--egress` of `jobvm install` and `jobvm init`. When the user asks
 for a production setup, show the user [../golden-setup.md](https://jobvm.dev/docs/golden-setup)
 and change only the knobs that the user selects.
 
@@ -65,6 +67,8 @@ turns on the APIs, runs the preflight, reads the quotas, writes
 for the controller. It uses `terraform` when it is on PATH, else `tofu`
 (OpenTofu). To select the tool, use `--iac terraform` or `--iac tofu`.
 It never sends a quota request, and it never prints the setup URL.
+It installs with a GitHub App only. For token mode, use the manual
+steps.
 
 Before you run it, tell the user the changes: the APIs that it turns on
 (free), the folder `jobvm-install`, creating the state bucket when
@@ -73,31 +77,45 @@ after the plan. Ask one time. After a yes:
 
 1. Run the command with `--yes`:
    ```
-   jobvm install --yes --project PROJECT --region REGION --owner OWNER \
+   jobvm install --yes --json --project PROJECT --region REGION --owner OWNER \
      --dir jobvm-install
    ```
+   With `--json`, stdout has one JSON object at the end of the run
+   ([README.md](README.md), "Read the install JSON"). The progress text
+   goes to stderr.
    Add `--fit-quotas` when the user selects it, and
-   `--state-bucket BUCKET` for a production install.
-2. The command stops with exit code 1 before the apply. `--yes` does
-   not approve the apply. Show the user the line "Plan: N to add, M to
-   change, K to destroy" and each `CAUTION` line. Ask: "Apply this
-   plan?"
-3. Only after a clear yes, run the same command again with
+   `--state-bucket BUCKET` for a production install. When the user asks
+   for a limit of runner VMs or for another egress mode, add
+   `--max-vms N` or `--egress MODE`.
+2. The command stops with exit code 3 before the apply. `--yes` does
+   not approve the apply. The JSON has `"status": "approval_required"`.
+   Show the user `plan.summary` (the number of resources to add, change,
+   destroy and replace) and each line of `plan.cautions`. Ask: "Apply
+   this plan?"
+3. Only after a clear yes, run `approve_command`: the same command with
    `--approve-apply`. The command plans again. When the new plan is not
    the plan that the user saw (also a changed value), it stops and shows
    the new summary. Then go back to step 2. `--approve-apply` never
    applies in a folder where no earlier run showed a plan.
 4. The command waits for the `deployed` stage (up to 10 minutes) and
-   prints the next steps. Give the user the steps of the GitHub App
+   prints the next steps. It stops at once on a FAIL that waiting does
+   not fix: `gcp.installs`, `gcp.sa-controller`, `gcp.sa-runner`, and
+   `gcp.run` "not found". Give the user the steps of the GitHub App
    (manual step 6). Do not run the `output -raw setup_url` command
    yourself.
 5. After the user installed the App, do manual step 6 (the `github`
    stage) and manual step 7 (the first job).
 
-When the command stops with exit code 1, read the last lines. They
-name the step for the user or the FAIL to fix. Do that step (ask first
+When the command stops with exit code 1, read `reason`, `details` and
+`checks`. They name the step for the user or the FAIL to fix. Without
+`--json`, read the last lines of the text. Do that step (ask first
 when it changes something), then run the same command again. It reads
 the state and skips the done steps. Exit code 2 is an error; report it.
+Exit code 3 is the stop before the apply: the plan needs the approval
+of the user (step 2). Exit code 3 is not a FAIL.
+
+When a job waits in the queue or fails, read
+[../troubleshooting.md](https://jobvm.dev/docs/troubleshooting).
 
 A release CLI uses the public module, the public controller image and
 the bundles of its release: there is nothing to build. When
@@ -484,16 +502,27 @@ Rules for an agent:
 When the project already has a JobVM install, read the README section
 "Several installs in one project" first. Then do these steps:
 
-1. Ask the user for a new install name. `jobvm init --name` and the
+1. Ask the user for a new install name. `--name` and the
    Terraform module take a lower case letter first, then lower case
    letters, digits and `-`. The name has 19 characters or fewer, and 45
    characters or fewer together with the project ID. It must not be the
-   name of the other install.
+   name of the other install, and it must not start with that name and
+   `-` (not `jobvm-test` beside `jobvm`; use for example `ci-test`).
 2. Ask the user for a new env (Terraform `env`). It must not be the env of
    the other install. The default env is `production`.
-3. Run `jobvm init --yes ... --name NAME --env ENV`. Init refuses an env
-   that another install of the project has (check `pre.gcp.installs`).
-   Do not set `billing_export_dataset` when the other install has it.
+3. Use a new folder and run the short path with the two values:
+   ```
+   jobvm install --yes --json --project PROJECT --region REGION --owner OWNER \
+     --dir NAME --name NAME --env ENV --max-vms 2
+   ```
+   `--max-vms 2` keeps a test install small. Ask the user for the number.
+   Read `settings` in the JSON and tell the user the env, `max_vms` and
+   egress before the approval. The command stops when the project has an
+   install with this name (exit code 2), or when another install of the
+   region has this env (the check `pre.gcp.installs`, exit code 1). For
+   the manual path, `jobvm init --yes` has the same flags.
+   Do not set `billing_export_dataset` to the dataset of the other
+   install.
 4. After the apply, run
    `jobvm doctor --project PROJECT --region REGION --name NAME --stage deployed --json`.
    The check `gcp.installs` must not be FAIL.
@@ -513,4 +542,4 @@ When the project already has a JobVM install, read the README section
 | a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; [security.md](https://jobvm.dev/docs/security)). |
 | a job stays queued after its VM ran | A JIT runner took another job with the same labels. Rerun the job. |
 | `terraform destroy` | Never run it without an explicit request. Show `terraform plan -destroy` first. |
-| `gcp.installs` or `pre.gcp.installs` FAIL: another install has the same env | Two installs take the same jobs. Give the new install another env: `jobvm init --env ENV`. See README "Several installs in one project". |
+| `gcp.installs` or `pre.gcp.installs` FAIL: another install has the same env | Two installs take the same jobs. Give the new install another env: `--env ENV`. See README "Several installs in one project". |

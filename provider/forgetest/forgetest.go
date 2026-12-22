@@ -3,7 +3,7 @@
 
 // Package forgetest is the contract test of the forge port
 // (provider.Forge). Each forge adapter (GitHub today; GitLab later, see
-// docs/design/gitlab-runners-2026-11.md) runs Run with a fake of its API.
+// the design notes) runs Run with a fake of its API.
 // The test checks the rules that the server relies on. It checks no rule
 // of one forge.
 package forgetest
@@ -53,7 +53,7 @@ type Harness struct {
 }
 
 // MetadataPrefix is the prefix of each metadata key of AgentConfig (the VM
-// contract of docs/design/providers.md).
+// contract of the design notes).
 const MetadataPrefix = "jobvm-"
 
 // Run runs the contract test as subtests of t.

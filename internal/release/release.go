@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package release reads the files of a JobVM release from the public
-// release location (docs/distribution.md, "Release").
+// release location (the release process notes).
 //
 // A release has the file SHA256SUMS (the manifest, in the format of
 // sha256sum) and the files that the manifest names. The names are flat
@@ -57,14 +57,14 @@ const ManifestName = "SHA256SUMS"
 var ManifestSHA256 = ""
 
 // DefaultMaxBytes is the default limit of one file (Source.MaxBytes). A
-// bundle has about 12 MB (docs/distribution.md, "Dry run").
+// bundle has about 12 MB (the release process notes).
 const DefaultMaxBytes = 128 << 20
 
 // ErrChecksum tells that a file or the manifest has an unexpected SHA-256.
 var ErrChecksum = errors.New("release: SHA-256 mismatch")
 
 // ErrNoPin tells that the Source has no manifest pin. The Source then
-// accepts no manifest (F-03 of docs/research/security-review-2026-11-27.md).
+// accepts no manifest (F-03 of the security review of 2026-11-27).
 var ErrNoPin = errors.New("release: this controller has no manifest pin (a build without JOBVM_RELEASE_MANIFEST_SHA256); it does not copy from the release")
 
 // ErrNotInRelease tells that the release or the file does not exist.
@@ -180,7 +180,7 @@ func (s *Source) client() *http.Client {
 
 // CheckRedirect follows at most 5 redirects, only on the host of the
 // first request and never from https to http (F-11 of
-// docs/research/security-review-2026-11-27.md). One exception: GitHub
+// the security review of 2026-11-27). One exception: GitHub
 // sends a release asset download from github.com to a host under
 // githubusercontent.com (for example release-assets.githubusercontent.com).
 // The manifest pin and the SHA-256 check cover the bytes from that host.

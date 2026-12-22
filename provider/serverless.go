@@ -111,7 +111,7 @@ type ServerlessCounter interface {
 }
 
 // ServerlessPrescaler is an optional method set of a Serverless port: the
-// pre-scale of a burst (docs/design/serverless-prescale.md). The port has
+// pre-scale of a burst (the design notes). The port has
 // it only when the install turns the pre-scale on (GCP: Terraform
 // serverless_prescale). The controller sets a warm-instance floor for
 // each shape from the number of open tasks of that shape.

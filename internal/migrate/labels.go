@@ -232,8 +232,7 @@ func matchGitHub(l string, o Options) (size, string, bool) {
 		note: "larger runner: the name gives the vCPU count; check the size in the runner settings"}, "", true
 }
 
-// Blacksmith. Labels from the repository research
-// (docs/research/runnersbench-compare-2026-11.md, docs/outreach/):
+// Blacksmith. Labels from the repository research:
 // blacksmith-<N>vcpu-ubuntu-<2404|2204>[-arm]. The repository has no RAM
 // table for Blacksmith, so JobVM gives its default of 4 GB per vCPU.
 var blacksmith = regexp.MustCompile(`^blacksmith-(\d+)vcpu-ubuntu-(2404|2204)(-arm)?$`)
@@ -248,8 +247,7 @@ func matchBlacksmith(l string, _ Options) (size, string, bool) {
 	return size{}, "", false
 }
 
-// WarpBuild. Labels from docs/research/runnersbench-compare-2026-11.md and
-// docs/outreach/design-partners.md: warp-ubuntu-<latest|2404|2204>-<x64|arm64>-<N>x.
+// WarpBuild. Labels from the repository research: warp-ubuntu-<latest|2404|2204>-<x64|arm64>-<N>x.
 // N is the vCPU count.
 var warpbuild = regexp.MustCompile(`^warp-ubuntu-(latest|2404|2204)-(x64|arm64)-(\d+)x$`)
 
@@ -263,7 +261,7 @@ func matchWarpBuild(l string, _ Options) (size, string, bool) {
 	return size{}, "", false
 }
 
-// Namespace. Labels from docs/research/runnersbench-compare-2026-11.md:
+// Namespace. Labels from the repository research:
 // nscloud-ubuntu-<22.04|24.04>-<amd64|arm64>-<CPU>x<GB>. A profile label
 // (namespace-profile-NAME) names a size that is set in the Namespace
 // dashboard, not in the label.
@@ -306,8 +304,7 @@ func matchUbicloud(l string, _ Options) (size, string, bool) {
 	return size{}, "", false
 }
 
-// Depot. Labels from docs/research/runnersbench-compare-2026-11.md and
-// docs/outreach/design-partners.md: depot-ubuntu-<latest|24.04|22.04>[-arm][-N].
+// Depot. Labels from the repository research: depot-ubuntu-<latest|24.04|22.04>[-arm][-N].
 // Without -N the runner has 2 vCPU.
 var depot = regexp.MustCompile(`^depot-ubuntu-(latest|24\.04|22\.04)(-arm)?(?:-(\d+))?$`)
 
@@ -347,7 +344,7 @@ func matchBuildJet(l string, _ Options) (size, string, bool) {
 	return size{}, "", false
 }
 
-// Backmesh. docs/research/competitors/backmesh-2026-11.md gives the class
+// Backmesh. The repository research gives the class
 // backmesh-ubuntu-2404-<N>vcpu. It names the -kvm-, -highmem-, arm64 and
 // -public- classes, but not their exact form, so they are not mapped.
 var backmesh = regexp.MustCompile(`^backmesh-ubuntu-2404-(\d+)vcpu$`)

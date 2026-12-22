@@ -17,21 +17,21 @@ import (
 )
 
 // EventFilter is the Cloud Logging filter for the events of an install
-// since a time. event, when it is not empty, selects one event name, or
+// since a time, with the origin of the install (eventorigin.go). event, when it is not empty, selects one event name, or
 // several names with a comma between them (one read for several small
 // event names: each entries:list call takes 1.5 to 7 s).
-func EventFilter(install string, since time.Time, event string) string {
-	return EventRangeFilter(install, since, time.Time{}, event)
+func EventFilter(o Origin, install string, since time.Time, event string) string {
+	return EventRangeFilter(o, install, since, time.Time{}, event)
 }
 
 // EventRangeFilter is EventFilter with an end time: the events from
 // since to until, both included. A zero until has no end.
-func EventRangeFilter(install string, since, until time.Time, event string) string {
+func EventRangeFilter(o Origin, install string, since, until time.Time, event string) string {
 	if install == "" {
 		install = "jobvm"
 	}
 	f := fmt.Sprintf(`resource.type="cloud_run_revision" AND jsonPayload.jobvm_event>=1 AND jsonPayload.install=%q AND timestamp>=%q`,
-		install, since.UTC().Format(time.RFC3339))
+		install, since.UTC().Format(time.RFC3339)) + o.Clause()
 	if !until.IsZero() {
 		f += fmt.Sprintf(` AND timestamp<=%q`, until.UTC().Format(time.RFC3339Nano))
 	}
@@ -49,8 +49,8 @@ func EventRangeFilter(install string, since, until time.Time, event string) stri
 
 // JobFilter is the Cloud Logging filter for the events of one job ID of
 // an install since a time.
-func JobFilter(install string, since time.Time, jobID string) string {
-	return EventFilter(install, since, "") + fmt.Sprintf(` AND jsonPayload.job_id=%q`, jobID)
+func JobFilter(o Origin, install string, since time.Time, jobID string) string {
+	return EventFilter(o, install, since, "") + fmt.Sprintf(` AND jsonPayload.job_id=%q`, jobID)
 }
 
 // ReadEventsEach reads the events of an install from since to until
@@ -58,8 +58,8 @@ func JobFilter(install string, since time.Time, jobID string) string {
 // one page of pageSize lines at a time, and calls fn for each event. The
 // memory holds one page of raw lines only. event, when it is not empty,
 // selects one event name.
-func ReadEventsEach(ctx context.Context, api API, project, install string, since, until time.Time, event string, max, pageSize int, fn func(events.Record) error) error {
-	err := ReadLogsEach(ctx, api, project, EventRangeFilter(install, since, until, event), max, pageSize, func(es []LogEntry) error {
+func ReadEventsEach(ctx context.Context, api API, o Origin, project, install string, since, until time.Time, event string, max, pageSize int, fn func(events.Record) error) error {
+	err := ReadLogsEach(ctx, api, project, EventRangeFilter(o, install, since, until, event), max, pageSize, func(es []LogEntry) error {
 		for i := range es {
 			if r, ok := events.FromFields(es[i].Timestamp, es[i].JSONPayload); ok {
 				if err := fn(r); err != nil {
@@ -78,8 +78,8 @@ func ReadEventsEach(ctx context.Context, api API, project, install string, since
 
 // ReadJobEvents returns the events of one job ID of an install since a
 // time, newest first (at most max).
-func ReadJobEvents(ctx context.Context, api API, project, install string, since time.Time, jobID string, max int) ([]events.Record, error) {
-	es, err := ReadLogs(ctx, api, project, JobFilter(install, since, jobID), max)
+func ReadJobEvents(ctx context.Context, api API, o Origin, project, install string, since time.Time, jobID string, max int) ([]events.Record, error) {
+	es, err := ReadLogs(ctx, api, project, JobFilter(o, install, since, jobID), max)
 	if err != nil {
 		return nil, fmt.Errorf("read events from Cloud Logging: %w", err)
 	}
@@ -94,8 +94,8 @@ func ReadJobEvents(ctx context.Context, api API, project, install string, since 
 
 // ReadEvents returns the events of an install since a time, newest first
 // (at most max).
-func ReadEvents(ctx context.Context, api API, project, install string, since time.Time, event string, max int) ([]events.Record, error) {
-	es, err := ReadLogs(ctx, api, project, EventFilter(install, since, event), max)
+func ReadEvents(ctx context.Context, api API, o Origin, project, install string, since time.Time, event string, max int) ([]events.Record, error) {
+	es, err := ReadLogs(ctx, api, project, EventFilter(o, install, since, event), max)
 	if err != nil {
 		return nil, fmt.Errorf("read events from Cloud Logging: %w", err)
 	}

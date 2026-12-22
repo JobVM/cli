@@ -178,7 +178,7 @@ func NextStep(stages []Stage, rs []Report, sc StepContext) string {
 		if sc.Provider == "homelab" {
 			return "start the controller (INCUS_ADMIN_GID=$(getent group incus-admin | cut -d: -f3) docker compose up -d, or systemctl start jobvm-controller), then: " + doctor + " --stage deployed"
 		}
-		return "in " + dir + ": " + tf + " init && " + tf + " plan -out tfplan, read the plan, " + tf + " apply tfplan; then: " + doctor + " --stage deployed"
+		return "with jobvm install: run the same jobvm install command again (it does the next steps). With jobvm init: in " + dir + ": " + tf + " init && " + tf + " plan -out tfplan, read the plan, " + tf + " apply tfplan; then: " + doctor + " --stage deployed"
 	case Deployed:
 		if sc.Provider == "homelab" {
 			return docsurl.Links("create and install the GitHub App (docs/homelab.md step 4), then: ") + doctor + " --stage github --repo " + repo
@@ -216,8 +216,8 @@ func NextStep(stages []Stage, rs []Report, sc StepContext) string {
 }
 
 // ShellQuote returns s quoted for a shell command line when it has a
-// character other than letters, digits and -_./:=@+%,~ (for example a
-// space in a folder path). It uses single quotes: they work in sh, bash,
+// character other than letters, digits and -_./:=@+%, (for example a
+// space in a folder path, or "~", which a shell expands). It uses single quotes: they work in sh, bash,
 // zsh and PowerShell. A single quote in s gets the sh escape: end the
 // quote, a backslash and the quote, then a new quote.
 func ShellQuote(s string) string {
@@ -226,7 +226,7 @@ func ShellQuote(s string) string {
 	}
 	safe := true
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@+%,~", r)) {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@+%,", r)) {
 			safe = false
 			break
 		}

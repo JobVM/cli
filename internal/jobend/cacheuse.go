@@ -4,7 +4,7 @@
 package jobend
 
 // The cache content use part of the job profile (jobprof.CacheUseOut;
-// D5 of docs/research/data-instrumentation-2026-11.md, docs/ebpf.md
+// D5 of a study, docs/ebpf.md
 // "Cache content use"): for each actions/cache restore, the restored
 // bytes and files, the largest top folders of the archive with their
 // size, and the share of their folders in which the job read a file

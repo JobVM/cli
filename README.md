@@ -22,7 +22,9 @@ your `PATH`, it also verifies the signature of `SHA256SUMS`. It puts
 `jobvm` in `~/.local/bin`. Set `JOBVM_INSTALL_DIR` for another folder,
 and `JOBVM_VERSION=X.Y.Z` for another release (for example a
 pre-release). Set `JOBVM_REQUIRE_COSIGN=1` to stop when `cosign` is not
-on your `PATH`.
+on your `PATH`. Use it on a production host. Without `cosign`, the
+installer prints a warning and checks only the SHA-256. That check finds
+a broken download, not a changed release.
 
 On Windows, or to do each step yourself, download the archive for your
 system from the

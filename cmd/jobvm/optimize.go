@@ -355,7 +355,7 @@ func toolName(s string) string {
 	return s
 }
 
-func (g *mcpGuard) excluded(repo string) bool { return repo != "" && slices.Contains(g.Exclude, repo) }
+func (g *mcpGuard) excluded(repo string) bool { return optimizewire.RepoIn(g.Exclude, repo) }
 
 // Call implements toolCall.
 func (g *mcpGuard) Call(ctx context.Context, tool string, args json.RawMessage) (env json.RawMessage, err error) {

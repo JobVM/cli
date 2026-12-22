@@ -4,7 +4,7 @@
 package gitlab
 
 // The plan of jobvm setup gitlab (phase 2 of
-// docs/design/gitlab-runners-2026-11.md, section 7). One JobVM tag needs
+// the design notes). One JobVM tag needs
 // one runner in each place where a job can ask for it: a group of
 // Config.Groups, or a project of Config.Projects outside the groups. The
 // plan has the tags that the operator names and the tags that a scan of

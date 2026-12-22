@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package cost has the per-job cost estimate, the GitHub-hosted price
-// table and the report of "jobvm cost". See docs/design/cost-and-placement.md,
+// table and the report of "jobvm cost". See the design notes,
 // section 1. It has no cloud SDK imports.
 package cost
 

@@ -27,7 +27,7 @@ import (
 
 // lsRemoteArgs are the git arguments that check a module source. "--"
 // ends the options, so a URL that starts with "-" is not an option (F-13
-// of docs/research/security-review-2026-11-27.md).
+// of the security review of 2026-11-27).
 func lsRemoteArgs(url, ref string) []string {
 	args := []string{"ls-remote", "--exit-code", "--", url}
 	if ref != "" {
@@ -81,6 +81,9 @@ func (o *initOpts) gcpChecks(ctx context.Context, out io.Writer) error {
 		return nil
 	}
 	o.enableAPIs(ctx, api, out)
+	if err := o.checkNameFree(ctx, api, out); err != nil {
+		return err
+	}
 	if err := o.checkInstalls(ctx, api, out); err != nil {
 		return err
 	}
@@ -232,7 +235,12 @@ func (o *initOpts) quotaPrecheck(ctx context.Context, api gcpdoctor.API, out io.
 	if !o.FitQuotas {
 		o.quotaShort = true
 		p := rep.Fit(keep)
-		fmt.Fprintf(out, "  Or start small now and ask for quota later: run jobvm init again with --fit-quotas --force. It sets:\n")
+		again := "run jobvm init again with --fit-quotas --force"
+		if o.install {
+			// jobvm install keeps an existing main.tf and skips this check.
+			again = "run jobvm install again with --fit-quotas. When " + core.ShellQuote(filepath.Join(o.Dir, "main.tf")) + " exists, delete it first: jobvm install keeps an existing main.tf"
+		}
+		fmt.Fprintf(out, "  Or start small now and ask for quota later: %s. It sets:\n", again)
 		for _, c := range p.Changes {
 			fmt.Fprintln(out, "    "+c)
 		}
@@ -353,9 +361,9 @@ func isLocalSource(src string) bool {
 
 // checkModuleSource checks that terraform init can read the module: a
 // local path has main.tf, and a git source answers git ls-remote. The
-// JobVM repository is private until the launch (docs/distribution.md),
+// JobVM repository is private until the launch (the release process notes),
 // so the default source fails for a new customer (finding 1 of
-// docs/research/fresh-install-2026-11-26.md).
+// a study).
 func (o *initOpts) checkModuleSource(ctx context.Context, out io.Writer) error {
 	src := o.ModuleSource
 	hint := ""

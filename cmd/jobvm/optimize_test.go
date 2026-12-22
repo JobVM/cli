@@ -152,7 +152,7 @@ func (f *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
 func TestOptimizeCommand(t *testing.T) {
 	f := newFakeConsole(t)
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"optimize", "--project", "p1"}, &out)
+	code, err := run(context.Background(), []string{"optimize", "--project", "proj-p1"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v\n%s", code, err, out.String())
 	}
@@ -164,7 +164,7 @@ func TestOptimizeCommand(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"optimize", "--project", "p1", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"optimize", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep struct {
@@ -178,28 +178,28 @@ func TestOptimizeCommand(t *testing.T) {
 	id := rep.Findings[0].ID
 
 	out.Reset()
-	if code, err := run(context.Background(), []string{"optimize", "dismiss", id, "--project", "p1", "--reason", "a benchmark"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"optimize", "dismiss", id, "--project", "proj-p1", "--reason", "a benchmark"}, &out); err != nil || code != 0 {
 		t.Fatalf("dismiss: %d %v", code, err)
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"optimize", "show", id, "--project", "p1"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"optimize", "show", id, "--project", "proj-p1"}, &out); err != nil || code != 0 {
 		t.Fatalf("show: %d %v", code, err)
 	}
 	if s := out.String(); !strings.Contains(s, "dismissed") || !strings.Contains(s, "a benchmark") || !strings.Contains(s, "Evidence") {
 		t.Errorf("show:\n%s", s)
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"optimize", "--project", "p1", "--status", "dismissed"}, &out); err != nil || code != 0 ||
+	if code, err := run(context.Background(), []string{"optimize", "--project", "proj-p1", "--status", "dismissed"}, &out); err != nil || code != 0 ||
 		!strings.Contains(out.String(), "rightsize/downsize") || strings.Contains(out.String(), "flaky/flaky") {
 		t.Errorf("status filter: %d %v\n%s", code, err, out.String())
 	}
-	if code, _ := run(context.Background(), []string{"optimize", "accept", "f-zz", "--project", "p1"}, &out); code == 0 {
+	if code, _ := run(context.Background(), []string{"optimize", "accept", "f-zz", "--project", "proj-p1"}, &out); code == 0 {
 		t.Error("a bad id passed")
 	}
-	if code, err := run(context.Background(), []string{"optimize", "show", "f-000000000000", "--project", "p1"}, &out); code != 1 || err == nil || !strings.Contains(err.Error(), "not_found") {
+	if code, err := run(context.Background(), []string{"optimize", "show", "f-000000000000", "--project", "proj-p1"}, &out); code != 1 || err == nil || !strings.Contains(err.Error(), "not_found") {
 		t.Errorf("unknown finding: %d %v", code, err)
 	}
-	if code, _ := run(context.Background(), []string{"optimize", "--project", "p1", "--status", "open"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"optimize", "--project", "proj-p1", "--status", "open"}, &out); code != 2 {
 		t.Errorf("bad status: %d", code)
 	}
 	if strings.Join(f.calls, ",") != "list_findings,list_findings,status,get_finding,list_findings,get_finding" {
@@ -331,7 +331,7 @@ func TestMCPCommand(t *testing.T) {
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query_jobs","arguments":{"repo":"acme/secret"}}}` + "\n")
 	out.Reset()
 	auditFile := t.TempDir() + "/audit.jsonl"
-	if code, err := run(context.Background(), []string{"mcp", "--project", "p1", "--scope", "read", "--exclude", "acme/secret", "--audit", auditFile}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"mcp", "--project", "proj-p1", "--scope", "read", "--exclude", "acme/secret", "--audit", auditFile}, &out); err != nil || code != 0 {
 		t.Fatalf("mcp: %d %v", code, err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -356,7 +356,7 @@ func TestMCPCommand(t *testing.T) {
 	if err != nil || strings.Count(string(b), `"event":"optimizer.tool_call"`) != 4 || !strings.Contains(string(b), `"reason":"denied"`) {
 		t.Errorf("audit %v:\n%s", err, b)
 	}
-	if code, _ := run(context.Background(), []string{"mcp", "--project", "p1", "--scope", "admin"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"mcp", "--project", "proj-p1", "--scope", "admin"}, &out); code != 2 {
 		t.Errorf("bad scope: %d", code)
 	}
 }
@@ -366,37 +366,37 @@ func TestOptimizePRCommandAndMCPGuard(t *testing.T) {
 	var out bytes.Buffer
 
 	// Happy path: generate + open draft PR.
-	code, err := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/ci.yml"}, &out)
+	code, err := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj-x", "--path", ".github/workflows/ci.yml"}, &out)
 	if err != nil || code != 0 || !strings.Contains(out.String(), "opened draft PR #12") || !strings.Contains(out.String(), "p-111111111111") {
 		t.Fatalf("pr open: %d %v\n%s", code, err, out.String())
 	}
 
 	// Stored proposal + JSON.
 	out.Reset()
-	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--proposal", "p-222222222222", "--json"}, &out)
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj-x", "--proposal", "p-222222222222", "--json"}, &out)
 	if err != nil || code != 0 || !strings.Contains(out.String(), `"proposal_id": "p-222222222222"`) {
 		t.Fatalf("pr json: %d %v\n%s", code, err, out.String())
 	}
 
 	// Already open PR.
 	out.Reset()
-	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/existing.yml"}, &out)
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj-x", "--path", ".github/workflows/existing.yml"}, &out)
 	if err != nil || code != 0 || !strings.Contains(out.String(), "already open") {
 		t.Fatalf("pr already open: %d %v\n%s", code, err, out.String())
 	}
 
 	// Rejected proposal exits 1.
 	out.Reset()
-	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--path", ".github/workflows/stale.yml"}, &out)
+	code, err = run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj-x", "--path", ".github/workflows/stale.yml"}, &out)
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "stale_old_value") {
 		t.Fatalf("pr rejected: %d %v", code, err)
 	}
 
 	// Bad IDs exit 2 before calling the console.
-	if code, _ := run(context.Background(), []string{"optimize", "pr", "p-0123456789ab", "--project", "proj"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"optimize", "pr", "p-0123456789ab", "--project", "proj-x"}, &out); code != 2 {
 		t.Errorf("proposal ID as finding ID: %d", code)
 	}
-	if code, _ := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj", "--proposal", "f-0123456789ab"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"optimize", "pr", "f-0123456789ab", "--project", "proj-x", "--proposal", "f-0123456789ab"}, &out); code != 2 {
 		t.Errorf("finding ID as proposal ID: %d", code)
 	}
 
@@ -407,7 +407,7 @@ func TestOptimizePRCommandAndMCPGuard(t *testing.T) {
 	mcpStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"open_pr","arguments":{"finding_id":"f-0123456789ab"}}}` + "\n")
 	out.Reset()
 	auditFile := t.TempDir() + "/audit.jsonl"
-	if code, err := run(context.Background(), []string{"mcp", "--project", "proj", "--scope", "propose", "--audit", auditFile}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"mcp", "--project", "proj-x", "--scope", "propose", "--audit", auditFile}, &out); err != nil || code != 0 {
 		t.Fatalf("mcp: %d %v", code, err)
 	}
 	if !strings.Contains(out.String(), "-32602") || !strings.Contains(out.String(), "unknown_tool") {

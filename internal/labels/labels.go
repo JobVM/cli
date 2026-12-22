@@ -605,7 +605,7 @@ var ProfileParts = []string{"cpu-profile", "offcpu", "exec-trace", "disk-io", "s
 // Terraform default of ebpf_profiling, and the controller default without
 // JOBVM_EBPF_PROFILING). extras=profiling does not turn them on; the
 // label extras=<part> does. udp and tls-sni (R8 of
-// docs/research/observability-review-2026-11-28.md) wait for a
+// a study) wait for a
 // measurement on GCE (docs/ebpf.md "UDP and QUIC bytes", "TLS server
 // names"); tls-sni also records host names. pmu (R10) changes the
 // launch request of C4 and C4A VMs (the guest PMU) and waits for a test
@@ -858,7 +858,7 @@ func (s Spec) Families() []string {
 	return strings.Split(s.Family, "+")
 }
 
-// The spot strategies of the spot= key (docs/design/cost-and-placement.md, section 2).
+// The spot strategies of the spot= key (the design notes).
 const (
 	StrategySpotFirst     = "spot-first"     // spot in all candidates and zones, then on-demand
 	StrategySpotOnly      = "spot-only"      // never on-demand; the job waits and retries

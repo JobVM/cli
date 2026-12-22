@@ -39,7 +39,7 @@ const (
 	// AttrCPU is the CPU model that the guest sees (the first "model
 	// name" line of /proc/cpuinfo), as plain text. It is the only value
 	// that is not a list of pairs. D2 of
-	// docs/research/data-instrumentation-2026-11.md.
+	// a study.
 	AttrCPU = "jobvm/cpu"
 	// AttrPreempt: the agent got the spot preemption notice
 	// (docs/spot-notice.md). notice is the Unix ms of the notice, and
@@ -53,7 +53,7 @@ const (
 	AttrBundlePrefix = "jobvm/bundle-"
 	// AttrFetchPrefix starts the boot probe of one bundle download
 	// (startup.sh bundle_get and startup-windows.ps1 Get-Bundle;
-	// docs/research/us-central1-b-google-api-2026-12-01.md):
+	// a study):
 	// jobvm/fetch-cache and jobvm/fetch-otelcol. The agent writes it only
 	// when the download needed more than one try, or failed with a
 	// transient error: tries, seconds, curl_exit, http (0: no HTTP

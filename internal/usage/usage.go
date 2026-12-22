@@ -259,7 +259,7 @@ var CountWriteGap = time.Second
 // countQueue holds the counts of one shard key that wait for a write.
 // While one goroutine writes, more counts come in; the next write takes
 // all of them (a group commit). Before, a burst of 2,000 job starts
-// (scalebench, docs/research/scalability-2026-11.md) got GCS 429 on the
+// (scalebench, a study) got GCS 429 on the
 // 32 shards, and 841 jobs were not counted.
 type countQueue struct {
 	ops     []*countOp

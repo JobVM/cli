@@ -169,10 +169,10 @@ func TestDispatchDoctorStatusAndLogs(t *testing.T) {
 		{[]string{"quota"}, 2, false},
 		{[]string{"quota", "help"}, 0, false},
 		{[]string{"cache"}, 2, false},
-		{[]string{"status", "--provider", "homelab", "--project", "p"}, 0, true},
+		{[]string{"status", "--provider", "homelab", "--project", "proj-p"}, 0, true},
 		{[]string{"logs"}, 0, true},
 		{[]string{"logs", "42", "43"}, 0, true},
-		{[]string{"logs", "42", "--provider", "homelab", "--project", "p"}, 0, true},
+		{[]string{"logs", "42", "--provider", "homelab", "--project", "proj-p"}, 0, true},
 	}
 	for _, tc := range dispatchCases {
 		var out bytes.Buffer
@@ -495,7 +495,7 @@ func TestVersionBranches(t *testing.T) {
 	if code, err := versionCmd(ctx, []string{"--project", ""}, &out); code != 2 || err == nil {
 		t.Fatal("versionCmd empty project succeeded")
 	}
-	if code, err := versionCmd(ctx, []string{"--project", "p", "--provider", "homelab"}, &out); code != 2 || err == nil {
+	if code, err := versionCmd(ctx, []string{"--project", "proj-p", "--provider", "homelab"}, &out); code != 2 || err == nil {
 		t.Fatal("versionCmd homelab succeeded")
 	}
 
@@ -781,10 +781,10 @@ func TestCostEventsAndCacheBranches(t *testing.T) {
 	// costCmd validation and helper branches.
 	for _, args := range [][]string{
 		{"--nope"},
-		{"--real", "--billing-table", "p.d.t", "--project", "p"},
-		{"--by", "job", "--project", "p"},
-		{"--repo", "a/b,c/d", "--project", "p"},
-		{"--since", "bad", "--project", "p"},
+		{"--real", "--billing-table", "p.d.t", "--project", "proj-p"},
+		{"--by", "job", "--project", "proj-p"},
+		{"--repo", "a/b,c/d", "--project", "proj-p"},
+		{"--since", "bad", "--project", "proj-p"},
 		{"--provider", "gcp"},
 		{"--real", "--provider", "homelab"},
 	} {
@@ -826,10 +826,10 @@ func TestCostEventsAndCacheBranches(t *testing.T) {
 	// eventsCmd and cacheCmd branches.
 	for _, args := range [][]string{
 		{"--nope"},
-		{"--since", "bad", "--project", "p"},
-		{"--event", "no.such.event", "--project", "p"},
-		{"--list", "-1", "--project", "p"},
-		{"--max", "0", "--project", "p"},
+		{"--since", "bad", "--project", "proj-p"},
+		{"--event", "no.such.event", "--project", "proj-p"},
+		{"--list", "-1", "--project", "proj-p"},
+		{"--max", "0", "--project", "proj-p"},
 		{"--provider", "gcp"},
 	} {
 		out.Reset()
@@ -845,8 +845,8 @@ func TestCostEventsAndCacheBranches(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"report", "--nope"},
-		{"report", "--since", "bad", "--project", "p"},
-		{"report", "--max", "0", "--project", "p"},
+		{"report", "--since", "bad", "--project", "proj-p"},
+		{"report", "--max", "0", "--project", "proj-p"},
 		{"report", "--provider", "gcp"},
 	} {
 		out.Reset()

@@ -143,7 +143,7 @@ type QuotaReport struct {
 	Status    provider.Status
 	// GPUsAllRegions is the GPUS_ALL_REGIONS limit (HasGPULimit: read).
 	// A new project has 0: no gpu= job can start (finding 16 of
-	// docs/research/fresh-install-2026-11-26.md).
+	// a study).
 	GPUsAllRegions float64
 	HasGPULimit    bool
 }

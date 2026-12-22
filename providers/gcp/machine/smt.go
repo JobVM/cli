@@ -19,7 +19,7 @@ import (
 // N cores. GCE bills the 2N vCPUs of the type, and the vCPU quota counts
 // them too. Thus the Candidate has CPU = 2N, the price of the 2N type and
 // ThreadsPerCore = 1. Measured on c3d and c4d (8 vCPU types,
-// docs/research/x64-speed-options-2026-12-05.md). The other families with
+// a study). The other families with
 // 2 threads per core follow the Compute Engine page "Set the number of
 // threads per core"; JobVM did not test them.
 //

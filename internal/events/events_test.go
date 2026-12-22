@@ -100,7 +100,7 @@ func TestEmitLine(t *testing.T) {
 	e := &Emitter{
 		Log:     slog.New(slog.NewJSONHandler(&buf, nil)),
 		Count:   func(_ context.Context, ev, r string) { counted = append(counted, ev+"/"+r) },
-		Install: "jobvm", Env: "production",
+		Install: "jobvm", Env: "production", Origin: "00112233",
 		Now: func() time.Time { return at },
 		LogAttrs: func(context.Context) []any {
 			return []any{"trace_id", "x", "logging.googleapis.com/trace", "projects/p/traces/abc"}
@@ -121,7 +121,7 @@ func TestEmitLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"jobvm_event": float64(1), "event": "launch.done", "reason": "vm", "install": "jobvm",
+	want := map[string]any{"jobvm_event": float64(1), "event": "launch.done", "reason": "vm", "install": "jobvm", "jobvm_origin": "00112233",
 		"env": "production", "job_id": "123", "run_id": "9", "repo": "acme/web", "vm": "jobvm-123", "spot": true,
 		"attempt": float64(2), "duration_ms": float64(1500), "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
 		"logging.googleapis.com/trace": "projects/p/traces/abc", "time": "2026-11-22T09:15:02.113Z", "msg": "event launch.done"}

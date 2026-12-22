@@ -377,7 +377,7 @@ type ProfileNetDest struct {
 }
 
 // ProfileNet is the flow part of the profile (jobprof.NetOut, D1 of
-// docs/research/data-instrumentation-2026-11.md): the size of the flow
+// a study): the size of the flow
 // file net.jsonl.gz (FileBytes: the operator picks a size limit from
 // it) and the 10 domains with the most bytes. The raw host names are
 // only in the file, in the profiles bucket.
@@ -548,7 +548,7 @@ func (t *ProfileTLS) clean() {
 }
 
 // The job-end inventory (jobprof.InvOut, D8 of
-// docs/research/data-instrumentation-2026-11.md, docs/ebpf.md "Job-end
+// a study, docs/ebpf.md "Job-end
 // inventory"). The full list of the packages and images is only in the
 // file inventory.json.gz of the profiles bucket. The report has the
 // folder sizes, the counts and the action refs.
@@ -826,7 +826,7 @@ func parseProfile(s string, limit int) (Profile, bool) {
 	}
 	// A job can write profile.json. A file with many small objects or
 	// deep nesting is refused before the decode (F-07 of
-	// docs/research/security-review-2026-11-27.md).
+	// the security review of 2026-11-27).
 	if jsonguard.Check(s, profileShape) != nil {
 		return Profile{}, false
 	}

@@ -7,14 +7,16 @@
 # Settings (environment variables):
 #   JOBVM_VERSION         the release: latest (default), X.Y.Z or vX.Y.Z.
 #   JOBVM_INSTALL_DIR     the folder for jobvm (default: $HOME/.local/bin).
-#   JOBVM_REQUIRE_COSIGN  1: stop when cosign is not on PATH.
+#   JOBVM_REQUIRE_COSIGN  1: stop when cosign is not on PATH. Use it on a
+#                         production host.
 #
 # The script:
 #   1. Finds the archive of this system: linux or darwin, amd64 or arm64.
 #   2. Downloads the archive and SHA256SUMS of the release.
 #   3. When cosign is on PATH, verifies the signature of SHA256SUMS
 #      (SHA256SUMS.sigstore.json): keyless, from the release workflow of
-#      jobvm/cli at the tag of the release.
+#      jobvm/cli at the tag of the release. Without cosign, it prints a
+#      warning on stderr and continues.
 #   4. Compares the SHA-256 of the archive with SHA256SUMS.
 #   5. Puts jobvm in the folder and runs "jobvm version".
 #
@@ -41,7 +43,7 @@ die() {
 main() {
 case "${1:-}" in
   -h | --help)
-    sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+    sed -n '2,24p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     exit 0
     ;;
   "") ;;
@@ -134,7 +136,15 @@ if command -v cosign >/dev/null 2>&1; then
 elif [ "${JOBVM_REQUIRE_COSIGN:-}" = 1 ]; then
   die "cosign is not on PATH, and JOBVM_REQUIRE_COSIGN=1"
 else
-  say "cosign is not on PATH: the signature of SHA256SUMS is not verified (the SHA-256 check follows)"
+  # The warning goes to stderr, so that it stays visible when stdout goes
+  # to a log (audit finding A-09).
+  {
+    printf '\n'
+    printf 'jobvm install: WARNING: the signature of SHA256SUMS is NOT verified: cosign is not on PATH.\n'
+    printf 'jobvm install: WARNING: the SHA-256 check that follows finds a broken download, not a changed release.\n'
+    printf 'jobvm install: WARNING: for a production host, install cosign and run this script again with JOBVM_REQUIRE_COSIGN=1.\n'
+    printf '\n'
+  } >&2
 fi
 
 # 4. The SHA-256 of the archive.

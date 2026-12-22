@@ -4,7 +4,7 @@
 package main
 
 // "jobvm install": the one-command install path for Google Cloud
-// (docs/ai/gcp.md, docs/research/setup-review-2026-11.md part 4). It
+// (docs/ai/gcp.md). It
 // reuses the steps of jobvm init (the APIs, the quota pre-check, main.tf)
 // and the doctor stages, and it runs Terraform or OpenTofu.
 //
@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -77,7 +78,17 @@ const installUsage = `jobvm install: install JobVM in a Google Cloud project wit
 
   jobvm install --project P --owner ORG [--region R] [--dir D] [--yes]
                 [--approve-apply] [--state-bucket B] [--fit-quotas]
-                [--production]
+                [--production] [--json]
+                [--name NAME] [--env ENV] [--max-vms N] [--egress MODE]
+
+A second install in a project, for example a test install beside
+production, needs its own --name, --env and --dir:
+
+  jobvm install --project P --owner ORG --dir ci-test \
+                --name ci-test --env test --max-vms 2
+
+When main.tf exists, jobvm install does not change it: a flag with
+another value than main.tf stops with exit code 2.
 
 --production writes the recommended production settings in main.tf
 (examples/production of the module), not only the required values.
@@ -90,18 +101,43 @@ Each change asks one time. --yes answers yes, except for the apply: the
 apply always asks, unless --approve-apply is given. Run the same command
 again after a stop: it skips the done steps.
 
+Exit codes: 0 done, 1 a stop with a FAIL or a step for you, 2 an error,
+3 the stop before the apply (the plan needs your approval).
+
+--json prints one JSON object on stdout at the end of the run: the step,
+the status, the exit code, the next command, and the plan summary at the
+stop before the apply. The text goes to stderr. It asks no question: a
+change needs --yes, and the apply needs --approve-apply.
+
 Flags:
 `
 
 func installCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	if wantsJSON(args) {
+		return installJSON(ctx, args, out)
+	}
+	code, err := (&installer{out: out}).main(ctx, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0, nil
+	}
+	return code, err
+}
+
+// main reads the flags and runs the steps. -h gives flag.ErrHelp.
+func (i *installer) main(ctx context.Context, args []string) (int, error) {
+	out := i.out
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(out)
-	o := &initOpts{Provider: "gcp", Auth: "app", MaxVMs: defaultMaxVMs}
+	o := &initOpts{Provider: "gcp", Auth: "app", MaxVMs: defaultMaxVMs, install: true}
+	i.o, i.flags = o, fs
 	fs.StringVar(&o.Project, "project", firstEnv("JOBVM_PROJECT"), "the Google Cloud project ID")
 	fs.StringVar(&o.Region, "region", firstEnv("JOBVM_REGION"), "the region (default us-central1)")
 	fs.StringVar(&o.Owner, "owner", "", "the GitHub organization or user that uses the runners")
 	fs.StringVar(&o.Dir, "dir", "jobvm-install", "the folder for main.tf and the state")
 	fs.StringVar(&o.Name, "name", "jobvm", "the install name (prefix of all resources)")
+	fs.StringVar(&o.Env, "env", "", envUsage)
+	fs.IntVar(&o.MaxVMs, "max-vms", defaultMaxVMs, strings.TrimPrefix(maxVMsUsage, "gcp: "))
+	fs.StringVar(&o.Egress, "egress", "", strings.TrimPrefix(egressUsage, "gcp: "))
 	fs.BoolVar(&o.Yes, "yes", false, "answer yes to each change, except the apply (for CI and AI agents)")
 	approve := fs.Bool("approve-apply", false, "apply the plan without a question (read the plan of an earlier run first)")
 	fs.StringVar(&o.StateBucket, "state-bucket", "", "keep the Terraform state in this GCS bucket; jobvm install creates it after a yes when it does not exist")
@@ -111,16 +147,21 @@ func installCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image (a release CLI: the public image ghcr.io/jobvm/controller, pinned by digest in the module; a dev CLI: REGION-docker.pkg.dev/PROJECT/jobvm/controller:latest)")
 	fs.StringVar(&o.IaC, "iac", "", "terraform or tofu (OpenTofu) (default: the first on PATH, terraform first)")
 	fs.BoolVar(&o.Production, "production", false, strings.TrimPrefix(productionUsage, "gcp: "))
-	fs.Usage = func() { fmt.Fprint(out, installUsage); fs.PrintDefaults() }
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0, nil
-		}
+	fs.Bool("json", false, "print one JSON object on stdout at the end, and the text on stderr (for scripts and AI agents)")
+	if err := parseFlags(fs, args, out, installUsage); err != nil {
 		return 2, err
 	}
 	if fs.NArg() > 0 {
 		return 2, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "env":
+			o.envSet = true
+		case "max-vms":
+			o.maxVMsSet, o.maxVMsFlag = true, o.MaxVMs
+		}
+	})
 	if o.IaC == "" {
 		b, err := installIaC()
 		if err != nil {
@@ -133,7 +174,12 @@ func installCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	}
 	o.CreateStateBucket = o.StateBucket != ""
 	o.in = bufio.NewReader(stdin)
-	i := &installer{o: o, out: out, approve: *approve, run: installRunner}
+	if i.json {
+		// No question with --json: an agent can have an open stdin that
+		// never gives a line. Each question gets no answer.
+		o.in = bufio.NewReader(strings.NewReader(""))
+	}
+	i.approve, i.run, i.ready = *approve, installRunner, true
 	return i.install(ctx)
 }
 
@@ -157,6 +203,17 @@ type installer struct {
 	// The fingerprints of the plan of this run and of the last run that
 	// showed a plan (the file planSumFile). "": not known.
 	planSum, lastSum string
+
+	// For --json (install_json.go).
+	json             bool
+	flags            *flag.FlagSet
+	ready            bool // the flags are correct
+	settled          bool // the settings are known: no main.tf, or the flags agree with it
+	stepID, stepName string
+	end              error        // the end of the steps; nil: all steps are done
+	planned          *planSummary // the plan of this run; nil: none, or not readable
+	details          []string
+	checks           []core.Report
 }
 
 // planSumFile keeps the fingerprint of the last plan that jobvm install
@@ -168,10 +225,22 @@ const planSumFile = ".jobvm-plan"
 // errStop is a stop for an action of the user. The exit code is 1.
 type errStop struct{ msg string }
 
+// errApproval is the stop before the apply: the plan needs the approval
+// of the user. The exit code is exitApproval, so that an agent can tell
+// it from a FAIL (exit code 1).
+type errApproval struct{ msg string }
+
+func (e errApproval) Error() string { return e.msg }
+
+// exitApproval is the exit code of jobvm install at the approval stop.
+const exitApproval = 3
+
 func (e errStop) Error() string { return e.msg }
 
-func (i *installer) step(name string) {
+// step starts a step. id is the stable name of the step in the JSON.
+func (i *installer) step(id, name string) {
 	i.n++
+	i.stepID, i.stepName = id, name
 	fmt.Fprintf(i.out, "\nStep %d/%d: %s\n", i.n, installSteps, name)
 }
 
@@ -193,13 +262,21 @@ func (i *installer) install(ctx context.Context) (int, error) {
 	fmt.Fprintf(i.out, "jobvm install (%s): %s in %s/%s for the GitHub owner %s, folder %s, tool %s\n",
 		version, o.Name, o.Project, o.Region, o.Owner, o.Dir, o.IaC)
 	err := i.steps(ctx)
+	i.end = err
 	var stop errStop
+	var appr errApproval
 	switch {
 	case err == nil:
 		return 0, nil
 	case errors.As(err, &stop):
-		fmt.Fprintf(i.out, "\nStopped at step %d/%d: %s\nThen run jobvm install again with the same flags. It skips the done steps.\n", i.n, installSteps, stop.msg)
+		fmt.Fprintf(i.out, "\nStopped at step %d/%d: %s\nThen run jobvm install again with the same flags. When a fix names a flag, change that flag. The command skips the done steps.\n", i.n, installSteps, stop.msg)
 		return 1, nil
+	case errors.As(err, &appr):
+		fmt.Fprintf(i.out, "\nStopped at step %d/%d for approval (exit code %d): %s\n", i.n, installSteps, exitApproval, appr.msg)
+		return exitApproval, nil
+	}
+	if i.n == 0 {
+		return 2, err
 	}
 	return 2, fmt.Errorf("step %d/%d: %w", i.n, installSteps, err)
 }
@@ -209,11 +286,15 @@ func (i *installer) steps(ctx context.Context) error {
 	mainPath := filepath.Join(o.Dir, "main.tf")
 	written := false
 	if b, err := os.ReadFile(mainPath); err == nil {
-		if err := sameInstall(string(b), o.Project, o.Owner); err != nil {
-			return fmt.Errorf("%s: %w. Use another --dir, or fix main.tf", mainPath, err)
+		if err := sameInstall(string(b), o); err != nil {
+			return fmt.Errorf("%s: %w", mainPath, err)
+		}
+		if err := o.takeSettings(string(b)); err != nil {
+			return fmt.Errorf("%s: %w", mainPath, err)
 		}
 		written = true
 	}
+	i.settled = true
 	i.creds = i.resolveCreds(ctx)
 	resources := 0
 	if written && isDir(filepath.Join(o.Dir, ".terraform")) {
@@ -229,7 +310,7 @@ func (i *installer) steps(ctx context.Context) error {
 	}
 
 	// 1. The APIs.
-	i.step("turn on the APIs")
+	i.step("apis", "turn on the APIs")
 	if !written {
 		if err := o.checkModuleSource(ctx, i.out); err != nil {
 			return err
@@ -242,9 +323,14 @@ func (i *installer) steps(ctx context.Context) error {
 	if err := i.apis(ctx, api); err != nil {
 		return err
 	}
+	if !written {
+		if err := o.checkNameFree(ctx, api, i.out); err != nil {
+			return err
+		}
+	}
 
 	// 2. The preflight.
-	i.step("preflight (read-only)")
+	i.step("preflight", "preflight (read-only)")
 	if applied {
 		i.say("done: the state has %d resources (the preflight is for a new install)", resources)
 	} else if err := i.preflight(ctx); err != nil {
@@ -252,7 +338,7 @@ func (i *installer) steps(ctx context.Context) error {
 	}
 
 	// 3. The quotas.
-	i.step("quota pre-check (read-only; it sends no request)")
+	i.step("quota", "quota pre-check (read-only; it sends no request)")
 	if written {
 		i.say("done: main.tf exists. For the numbers: %s", strings.Replace(o.quotaCmd(), "quota request", "quota plan", 1))
 	} else if err := o.quotaPrecheck(ctx, api, i.out); err != nil {
@@ -260,22 +346,27 @@ func (i *installer) steps(ctx context.Context) error {
 	}
 
 	// 4. main.tf.
-	i.step("write main.tf")
+	i.step("main-tf", "write main.tf")
 	if written {
 		i.say("done: %s exists; jobvm install keeps it and your changes", mainPath)
 	} else if err := i.writeMain(ctx, api); err != nil {
 		return err
 	}
+	if !applied {
+		if err := o.egressReady(); err != nil {
+			return err
+		}
+	}
 
 	// 5. init and plan.
-	i.step(o.IaC + " init and plan")
+	i.step("plan", o.IaC+" init and plan")
 	changes, err := i.plan(ctx)
 	if err != nil {
 		return err
 	}
 
 	// 6. The apply.
-	i.step(o.IaC + " apply")
+	i.step("apply", o.IaC+" apply")
 	if !changes {
 		i.say("done: the plan has no changes")
 	} else if err := i.apply(ctx); err != nil {
@@ -283,24 +374,33 @@ func (i *installer) steps(ctx context.Context) error {
 	}
 
 	// 7. The controller.
-	i.step("wait for the controller (doctor --stage deployed)")
+	i.step("wait", "wait for the controller (doctor --stage deployed)")
 	if err := i.wait(ctx); err != nil {
 		return err
 	}
 
 	// 8. The GitHub App.
-	i.step("the GitHub App (in your browser)")
+	i.step("github-app", "the GitHub App (in your browser)")
 	i.next()
 	return nil
 }
 
-// sameInstall checks that a main.tf is for this project and owner.
-func sameInstall(mainTF, project, owner string) error {
-	if !regexp.MustCompile(`(?m)^\s*project_id\s*=\s*"` + regexp.QuoteMeta(project) + `"`).MatchString(mainTF) {
-		return errors.New("it is for another install (no project_id = \"" + project + "\")")
+// sameInstall checks that a main.tf is for this project, owner, region
+// and name. It compares a region or a name only when main.tf has a
+// literal value.
+func sameInstall(mainTF string, o *initOpts) error {
+	if !regexp.MustCompile(`(?m)^\s*project_id\s*=\s*"` + regexp.QuoteMeta(o.Project) + `"`).MatchString(mainTF) {
+		return errors.New("it is for another install (no project_id = \"" + o.Project + "\"). Use another --dir, or fix main.tf")
 	}
-	if !regexp.MustCompile(`(?m)^\s*allowed_owners\s*=\s*\[[^\]]*"` + regexp.QuoteMeta(owner) + `"`).MatchString(mainTF) {
-		return errors.New("it is for another install (allowed_owners has no \"" + owner + "\")")
+	if !regexp.MustCompile(`(?m)^\s*allowed_owners\s*=\s*\[[^\]]*"` + regexp.QuoteMeta(o.Owner) + `"`).MatchString(mainTF) {
+		return errors.New("it is for another install (allowed_owners has no \"" + o.Owner + "\"). Use another --dir, or fix main.tf")
+	}
+	v := mainTFValues(mainTF)
+	if v.Region != "" && v.Region != o.Region {
+		return fmt.Errorf("main.tf has region = %q, and the command has --region %s. Give --region %s, or use another --dir for a new install", v.Region, o.Region, v.Region)
+	}
+	if v.Name != "" && v.Name != o.Name {
+		return fmt.Errorf("main.tf has name = %q, and the command has --name %s. Give --name %s, or use another --dir for a new install", v.Name, o.Name, v.Name)
 	}
 	return nil
 }
@@ -386,6 +486,7 @@ func (i *installer) doctorDoc(ctx context.Context, stage string, extra ...string
 
 // printDoc prints the counts and the checks that did not pass.
 func (i *installer) printDoc(d core.Doc) {
+	i.keepChecks(d)
 	i.say("%d pass, %d warn, %d fail, %d skip", d.Summary["pass"], d.Summary["warn"], d.Summary["fail"], d.Summary["skip"])
 	for _, r := range d.Checks {
 		if r.Status == provider.Pass || r.Status == provider.Skip {
@@ -434,7 +535,7 @@ func (i *installer) preflight(ctx context.Context) error {
 				i.o.image = imageStateOf(r.Status, r.Fix)
 			}
 		}
-		i.say("%s", i.o.imageStep())
+		i.userStep(i.o.imageStep())
 		return errStop{"build and push the controller image (the step above)"}
 	}
 	return errStop{"fix the FAIL lines above"}
@@ -460,6 +561,7 @@ func (i *installer) writeMain(ctx context.Context, api gcpdoctor.API) error {
 	for _, f := range files {
 		names = append(names, filepath.Join(o.Dir, f.Name))
 	}
+	i.say("settings: %s", o.settings())
 	i.say("%s", telemetryNotice("gcp"))
 	if s := licenseNotice(licenseEnforced); s != "" {
 		i.say("%s", s)
@@ -467,7 +569,7 @@ func (i *installer) writeMain(ctx context.Context, api gcpdoctor.API) error {
 	if !i.confirm("Write " + strings.Join(names, " and ") + "?") {
 		return errStop{"main.tf is not written"}
 	}
-	if err := writeFiles(o.Dir, files, false); err != nil {
+	if err := o.writeInstall(files); err != nil {
 		return err
 	}
 	i.say("wrote %s", strings.Join(names, ", "))
@@ -509,7 +611,7 @@ func (i *installer) plan(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if code != 0 {
-		fmt.Fprintln(i.out, tail(s, 30))
+		i.toolFailed(s)
 		msg := fmt.Sprintf("%s init failed (exit %d). Fix the error above", o.IaC, code)
 		if i.creds == credsNone {
 			msg += ". If it is a credentials error: " + adcFix
@@ -526,7 +628,7 @@ func (i *installer) plan(ctx context.Context) (bool, error) {
 		return false, nil
 	case 2:
 	default:
-		fmt.Fprintln(i.out, tail(s, 30))
+		i.toolFailed(s)
 		return false, fmt.Errorf("%s plan failed (exit %d). Fix the error above", o.IaC, code)
 	}
 	// The plan JSON can hold secret values. It stays in memory; only the
@@ -545,7 +647,7 @@ func (i *installer) plan(ctx context.Context) (bool, error) {
 		i.say("plan: changes (cannot read the summary)")
 		_ = os.Remove(sumPath)
 	} else {
-		i.planSum = p.Sum()
+		i.planSum, i.planned = p.Sum(), &p
 		if err := os.WriteFile(sumPath, []byte(i.planSum+"\n"), 0o600); err != nil {
 			return false, err
 		}
@@ -554,14 +656,20 @@ func (i *installer) plan(ctx context.Context) (bool, error) {
 			i.say("  CAUTION: %s", g)
 		}
 	}
-	i.say("the full plan: %s -chdir=%s show tfplan", o.IaC, core.ShellQuote(o.Dir))
+	i.say("the full plan: %s", i.showPlanCmd())
 	return true, nil
+}
+
+// showPlanCmd is the command that prints the saved plan.
+func (i *installer) showPlanCmd() string {
+	return i.o.IaC + " -chdir=" + core.ShellQuote(i.o.Dir) + " show tfplan"
 }
 
 // planSummary counts the changes of a plan.
 type planSummary struct {
 	Add, Change, Destroy, Replace int
 	Gone                          []string // the resources that the plan deletes or replaces
+	Other                         []string // the resources with an action that is in no count (forget); only for --json
 	Lines                         []string // "ACTIONS ADDRESS" of each change, sorted
 	// Values has one line for each change, in the order of Lines:
 	// "ACTIONS ADDRESS JSON". JSON holds before, after, after_unknown and
@@ -572,7 +680,7 @@ type planSummary struct {
 }
 
 // Sum is the fingerprint of the changes and their values (F-04 of
-// docs/research/security-review-2026-11-27.md): a changed value with the
+// the security review of 2026-11-27): a changed value with the
 // same addresses and actions gives another Sum.
 func (p planSummary) Sum() string {
 	h := sha256.New()
@@ -681,6 +789,9 @@ func parsePlan(b []byte) (planSummary, error) {
 		case "delete,create", "create,delete":
 			p.Replace++
 			p.Gone = append(p.Gone, c.Address+" (replace)")
+		case "no-op", "read":
+		default:
+			p.Other = append(p.Other, c.Address+" ("+a+")")
 		}
 	}
 	sort.Slice(lines, func(i, j int) bool { return lines[i].full < lines[j].full })
@@ -696,12 +807,12 @@ func (i *installer) apply(ctx context.Context) error {
 	o := i.o
 	if i.approve {
 		// --approve-apply applies only the plan that an earlier run showed
-		// (F-04 of docs/research/security-review-2026-11-27.md).
+		// (F-04 of the security review of 2026-11-27).
 		if i.lastSum == "" || i.planSum == "" {
-			return errStop{"--approve-apply applies only a plan that an earlier run showed, and no earlier run showed this plan. Read the summary above (or " + o.IaC + " -chdir=" + core.ShellQuote(o.Dir) + " show tfplan), then give --approve-apply again"}
+			return errApproval{"--approve-apply applies only a plan that an earlier run showed, and no earlier run showed this plan. Read the summary above (or " + i.showPlanCmd() + "), then give --approve-apply again"}
 		}
 		if i.lastSum != i.planSum {
-			return errStop{"the plan differs from the plan of the last run. Read the summary above (or " + o.IaC + " -chdir=" + core.ShellQuote(o.Dir) + " show tfplan), then give --approve-apply again"}
+			return errApproval{"the plan differs from the plan of the last run. Read the summary above (or " + i.showPlanCmd() + "), then give --approve-apply again"}
 		}
 		i.say("--approve-apply: no question")
 	} else {
@@ -709,7 +820,7 @@ func (i *installer) apply(ctx context.Context) error {
 		line, _ := o.in.ReadString('\n')
 		if strings.TrimSpace(line) != "yes" {
 			fmt.Fprintln(i.out)
-			return errStop{"the plan is not applied. Read it (" + o.IaC + " -chdir=" + core.ShellQuote(o.Dir) + " show tfplan), then answer yes, or give --approve-apply"}
+			return errApproval{"the plan is not applied. Read it (" + i.showPlanCmd() + "), then answer yes, or give --approve-apply"}
 		}
 	}
 	i.say("running %s apply (5 to 10 minutes)", o.IaC)
@@ -718,7 +829,7 @@ func (i *installer) apply(ctx context.Context) error {
 		return err
 	}
 	if code != 0 {
-		fmt.Fprintln(i.out, tail(s, 30))
+		i.toolFailed(s)
 		return fmt.Errorf("%s apply failed (exit %d). Fix the error above, then run jobvm install again: it plans again", o.IaC, code)
 	}
 	for _, l := range strings.Split(s, "\n") {
@@ -731,8 +842,10 @@ func (i *installer) apply(ctx context.Context) error {
 }
 
 // wait runs the deployed stage until the controller answers and the
-// stage has no FAIL. A dev CLI stops when the bundle is missing: it has
-// no public release to copy it from.
+// stage has no FAIL. It stops at once on a FAIL that time does not fix
+// (lastingFails). A dev CLI also stops on any FAIL when the controller
+// answers, and when the bundle is missing: it has no public release to
+// copy it from.
 func (i *installer) wait(ctx context.Context) error {
 	o := i.o
 	var d core.Doc
@@ -743,32 +856,80 @@ func (i *installer) wait(ctx context.Context) error {
 		}
 		d, err = i.doctorDoc(ctx, "deployed", "--tf", o.Dir)
 		if err != nil {
+			i.say("wait %d/%d: no doctor result (%s)", n+1, installPolls, core.Trunc(err.Error(), 120))
 			continue
+		}
+		if !d.OK {
+			i.say("wait %d/%d: %s", n+1, installPolls, failSummary(d))
 		}
 		if d.OK {
 			i.printDoc(d)
 			i.say("the controller is ready")
 			return nil
 		}
+		if ids := lastingFails(d); len(ids) > 0 {
+			i.printDoc(d)
+			return errStop{"waiting does not fix " + strings.Join(ids, ", ") + ". Do the fix of the FAIL lines above"}
+		}
 		if !releaseCLI() && passed(d, "gcp.run-status") {
 			i.printDoc(d)
 			if failed(d, "gcp.cache") {
-				i.say("%s", o.bundleStep())
+				i.userStep(o.bundleStep())
 				return errStop{"upload the cache bundle (the step above; a dev CLI has no public release to copy it from)"}
 			}
 			return errStop{"fix the FAIL lines above"}
 		}
 	}
 	if err != nil {
-		return errStop{fmt.Sprintf("the controller is not ready after %d checks: %v. Run: %s", installPolls, err, o.doctorCmd("deployed", "--tf", o.Dir))}
+		return errStop{fmt.Sprintf("the controller is not ready after %d checks: %v. Run: %s", installPolls, err, o.doctorCmd("deployed", "--tf", core.ShellQuote(o.Dir)))}
 	}
 	i.printDoc(d)
 	return errStop{fmt.Sprintf("the controller is not ready after %d checks; fix the FAIL lines above", installPolls)}
 }
 
-// next prints the GitHub steps. It prints the command that shows the
-// setup URL, never the URL: the URL holds the setup token.
+// lastingIDs are the deployed checks whose FAIL does not go away with
+// time after an apply: another install, a missing or wrong service
+// account. gcp.run counts only for "not found" (a wrong --region or
+// --name, or no apply); a service that is not ready yet can still start.
+var lastingIDs = []string{"gcp.installs", "gcp.sa-controller", "gcp.sa-runner"}
+
+// lastingFails returns the IDs of the FAIL results that the wait does not
+// fix. The wait stops at once for them.
+func lastingFails(d core.Doc) []string {
+	var ids []string
+	for _, r := range d.Checks {
+		if r.Status != provider.Fail {
+			continue
+		}
+		if slices.Contains(lastingIDs, r.ID) || (r.ID == "gcp.run" && strings.Contains(r.Reason, "not found")) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+// failSummary is the short state of a wait: the number of FAIL checks
+// and their IDs, for example "2 FAIL (gcp.run, gcp.cache)".
+func failSummary(d core.Doc) string {
+	var ids []string
+	for _, r := range d.Checks {
+		if r.Status == provider.Fail {
+			ids = append(ids, r.ID)
+		}
+	}
+	return fmt.Sprintf("%d FAIL (%s)", len(ids), strings.Join(ids, ", "))
+}
+
+// next prints the GitHub steps.
 func (i *installer) next() {
+	for n, s := range i.nextSteps() {
+		fmt.Fprintf(i.out, "  %d. %s\n", n+1, s)
+	}
+}
+
+// nextSteps are the GitHub steps. They have the command that shows the
+// setup URL, never the URL: the URL holds the setup token.
+func (i *installer) nextSteps() []string {
 	o := i.o
 	repo := "--repo " + o.Owner + "/REPO"
 	steps := []string{
@@ -781,7 +942,5 @@ func (i *installer) next() {
 	if o.Production {
 		steps = append(steps, productionStep+" Then run "+o.IaC+" plan and "+o.IaC+" apply in "+core.ShellQuote(o.Dir)+".")
 	}
-	for n, s := range steps {
-		fmt.Fprintf(i.out, "  %d. %s\n", n+1, s)
-	}
+	return steps
 }

@@ -231,7 +231,7 @@ func (c *Checker) dockerCacheRepoCheck(ctx context.Context) provider.Result {
 }
 
 // dockerCacheGate checks the gate repository of design B
-// (docker_layer_cache_gate, docs/design/docker-cache-gate-2026-11.md): a
+// (docker_layer_cache_gate, the design notes): a
 // standard Docker repository with cleanup policies, writable by the
 // controller service account and not writable by the runner service
 // account.

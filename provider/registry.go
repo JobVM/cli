@@ -4,7 +4,7 @@
 package provider
 
 // The component registry. A component is one implementation of one kind
-// (docs/design/components.md). A package registers its components in
+// (the design notes). A package registers its components in
 // init(); a binary includes the package with a blank import.
 
 import (
@@ -17,7 +17,7 @@ import (
 // Kind is a component kind.
 type Kind string
 
-// The component kinds of docs/design/components.md. KindProvider is a
+// The component kinds of the design notes. KindProvider is a
 // preset: a default choice for each kind (see Factory).
 const (
 	KindProvider    Kind = "provider"

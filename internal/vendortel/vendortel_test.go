@@ -481,3 +481,17 @@ func TestClientRefusesRedirect(t *testing.T) {
 		t.Fatal("a redirect was accepted")
 	}
 }
+
+// TestClientUserAgent: the header has no version. The payload has the
+// version, as docs/telemetry.md says.
+func TestClientUserAgent(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.UserAgent() }))
+	defer srv.Close()
+	if _, _, err := (&Client{URL: srv.URL}).Send(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got != "jobvm-controller" {
+		t.Errorf("User-Agent %q; want jobvm-controller", got)
+	}
+}

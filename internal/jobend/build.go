@@ -4,7 +4,7 @@
 package jobend
 
 // The build part of the job profile (jobprof.BuildOut; D4 of
-// docs/research/data-instrumentation-2026-11.md, docs/ebpf.md "Build
+// a study, docs/ebpf.md "Build
 // records"): one row for each build tool and source, with the totals,
 // the cache counts and the slowest units (targets, packages, tasks,
 // Dockerfile steps). A unit name is data of the customer: it stays in the

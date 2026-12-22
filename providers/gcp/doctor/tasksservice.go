@@ -4,7 +4,7 @@
 package doctor
 
 // gcp.tasks-service: the tasks service of Terraform tasks_service
-// (docs/design/launch-async-2026-11.md, option B). Only an install with
+// (the design notes). Only an install with
 // JOBVM_TASKS_URL on the controller has this check. All calls are
 // read-only, and the result has no env value except URLs, the role and
 // the image.

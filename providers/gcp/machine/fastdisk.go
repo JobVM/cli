@@ -24,9 +24,8 @@ import (
 
 // The defaults of the provisioned Hyperdisk Balanced boot disk of
 // disk=fast. The values come from the disk tests of 2026-11
-// (docs/research/claims-experiments/e2-e9-cache-disk.md, E9, and
-// docs/research/lockyer-compare-2026-11.md, "Follow-up: disk options
-// measured"):
+// (a study, E9, and
+// a study of the disk options):
 //
 //   - IOPS: at QD32 the disk gave the provisioned value (14,997 of
 //     15,000 on c3d-standard-8; 19,996 of 20,000 on c4d-standard-4). At
@@ -53,7 +52,7 @@ const (
 
 // The price of Hyperdisk Balanced performance above the baseline in
 // USD per month, from the Cloud Billing catalog (us-central1, read
-// 2026-11-24; docs/research/lockyer-compare-2026-11.md). The price
+// 2026-11-24; a study). The price
 // generator does not read these SKUs, so the same price applies in all
 // regions. This is a known error of the estimate: it is not a measured
 // regional price.

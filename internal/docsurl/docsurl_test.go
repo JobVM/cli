@@ -19,7 +19,7 @@ func TestURL(t *testing.T) {
 		"docs/quotas.md#first-run":      "https://jobvm.dev/docs/quotas#first-run",
 		"docs/rightsizing.md":           "docs/rightsizing.md", // not a page of the site
 		"docs/research/study4.md":       "docs/research/study4.md",
-		"docs/design/providers.md":      "docs/design/providers.md",
+		"docs/design/zz-example.md":     "docs/design/zz-example.md",
 		"docs/ai/claude-skill/x.md":     "docs/ai/claude-skill/x.md",
 		"README.md":                     "README.md", // a page, but not in docs/
 		"docs/.md":                      "docs/.md",

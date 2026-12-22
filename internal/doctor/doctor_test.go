@@ -51,10 +51,11 @@ func TestWriteTextAndJSON(t *testing.T) {
 	rs := []Report{
 		{ID: "x.ok", Result: provider.Result{Status: provider.Pass, Reason: "fine", Details: []string{"hidden"}}},
 		{ID: "x.bad", Result: provider.Result{Status: provider.Fail, Reason: "broken", Fix: "do this", Details: []string{"why"}}},
+		{ID: "x.skip", Result: provider.Result{Status: provider.Skip, Reason: "no repo", Fix: "give --repo"}},
 	}
 	var b bytes.Buffer
 	WriteText(&b, "head", rs, false)
-	want := "head\nPASS x.ok: fine\nFAIL x.bad: broken\n  - why\n  fix: do this\n1 pass, 0 warn, 1 fail, 0 skip\n"
+	want := "head\nPASS x.ok: fine\nFAIL x.bad: broken\n  - why\n  fix: do this\nSKIP x.skip: no repo\n  fix: give --repo\n1 pass, 0 warn, 1 fail, 1 skip\n"
 	if b.String() != want {
 		t.Errorf("text:\n%s\nwant:\n%s", b.String(), want)
 	}
@@ -481,7 +482,16 @@ func TestLatency(t *testing.T) {
 	g.routes["/repos/acme/a/actions/runs/2/jobs"] = map[string]any{"jobs": []any{job(6, 10*time.Minute, "completed", "jobvm")}}
 	expect(t, check(t, gc, "gh.latency"), provider.Warn, "p90 10m")
 	gc.Repos = nil
-	expect(t, check(t, gc, "gh.latency"), provider.Skip, "needs --repo")
+	r = check(t, gc, "gh.latency")
+	expect(t, r, provider.Skip, "needs --repo")
+	// The SKIP fix names only what is missing.
+	if r.Fix != "add --repo owner/name" {
+		t.Errorf("fix: %q", r.Fix)
+	}
+	gc.Repos, gc.CLIToken = []string{"acme/a"}, ""
+	if r := check(t, gc, "gh.stuck"); r.Fix != "export GITHUB_TOKEN or run gh auth login" {
+		t.Errorf("stuck fix: %q", r.Fix)
+	}
 }
 
 // A second install with its own env shares the repository with the
@@ -506,7 +516,12 @@ func TestLatencyStuckEnv(t *testing.T) {
 	expect(t, check(t, gc, "gh.latency"), provider.Pass, "n=1 p50 50s")
 	expect(t, check(t, gc, "gh.stuck"), provider.Pass, "0 jobvm jobs queued")
 	gc.Install.Env = "fresh"
-	expect(t, check(t, gc, "gh.latency"), provider.Warn, "no started jobvm jobs with env=fresh found")
+	r := check(t, gc, "gh.latency")
+	expect(t, r, provider.Warn, "no started jobvm jobs with env=fresh found")
+	// The fix names the label of a job for this install.
+	if !strings.Contains(r.Fix, "runs-on: jobvm/cpu=2/env=fresh, then run the first-job stage again") {
+		t.Errorf("fix: %q", r.Fix)
+	}
 	// The env of the controller is not known: --env counts, as in NextStep.
 	gc.Install.Env = ""
 	gc.Env = "byo"

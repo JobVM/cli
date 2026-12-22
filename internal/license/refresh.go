@@ -136,7 +136,8 @@ func (c Client) Refresh(ctx context.Context, req Request) (token, code string, e
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json")
-	r.Header.Set("User-Agent", "jobvm-controller/"+req.Version)
+	// No version: the body has it (docs/license.md).
+	r.Header.Set("User-Agent", "jobvm-controller")
 	resp, err := hc.Do(r)
 	if errors.Is(err, errRedirect) {
 		return "", CodeBadReply, fmt.Errorf("license refresh: %w", errRedirect)

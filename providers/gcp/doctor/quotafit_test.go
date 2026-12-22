@@ -13,7 +13,7 @@ import (
 )
 
 // newProjectFake answers with the quotas of a new project, measured in
-// a new test project on 2026-11-26 (docs/research/fresh-install-2026-11-26.md).
+// a new test project on 2026-11-26 (a study).
 func newProjectFake() *fakeAPI {
 	f := newFake()
 	f.set("GET", computeAPI+"projects/p1/regions/us-central1", map[string]any{"status": "UP", "quotas": []any{

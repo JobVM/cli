@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package vendortel is the vendor telemetry client of the controller
-// (docs/telemetry.md, Part B of docs/design/events-telemetry-license.md).
+// (docs/telemetry.md, Part B of the design notes).
 //
 // Once a day, at a random time, the janitor sends one summary of the
 // previous UTC day to the JobVM telemetry server (POST /v1/telemetry).
@@ -95,7 +95,7 @@ type Payload struct {
 	Crashes      []Crash `json:"crashes,omitempty"`
 
 	// Schema v1.3 (optional fields; v13.go and
-	// docs/design/capacity-signal.md). The server must accept them first.
+	// the design notes). The server must accept them first.
 	// FamilySizes has the VM launches per machine family and vCPU size
 	// (family: size: spot and on-demand counts).
 	FamilySizes map[string]map[string]Family `json:"family_sizes,omitempty"`

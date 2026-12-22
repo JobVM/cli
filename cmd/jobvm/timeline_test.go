@@ -36,7 +36,7 @@ func TestTimelineCmd(t *testing.T) {
 		return nil, nil
 	}
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"timeline", "--project", "p1", "--name", "ci", "--since", "24h"}, &out)
+	code, err := run(context.Background(), []string{"timeline", "--project", "proj-p1", "--name", "ci", "--since", "24h"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -51,7 +51,7 @@ func TestTimelineCmd(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"timeline", "--project", "p1", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"timeline", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep timelineReport

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 
 // Package license checks the rolling license leases of an install
-// (docs/license.md, docs/design/events-telemetry-license.md, "Lease
-// format v1").
+// (docs/license.md, and the lease format v1 in the design notes).
 //
 // A lease is a small token that our license server signs with Ed25519:
 //

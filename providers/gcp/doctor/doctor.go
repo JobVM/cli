@@ -134,6 +134,7 @@ func (c *Checker) Checks() []provider.Check {
 		{ID: "gcp.vendor-telemetry", Title: "Vendor telemetry: on or off (information; never fails)", Run: c.vendorTelemetryCheck},
 		{ID: "gcp.provisioning", Title: "Launch brake and jobs with no runner after all retries (24 h)", Run: c.provisioning},
 		{ID: "gcp.webhook-intake", Title: "Webhooks arrive: queued webhooks against jobs that only the queued-job scan found (24 h)", Run: c.webhookIntake},
+		{ID: "gcp.event-origin", Title: "Event origin: log entries that look like events of the install and are not from the controller (24 h)", Run: c.eventOrigin},
 		{ID: "gcp.github-budget", Title: "GitHub budget guard: optional GitHub steps skipped for a low rate limit (24 h)", Run: c.githubBudget},
 		{ID: "gcp.boot-failures", Title: "VM boot failures (24 h): the class and signature of each, and the agent loader reason (stage first-job)", Run: c.bootFailures},
 		{ID: "gcp.osv-scan", Title: "OSV lookup of the job packages (opt-in; sends package names to osv.dev)", Run: c.osvScan},
@@ -180,12 +181,12 @@ func (c *Checker) Checks() []provider.Check {
 	}
 	if c.F.Get("JOBVM_TASKS_URL", "") != "" {
 		// Only an install with tasks_service has this check
-		// (docs/design/launch-async-2026-11.md).
+		// (the design notes).
 		cs = append(cs, provider.Check{ID: "gcp.tasks-service", Title: "Tasks service: image, role, invoker IAM check and the task URLs", Run: c.tasksService})
 	}
 	if c.F.Get("JOBVM_CONSOLE_IAP_URL", "") != "" {
 		// Only an install with console_iap_members has this check
-		// (docs/design/doctor.md, "Access with IAP").
+		// (the design notes).
 		cs = append(cs, provider.Check{ID: "gcp.console-iap", Title: "Console IAP service: image, role, IAP flag, invoker IAM and IAP members", Run: c.consoleIAP})
 	}
 	if len(c.F.serverlessServices()) > 0 {
@@ -202,7 +203,7 @@ func (c *Checker) Checks() []provider.Check {
 		cs = append(cs, provider.Check{ID: "gcp.gitlab-image", Title: "GitLab: the runner images have gitlab-runner (preview)", Run: c.gitlabImage})
 		cs = append(cs, provider.Check{ID: "gcp.gitlab-identity", Title: "GitLab: the GitLab VMs have their own service account (preview)", Run: c.gitlabIdentity})
 	}
-	if c.F.TFOutputs != nil || c.F.TFErr != nil || c.F.TFLocked {
+	if c.F.TFOutputs != nil || c.F.TFErr != nil || c.F.TFLocked || c.F.TFRemote {
 		cs = append(cs, provider.Check{ID: "gcp.terraform", Title: "Terraform outputs match the live install", Run: c.terraform})
 	}
 	return cs

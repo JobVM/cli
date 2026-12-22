@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package carbon makes the carbon estimate of a job (docs/optimize.md,
-// "Carbon estimate"; T21 of docs/research/data-instrumentation-2026-11.md).
+// "Carbon estimate"; T21 of a study).
 //
 // The estimate is a model, not a measurement. It uses the method of Cloud
 // Carbon Footprint (CCF, https://www.cloudcarbonfootprint.org/docs/methodology/):

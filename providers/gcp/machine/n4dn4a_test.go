@@ -46,7 +46,7 @@ func TestN4DN4AShapes(t *testing.T) {
 	if slices.Contains(DefaultFamiliesX64, "n4d") {
 		t.Error("n4d: in the x64 default family list")
 	}
-	// n4a: measured (0.96 x c4a, docs/research/machine-families-2026-11-28.md)
+	// n4a: measured (0.96 x c4a, a study)
 	// and the first arm64 default family (operator decision 2026-11-28).
 	if s := familyspeed.Of("n4a"); s != 1.58 {
 		t.Errorf("n4a: speed %v, want 1.58", s)

@@ -80,7 +80,8 @@ func ReadStatus(ctx context.Context, st provider.StateStore, env string, cfg Con
 // when no worker sent a healthy heartbeat in the heartbeat timeout.
 func Room(p PoolConfig, hbs map[string]HeartbeatRecord, offers []Offer, s JobSpec, now time.Time) (room int, healthy bool) {
 	var newest time.Time
-	for _, hb := range hbs {
+	counted := map[string]time.Time{} // the workers whose free slots are in room
+	for name, hb := range hbs {
 		if !hb.Healthy || now.Sub(hb.At) > p.HeartbeatMax() {
 			continue
 		}
@@ -92,14 +93,27 @@ func Room(p PoolConfig, hbs map[string]HeartbeatRecord, offers []Offer, s JobSpe
 			continue
 		}
 		room += max(hb.SlotsFree, 0)
+		counted[name] = hb.At
 	}
 	if !healthy {
 		return 0, false
 	}
-	// An open offer takes a slot. A claim after the newest heartbeat is
-	// not in the free slots of that heartbeat yet.
+	// An open offer takes a slot. A job that a worker claimed after its
+	// last heartbeat is not in the free slots of that heartbeat yet, also
+	// when the job started already.
 	for _, o := range offers {
-		if o.State == OfferOpen || (o.State == OfferClaimed && o.ClaimedAt.After(newest)) {
+		if o.State == OfferOpen {
+			room--
+			continue
+		}
+		at, ok := counted[o.Worker]
+		if !ok {
+			if _, known := hbs[o.Worker]; known {
+				continue // the slots of this worker are not in room
+			}
+			at = newest
+		}
+		if o.ClaimedAt.After(at) {
 			room--
 		}
 	}

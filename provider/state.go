@@ -4,7 +4,7 @@
 package provider
 
 // The StateStore port: small shared state of the controller, for example
-// the counters of the spot flip rule (docs/design/cost-and-placement.md).
+// the counters of the spot flip rule (the design notes).
 // All controller instances of one install see the same values.
 
 import (
@@ -27,6 +27,19 @@ var ErrStateConflict = errors.New("state: changed by another writer")
 // (GCS: HTTP 429, about one write per second on one object). The value
 // did not change. A caller can wait some time and update again.
 var ErrStateBusy = errors.New("state: too many writes to the key")
+
+type busyNowKey struct{}
+
+// WithBusyNow returns a context for a Put that gets ErrStateBusy at the
+// first refused write, with no retry in the store. The version of the
+// caller is old after such an answer: a new read is better than a retry
+// when many writers use one key. A store can ignore it.
+func WithBusyNow(ctx context.Context) context.Context {
+	return context.WithValue(ctx, busyNowKey{}, true)
+}
+
+// BusyNow tells if ctx is from WithBusyNow.
+func BusyNow(ctx context.Context) bool { return ctx.Value(busyNowKey{}) != nil }
 
 // StateStore reads and writes small values (a few kB) by key, with an
 // optimistic version check. A key is a path of [a-z0-9-/] parts.

@@ -43,7 +43,7 @@ func TestCacheReportCmd(t *testing.T) {
 		return rs, nil
 	}
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"cache", "report", "--project", "p1", "--since", "7d"}, &out)
+	code, err := run(context.Background(), []string{"cache", "report", "--project", "proj-p1", "--since", "7d"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -57,7 +57,7 @@ func TestCacheReportCmd(t *testing.T) {
 		t.Errorf("events read %v", asked)
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"cache", "report", "--project", "p1", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"cache", "report", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep cacheReport

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// F-12 (docs/research/security-review-2026-11-27.md): the install folder
+// F-12 (the security review of 2026-11-27): the install folder
 // holds the state and the plan, with the setup token. It has mode 0700,
 // also when it existed with a wider mode.
 func TestWriteFilesFolderMode(t *testing.T) {

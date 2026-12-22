@@ -9,6 +9,452 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.2.0] - 2026-12-22
+
+### Upgrade notes
+
+- Security: look for `SUDO_COMMAND` in job logs and artifacts that other
+  people can read, and delete them. In 1.1.0 and all older releases,
+  each job step on a Linux VM had this variable, with most of the
+  one-job runner configuration in it. The upgrade removes the variable
+  from new VMs. It cannot remove old logs.
+- `controller_image` is set (your own image): use an image of this
+  version. The insights, the BigQuery sink and the egress e-mail now
+  take only the lines of a controller of this version or newer. With the
+  tag of an older release (for example `:v1.1.0`), these reports work as
+  before, with no origin check. With a digest or another tag of an older
+  image, they get no new data (doctor check `gcp.event-origin`).
+- Strict isolation on a full or slim image: a job can no longer write
+  the system folders, for example with `npm install -g` or `corepack
+  enable`. It can no longer use `crontab` or `at`. This applies to each
+  image, also to one that was built before this version. Install such a
+  tool in the home folder, or in the tool cache with a `setup-*` action.
+  A repository script (`repo_config_scripts`) can still install it. Only
+  a controller of this version locks these folders. A controller of
+  1.1.0 does not, on an old and on a new image.
+- Standard isolation on a new full or slim image: a job step with no
+  `sudo` can no longer write `/opt`, `/usr/share` and `/usr/lib/jvm`.
+  Use `sudo` in such a step. The tool folders, for example
+  `/opt/hostedtoolcache` and `/usr/share/dotnet`, stay writable. `npm
+  install -g` and `corepack enable` work with no `sudo`, as before. An
+  image family gives you the new image without an upgrade, and the new
+  images work with a controller of 1.1.0 too. To keep the old image, set
+  the `images` alias to an image name in place of the family.
+- `allowed_public_repos` is not empty: runners now check the job before
+  its first step (see Security). Build or copy the serverless runner
+  images of this version, and update `jobvm-worker` on each worker host.
+  Older ones have no check. A VM that started before the upgrade has no
+  check until it ends. You need no step for private repositories.
+- `runtime=serverless`: these jobs now fail at once with the reason in
+  two cases, because serverless has no strict isolation. Case 1:
+  `isolation_lock = true` with `default_isolation = "strict"`. Case 2:
+  the repository is in `fork_prs_repos` with `fork_prs = true`. Remove
+  the label from these jobs, or change the setting.
+- `http_proxy` with an `https://` URL: `terraform plan` now stops with
+  an error when `egress = "proxy"` and you also set `strict_egress =
+  "allowlist"` or `fork_prs = true`. The strict jobs of such an install
+  failed before too. Use an `http://` URL.
+- `max_vms` and `max_vcpus` now hold in a burst. `jobvm init` writes
+  `max_vms = 10`. When your jobs wait longer after the upgrade, raise
+  the value.
+- Git cache: a VM no longer restores a mirror larger than 1024 MiB. The
+  checkout of such a repository gets all objects from GitHub. To restore
+  larger mirrors as before, set `git_cache_restore_max_mib = 0`.
+- GitHub Enterprise Server: the doctor sends `GITHUB_TOKEN`, `GH_TOKEN`,
+  `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` only to a GitHub
+  host that you set: `JOBVM_GITHUB_HOST`, `GITHUB_API_URL`, or
+  `github_host` in the `main.tf` of `--tf DIR`. With `jobvm doctor --tf
+  DIR` or a `gh auth login --hostname HOST`, you need no extra step.
+  Else set `JOBVM_GITHUB_HOST=HOST`. The `gh.cli-token` result tells you
+  which step is missing.
+- `jobvm install` gives exit code 3, not 1, when it stops before the
+  apply. Change each script that reads exit code 1 as the approval stop.
+- `jobvm events`, `jobvm cost` and the other commands that read events
+  now also need `roles/run.viewer`. With no such role, they print a note
+  and work as before.
+- The plan of the upgrade adds two resources,
+  `random_password.event_origin` and `time_offset.event_origin`. It
+  changes the controller service and the log sinks and the alert that
+  read the events. During the apply, the reports of these sinks can miss
+  the last events of the old controller revision. `jobvm events` and
+  `jobvm cost` show them.
+- Rollback to 1.1.0: first remove `git_cache_restore_check` and
+  `git_cache_restore_max_mib` from `main.tf` when you set them. The
+  module of 1.1.0 does not know them, and `terraform plan` fails. The
+  problems of the part Security come back.
+
+### Known issues
+
+- GitLab CI (preview, off by default): this release cannot run GitLab
+  jobs. With `gitlab.launch = true`, each job stops before its first
+  command with "prepare environment: exit status 1". A fix comes in a
+  later release. Until then, keep `gitlab.launch = false`, which is the
+  default. GitHub jobs do not have this fault.
+- `max_vms` and `max_vcpus`: when a VM is deleted while it still starts
+  (for example, because you cancel its job), its place can stay empty
+  for up to 5 minutes while other jobs wait. The waiting jobs then start
+  at their next try. The number of VMs does not go over the cap. A fix
+  comes in a later release.
+- Insights view `run_paths` (`insights = true`): the column `exts` shows
+  each file extension with quote characters, and its field `files` is
+  empty. The other columns and the stored data are correct. A later
+  release corrects the view, also for older days.
+- `events_bigquery = true` (off by default), also in older releases:
+  BigQuery refuses some events, because a field of `details` can be a
+  number or a text. These rows go to the table `export_errors`, and
+  Google can send an e-mail "Error in Cloud Logging sink configuration".
+  The events stay in Cloud Logging for its retention time. A later
+  release corrects the fields.
+
+### Security
+
+- Runner configuration in job steps (Linux VMs): the job steps no longer
+  get the variable `SUDO_COMMAND`. In 1.1.0 and all older releases, this
+  variable had most of the JIT configuration of the runner. A step that
+  prints or uploads its environment could publish it. The configuration
+  is for one runner and one job.
+- Runner configuration on a command line: the JIT configuration is no
+  longer an argument of the runner on Linux, on Windows and on Cloud
+  Run. Other local users of the VM could read it. The runner now gets it
+  in the variable `ACTIONS_RUNNER_INPUT_JITCONFIG`, and removes the
+  variable before it starts the job.
+- Strict isolation: the metadata server block and the egress allow list
+  now also apply to the subordinate UIDs of the `runner` user
+  (`/etc/subuid`). Before, the rules named only the UID of `runner`. On
+  the full and slim images, a rootless container tool can start a
+  process with a subordinate UID. That process could get the token of
+  the VM service account and connect to each host.
+- Strict isolation on the full and slim images: job code could put a
+  program in a system folder, and root could run it. The upstream image
+  build makes `/usr/share`, `/opt`, `/usr/local/bin` and `/usr/lib/jvm`
+  writable for all users. Now the agent locks these paths before the
+  runner starts, on old and new images. The tool folders stay writable.
+  The agent itself uses only the system folders in its `PATH`. When it
+  cannot lock a path, the job does not run. The new images also give
+  these files to root, except the tool folders, `/usr/local/bin` and the
+  npm global folder.
+- Strict isolation with `strict_egress = "allowlist"`: job code could
+  reach a host outside the allow list with a crafted proxy request. The
+  egress proxy now refuses such a request and sends one request for each
+  connection. Also, one request with a crafted header could stop the
+  proxy for more than a minute. The proxy now reads such a header at
+  once.
+- Public repositories (`allowed_public_repos`): a job that JobVM
+  refuses, for example a fork pull request, stays in the GitHub queue.
+  GitHub could give it the runner of an allowed job with the same
+  labels, and its steps then ran there. The runner now checks the event
+  of the job before the first step and stops a refused job. The job log
+  tells the reason, the controller writes the event `runner.refused`,
+  and the allowed job gets a new VM. With `runtime=serverless`, the
+  check refuses only fork pull requests and `pull_request_target`.
+  Worker pools with the `process` provider have no check. See "The check
+  on the runner" in
+  [docs/security.md](https://jobvm.dev/docs/security#the-check-on-the-runner).
+- `fork_prs` (opt-in): three limits are now closed. A pre-start VM that
+  was planned before you listed the repository could run without strict
+  isolation; now the controller makes no such VM. A listed repository
+  gets no serverless runner. A `disk=` label gives at most 150 GB.
+  [docs/security.md](https://jobvm.dev/docs/security#fork-pull-requests-opt-in)
+  now tells which rules do not apply when a fork job gets the VM of
+  another job of the same repository.
+- `isolation_lock` with `default_isolation = "strict"` now refuses a
+  `runtime=serverless` job, as it does for `os=windows`.
+- A job that fails at once because of a wrong label: the runner of this
+  job now runs no step of it. Before, steps with `if: always()` still
+  ran.
+- Decision events and cost lines: job code on a runner VM could write a
+  log entry that JobVM took as its own event. Such an entry could put
+  false data in `jobvm events`, `jobvm cost`, the console, the insights,
+  the BigQuery sink and the optimizer proposals, and send a false egress
+  e-mail. It gave no access and changed no launch. Now the controller
+  puts a random value of the install in each line, and the readers ask
+  for it. The new doctor check `gcp.event-origin` finds false entries.
+  False metrics stay possible
+  ([docs/events.md](https://jobvm.dev/docs/events#origin-of-an-event)).
+- Git cache: the `runner` user, not root, now extracts the mirror.
+  Before, root could follow a symbolic link that a job put there during
+  the restore. The restore refuses a tar with a link or a device, keeps
+  only the files that it needs, and checks the objects with `git
+  index-pack` and `git fsck`. A crafted mirror can no longer give other
+  content for a known commit ID. The check makes the restore slower. A
+  checkout that starts before the end of the restore works as without
+  the cache.
+- Registry mirrors: a job could send a request with a crafted path to a
+  repository in Artifact Registry that is not a mirror, with the token
+  of the VM service account. The registry proxy now refuses such a path.
+- S3 gateway for the cache (`cloud-cache-action`): the gateway checked
+  only the first value of a repeated header or parameter. It now refuses
+  such a request.
+- Install proxy (`http_proxy`) with a password: the URL is no longer in
+  the arguments and the settings of the services on the VM, and the
+  agent log no longer shows the user and the password. With the egress
+  allow list, the job cannot read the URL. In all other modes the job
+  uses the install proxy, so it can still read the URL. See
+  [docs/egress.md](https://jobvm.dev/docs/egress#a-password-in-http_proxy).
+- Optimizer: an excluded repository (`JOBVM_OPTIMIZER_EXCLUDE_REPOS` and
+  `jobvm mcp --exclude`) was not excluded when a name had other letter
+  case. A tool call could then read a workflow file of that repository.
+  Now the letter case has no effect.
+- `jobvm doctor` sends your GitHub token only to github.com or to a host
+  that you set. Before, a changed install could get your github.com
+  token. For a GitHub Enterprise Server host that only the install
+  names, the CLI uses only `gh auth token --hostname HOST`.
+- `jobvm doctor --json` now goes through the secret scrub of `jobvm logs
+  --full` and the MCP tools. In a JSON result, the scrub also removes a
+  number under a key that names a secret, and a token in a key. It keeps
+  the words of a short fixed list, for example in "token exchanges". A
+  proxy URL that is not valid is not in the result.
+- `jobvm init`, `jobvm upgrade` and the commands that read an install
+  check their values more strictly. `jobvm init` does not write through
+  a symlink in the install folder. The commands refuse a project ID, a
+  region, an image, a key file or a secret name with a wrong format, and
+  they quote each value in a printed command.
+- `install.sh` prints a clear warning when `cosign` is not on `PATH` and
+  it cannot verify the signature of `SHA256SUMS`. On a production host,
+  set `JOBVM_REQUIRE_COSIGN=1`.
+- Runner images: each VM of a new image starts with its own random seed.
+  Before, all VMs of an image started with the same seed file. The image
+  cleanup also removes the systemd credential key and the guest agent
+  state of the build VM.
+- Runner image builds: the build VM has no service account in all
+  templates. The full and slim builds pin the upstream source by commit
+  and check the SHA-256 of the runner. JobVM publishes only an image
+  that passed all image tests.
+- The daily telemetry summary and the license refresh sent the
+  controller version also in the `User-Agent` header, which the docs did
+  not name. Now the header is only `jobvm-controller`. The version stays
+  a field of the body, as
+  [docs/telemetry.md](https://jobvm.dev/docs/telemetry) and
+  [docs/license.md](https://jobvm.dev/docs/license) say.
+
+### Added
+
+- `jobvm install` has the flags `--env`, `--max-vms` and `--egress`, as
+  `jobvm init` has. One command now makes a second install in a project:
+  `--dir ci-test --name ci-test --env test --max-vms 2`. When `main.tf`
+  exists and a flag has another value, the command stops with exit code
+  2 and names the line to edit.
+- `jobvm install --json`: one JSON object on stdout at the end of the
+  run, for scripts and AI agents. It has the status, the step where the
+  command stopped, the exit code and its meaning, the settings, the next
+  command, and the doctor results that are not PASS. At the stop before
+  the apply, it has the path of the saved plan and the number of
+  resources to add, change, destroy and replace. There,
+  `approve_command` replaces `next_command`: run it only after the user
+  approved the plan. An error is JSON too. The text goes to stderr. With
+  `--json`, the command asks no question.
+- [docs/troubleshooting.md](https://jobvm.dev/docs/troubleshooting): the
+  15 most frequent errors, with the text that you see, the cause and the
+  next step.
+- [docs/knobs.md](https://jobvm.dev/docs/knobs) has a part "Start here"
+  at the top: the 12 settings that most installs decide, with the
+  default of each setting and when to change it.
+- `jobvm logs` also takes the address of a job page on GitHub. It prints
+  the reason of a refused job. When there is no line, it tells you how
+  to find out why JobVM did not get the job.
+- Git cache: the new Terraform settings `git_cache_restore_check` and
+  `git_cache_restore_max_mib` control the restore of the mirror on the
+  VM. `git_cache_restore_check = false` turns off the object check, and
+  the restore is faster. But a job on the default branch can then put
+  crafted content for a known commit ID into the mirror for later jobs.
+  The other checks stay on. `git_cache_restore_max_mib` (default 1024,
+  0: no limit) is the size limit of a mirror that a VM restores.
+
+### Changed
+
+- `max_vms` and `max_vcpus` hold when many jobs start at the same time.
+  Before, all launches of one moment read the same VM list: with
+  `max_vms = 2`, 8 jobs made 8 VMs. Now a launch takes a place in the
+  state store before it makes the VM, also for a hedge VM and a
+  replacement VM. The count can still go over the cap in three cases: a
+  fail runner, a failure of the state store, and the minutes of an
+  upgrade or a rollback. The `max_vms` of a fleet is not exact in a
+  burst. A waiting job starts soon after a VM delete, and the job that
+  waits longest starts first. A large job that does not fit `max_vcpus`
+  yet holds back smaller jobs for at most 10 minutes at a time. An
+  install with no cap has no new call. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#many-jobs-at-the-same-time).
+- Warm pools and the caps: a job no longer takes a pool VM when the
+  install is at `max_vms` or `max_vcpus`. A VM that waits in a pool does
+  not count for the caps, also in the mode `hot`.
+- `jobvm install`: the stop before the apply (the plan needs an
+  approval) now has its own exit code 3. Before, it was 1, the same as a
+  FAIL. Exit code 1 stays for a FAIL or a step for the user.
+- `jobvm install` and `jobvm init` stop with exit code 2 when you use a
+  new folder and the project already has an install with the same
+  `--name`, in any region. Before, the apply failed on names that exist,
+  or it used the state of the other install in the same state bucket.
+  `jobvm init --force` skips this check. `jobvm install` and `jobvm
+  doctor --stage preflight` give a WARN when the name starts with the
+  name of another install and `-`.
+- `--production` with another `--name` writes the dataset
+  `NAME_billing`, not `jobvm_billing`. A dataset ID is unique in a
+  project, so two installs with the same ID could not both apply.
+- `--egress proxy` and `--egress existing` write the line for the value
+  that they need (`http_proxy`, `existing_subnetwork`) in `main.tf`.
+  `jobvm install` stops before the plan until you set it.
+- `jobvm install`: the wait for the controller stops at once on a FAIL
+  that waiting does not fix: `gcp.installs`, `gcp.sa-controller`,
+  `gcp.sa-runner`, and `gcp.run` "not found". It prints the FAIL lines
+  with their fix. Before, a release CLI waited the full 10 minutes.
+- Setup: the texts of `jobvm install`, `jobvm init`, `jobvm doctor` and
+  the setup page give the next action more often. `jobvm install` prints
+  one line for each wait poll. `jobvm doctor -h` lists the stages in
+  order. The fixes have the real service, project and region. `jobvm
+  init` checks for an existing `main.tf` before it turns on the APIs.
+
+### Fixed
+
+- Console login: no user could log in with the console token in a
+  browser, in all releases from 0.1.0 to 1.1.0. The login, the logout
+  and the forms of a finding gave "cross-origin request refused" (HTTP
+  403). Behind IAP the login worked, but the forms did not. Now they
+  work, and the console still refuses a form of another site. The setup
+  page, the CLI and the REST endpoint did not have this fault. Until the
+  upgrade, use `jobvm doctor`, `jobvm events` and `jobvm optimize`.
+- Sticky disks, data loss: when the VM agent could not read the file
+  system type of a restored disk, it formatted the disk, and the next
+  save stored the empty disk. The agent now formats a disk only when its
+  first 1 MiB is empty. The cleanup of `sticky_max_repo_gb` could also
+  delete the only copy of a key when this copy had no completed warm-up.
+  Now it keeps this copy.
+- Controller memory: with `max_vms`, `max_vcpus` or a fleet limit, many
+  waiting launches could use more than the 512 MiB of the controller,
+  and the instance stopped. Now the launches share one small VM list.
+  When many launches wait, one launch check takes about 1 s longer. An
+  install with its own name (`name` is not `jobvm`) no longer reads the
+  VMs of the other installs in the project. The events, timeline and
+  cache pages of the console also use less memory.
+- Console and setup pages: they are easier to use on a phone, with a
+  keyboard and with a screen reader. The flame graph is also a list. A
+  link on the capacity page stops the reload each 60 s.
+- A VM that refuses its job at boot (for example, strict isolation on an
+  image that the agent cannot make safe) no longer leaves the job in the
+  queue with no message. When a new VM can help, the controller starts
+  it at the next check (each minute), at most 3 VMs. Else the job fails
+  with the cause and the next step in its log. New metric
+  `jobvm_boot_refusals_total`, new reason `agent_refusal` of
+  `vm.boot_failure`, and new reason `boot_refused` of
+  `job.provision_failed`. See "Boot refusals" in
+  [docs/runner-lifecycle.md](https://jobvm.dev/docs/runner-lifecycle#boot-refusals).
+- Warm pools: a pool VM could run with no end when the controller
+  stopped between the lock of the VM and its delete or suspend. The lock
+  now has a time, and the pool check deletes a VM with a lock that is
+  older than 35 minutes. A locked VM of an older version gets a time at
+  the first check, and the delete comes later.
+- Warm pools: one failed read of the ready state no longer deletes a
+  healthy pool VM (mode `hot`) or makes a good pool VM "not ready".
+- Launch: a controller that stopped just after a hedge VM won, or just
+  after a job took a pool VM, made a second VM for the job at the retry.
+  Now the retry finds the first VM.
+- Launch: in two cases a job waited for a VM or a runner that did not
+  come, for 10 minutes or more in the second case. Compute Engine said
+  that the VM exists, and the check of the VM failed. With
+  `regional_insert`, all inserts failed, but the launch ended with
+  success. Now the retry or the next machine option starts the job.
+- `max_vcpus`: a job with machine options of different sizes (for
+  example `cpu=2+8`) failed when the largest option was over the cap.
+  Now the launch leaves out the options that do not fit, and the job
+  fails only when no option can fit.
+- VM agent: a stalled download or a Docker daemon that hangs no longer
+  holds the boot for 10 minutes or more. A download that is slower than
+  10 KB/s for 15 seconds (runner: 60 seconds) ends, and the agent tries
+  again. Each start and stop of Docker has a limit of 60 seconds.
+- VM agent: one HTTP 503 of the metadata server for the access token no
+  longer costs the job its cache. On a stock image, a second try of the
+  runner download no longer gives a broken archive.
+- Worker pools: a job no longer stays queued without a runner when the
+  worker host stops just after its start, when GitHub gives no runner
+  configuration, or when a job with `worker-pool=NAME` left its pool one
+  time. A job that waits for a pool for more than about 4 hours still
+  starts when the pool comes back.
+- Worker pools: a full pool no longer gets an offer that no worker
+  claims, so `overflow_after` works again. A canceled job no longer
+  keeps a slot of a worker.
+- Strict isolation with `strict_egress = "allowlist"`: the egress proxy
+  failed under load, above about 500 tunnels or in a burst. It also did
+  not send the user name and the password of the `http_proxy` URL, and a
+  tunnel to a server that sends the first data (for example SSH) could
+  fail. All three cases now work.
+- Registry mirrors with an `http_proxy` URL that has a password: the
+  registry proxy did not send the user name and the password.
+- Docker with an `http_proxy` URL that has a percent-encoded character
+  (for example `%40` in the password): the Docker daemon got no proxy.
+- Nx cache: a bucket fault or an entry over the size limit no longer
+  fails the build. The cache server now answers 403, and Nx goes on
+  without the cache entry.
+- Cache: a download of a small entry (below 32 MiB) had no time limit
+  when the bucket stopped in the middle of the body. A build tool could
+  then wait with no end. Now the server reads the rest of the entry
+  again.
+- Cache in an S3 bucket: a save with many small blocks (Docker layers)
+  opened up to 10,000 connections at the same time. Now the server opens
+  the blocks one after the other.
+- Cache in a directory (home lab): a restore could get parts of two
+  versions of an entry, and a very long cache key made each lookup and
+  save fail. Now such a restore ends with an error, and such a key
+  works.
+- Job queue (home lab): the queue works again after the disk was full
+  for a short time. A restart no longer loses a task that started the
+  compaction of the queue file, or a task whose name was used before.
+- Sticky disks and image warm-up: the janitor now deletes the images and
+  the disks that a stopped save or warm-up left, also with the default
+  settings. Before, they could cost money with no end.
+- `jobvm doctor`: with `--tf DIR` or `--dir DIR`, the doctor now reads
+  the project, the region and the name from `DIR/main.tf`. Before, it
+  used `us-central1` and `jobvm`, and a check of another region said
+  that the service was not found. A flag that you give always wins. A
+  value of `main.tf` replaces `JOBVM_PROJECT` and `JOBVM_REGION`.
+- `jobvm install`: a re-run with another `--region` or `--name` than
+  `main.tf` checked the wrong install. Now it stops and names the value.
+  To delete `main.tf` and run the command again now works. The command
+  keeps your `.gitignore` and adds the missing lines.
+- `jobvm version --project` and `jobvm upgrade` name `--region` and
+  `--name` when they do not find the install. Before, they showed only
+  an HTTP 404.
+- `jobvm upgrade`: the printed rollback command is complete. It has
+  `--dir` when you gave it, and `--controller-image` with the old image
+  when the install has its own image. Before, a rollback of an image by
+  digest stopped, and a tag such as `v1.1.0` became `1.1.0`.
+- Doctor: with remote state, the check `gcp.terraform` is now a SKIP.
+  Before, it gave a WARN with a fix that you could not do.
+- `jobvm spend status` shows `warning` when the monthly limit of one
+  owner is reached. Before, the state went from `warning` at 80 percent
+  back to `ok` at 100 percent.
+- `jobvm mcp`: a message larger than 1 MiB ended the session. Now the
+  server answers with an error and reads the next message.
+- Optimizer tool API and `jobvm mcp`: `suspicious_content` was false for
+  a `<system>` tag and for an instruction over two lines. Now the check
+  finds both.
+- Console: when a visitor closed the status page during the checks, the
+  next visitor saw failed checks for up to one minute. The webhook list
+  now shows only the form of a GitHub event name, because any person can
+  send another text.
+- Controller log: fewer false errors and warnings. A burst of matrix
+  jobs with `max-parallel` writes no `ERROR` line "state: changed by
+  another writer". The metric export writes no warning for a time with
+  no CPU or at the stop of a revision. The cleanup of a hedge sends no
+  second delete that gives a 404 in the audit log.
+- Metrics: a VM delete at the max-hours limit now has the reason
+  `max_hours` in `jobvm_janitor_deletions_total` and
+  `jobvm_vm_deletions_total`. Before, it was `other`.
+- Launch brake: when a job started on another controller instance at the
+  same time, an instance could turn its brake on, or write the event of
+  the brake twice.
+- Public runner images: a new image becomes the family head only after
+  it has the public share. Before, installs that use the public image
+  families got `Error 403: Required 'compute.images.getFromFamily'` for
+  some minutes after an image publish, and jobs failed.
+- Terraform module: `tofu test` and `terraform test` of the module work
+  without Google Cloud credentials.
+- `jobvm` commands that read the project, the region and the name from
+  `main.tf` do not read an old module block in a `/* */` comment or in a
+  heredoc any more. A value with a `${...}` template no longer counts as
+  a literal value.
+- Docs: corrections of commands that did not work as printed, for
+  example the RunsOn array in `docs/labels.md` and steps with no
+  `--project` flag.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added
@@ -5247,6 +5693,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.2.0]: https://github.com/jobvm/cli/releases/tag/v1.2.0
 [1.1.0]: https://github.com/jobvm/cli/releases/tag/v1.1.0
 [1.0.0]: https://github.com/jobvm/cli/releases/tag/v1.0.0
 [0.1.2]: https://github.com/jobvm/cli/releases/tag/v0.1.2

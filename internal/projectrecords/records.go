@@ -3,7 +3,7 @@
 
 // Package projectrecords reads the records of the customer project that
 // a hosted runner product cannot read (D10 of
-// docs/research/data-instrumentation-2026-11.md, docs/project-records.md):
+// a study, docs/project-records.md):
 //
 //   - Once an hour: the free Cloud Monitoring metrics of the NAT gateways
 //     and of the VMs of the install (NAT packet drops for lack of ports,

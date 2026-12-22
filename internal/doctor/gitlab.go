@@ -42,7 +42,7 @@ func (g *GitLabChecks) Checks() []provider.Check {
 }
 
 // rotation is the check gitlab.rotation (TM-1 of
-// docs/design/threat-model.md, option E). A runner token serves all jobs
+// the threat model). A runner token serves all jobs
 // of its tag set. With launch on and no rotation, a stolen token works
 // until a manual rotation. The check reads only the setting.
 func (g *GitLabChecks) rotation(context.Context) provider.Result {
@@ -61,7 +61,7 @@ func (g *GitLabChecks) rotation(context.Context) provider.Result {
 }
 
 // retryUser is the check gitlab.retry-user (TM-8 of
-// docs/design/threat-model.md). With spot_retry on, the janitor retries a
+// the threat model). With spot_retry on, the janitor retries a
 // job with the API token, and GitLab probably makes the token user the
 // user of the new job (UNCONFIRMED). The check reads GET /user: the user
 // ID, the user name and the field bot. It never puts the token in the

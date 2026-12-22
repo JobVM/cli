@@ -116,7 +116,10 @@ func (c *Checker) run(ctx context.Context) provider.Result {
 	f := c.F
 	if f.Service == nil {
 		if IsNotFound(f.ServiceErr) {
-			return fail("terraform apply the install (name "+f.Name+")", "service %s not found in %s", f.ServiceName(), f.Region)
+			// The doctor reads the region from main.tf only with --tf or
+			// --dir: a wrong --region or --name is a frequent cause.
+			return fail(fmt.Sprintf("check --region (now %s; the doctor default is us-central1; with --tf DIR the doctor reads it from DIR/main.tf) and --name (now %s). When both are correct, apply the install: run terraform apply in the folder from jobvm init or jobvm install", f.Region, f.Name),
+				"service %s not found in %s", f.ServiceName(), f.Region)
 		}
 		return apiErr("get service", f.ServiceErr)
 	}
@@ -175,7 +178,7 @@ func (c *Checker) run(ctx context.Context) provider.Result {
 			}
 		}
 	}
-	// The image source (docs/distribution.md, "Release"). A tag of the
+	// The image source (the release process notes). A tag of the
 	// public image can move; the module pins the digest.
 	if len(s.Template.Containers) > 0 {
 		src := ClassifyImage(s.Template.Containers[0].Image)
@@ -197,10 +200,10 @@ func (c *Checker) runStatus(ctx context.Context) provider.Result {
 	}
 	code, d, err := StatusOK(ctx, c.HTTP, u)
 	if err != nil {
-		return fail("run gcloud run services describe NAME-controller --project PROJECT --region REGION and check the ingress setting", "GET /status: %v", core.Trunc(err.Error(), 80))
+		return fail(fmt.Sprintf("run gcloud run services describe %s --project %s --region %s and check the ingress setting", c.F.ServiceName(), c.F.Project, c.F.Region), "GET /status: %v", core.Trunc(err.Error(), 80))
 	}
 	if code != http.StatusOK {
-		return fail("run gcloud run services logs read NAME-controller --project PROJECT --region REGION", "GET /status: HTTP %d", code)
+		return fail(fmt.Sprintf("run gcloud run services logs read %s --project %s --region %s", c.F.ServiceName(), c.F.Project, c.F.Region), "GET /status: HTTP %d", code)
 	}
 	r := pass("HTTP 200 in %dms", d.Milliseconds())
 	if d > 5*time.Second {
@@ -1015,11 +1018,22 @@ func (c *Checker) firewall(ctx context.Context) provider.Result {
 	return r
 }
 
+// proxyForReport returns a proxy URL that a result can show. It never
+// shows the user part (a proxy URL can hold user:password@; audit
+// finding A-06). A URL that parses gives SCHEME://HOST:PORT. A value
+// that does not parse gives only its length.
+func proxyForReport(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" && u.Scheme != "" {
+		return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	}
+	return fmt.Sprintf("(%d characters, not shown)", len(raw))
+}
+
 func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 	raw := c.F.Env["JOBVM_HTTP_PROXY"]
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
-		return fail("set http_proxy to http://HOST:PORT", "proxy URL %q is not valid", raw)
+		return fail("set http_proxy to http://HOST:PORT", "proxy URL %s is not valid", proxyForReport(raw))
 	}
 	port := u.Port()
 	if port == "" {

@@ -38,8 +38,8 @@ const (
 
 // intakeFilter selects the queued webhooks, the webhooks with a bad
 // signature and the scan finds of an install since a time.
-func intakeFilter(install string, since time.Time) string {
-	return EventFilter(install, since, "") + fmt.Sprintf(
+func intakeFilter(o Origin, install string, since time.Time) string {
+	return EventFilter(o, install, since, "") + fmt.Sprintf(
 		` AND ((jsonPayload.event=%q AND jsonPayload.reason=(%q OR %q OR %q)) OR (jsonPayload.event=%q AND jsonPayload.reason=%q))`,
 		events.WebhookReceived, events.Queued, events.Duplicate, events.BadSignature, events.JobRelaunch, events.ScanLostWebhook)
 }
@@ -48,7 +48,7 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-intakeWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	es, err := ReadLogs(ctx, c.API, c.F.Project, intakeFilter(install, since), intakeMaxLines)
+	es, err := ReadLogs(ctx, c.API, c.F.Project, intakeFilter(c.F.Origin(), install, since), intakeMaxLines)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}
@@ -71,7 +71,7 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 			// A ping carries no job. GitHub sends it when the owner
 			// creates the App, often before the controller saved the
 			// App and its secret (fault 3 of the M1 record in
-			// docs/e2e-results.md). The event name is not signed, but
+			// the end-to-end test results). The event name is not signed, but
 			// a real secret mismatch also gives bad signatures for the
 			// job webhooks, and the check counts those.
 			badPings++

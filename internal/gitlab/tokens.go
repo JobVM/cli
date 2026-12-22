@@ -4,7 +4,7 @@
 package gitlab
 
 // The token store in a secret store (phase 2 of
-// docs/design/gitlab-runners-2026-11.md). GitLab shows a runner
+// the design notes). GitLab shows a runner
 // authentication token once, so JobVM keeps it: one secret for each tag
 // set runner. On GCP the store is Secret Manager, and the controller
 // service account makes the secrets. Terraform (gitlab.tf) grants the

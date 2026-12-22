@@ -3,7 +3,7 @@
 
 package gitlab
 
-// The runner janitor (phase 5 of docs/design/gitlab-runners-2026-11.md,
+// The runner janitor (phase 5 of the design notes,
 // docs/gitlab.md "The runner janitor"). It finds:
 //
 //   - the runners of this install that no place of the setting needs any

@@ -194,7 +194,7 @@ func (p *Preflight) billing(ctx context.Context) provider.Result {
 }
 
 // newProjectQuotas are the Compute Engine limits of a new project that
-// stop jobs first. Measured in a new project on 2026-11-26 (docs/research/fresh-install-2026-11-26.md).
+// stop jobs first. Measured in a new project on 2026-11-26 (a study).
 // Google can give other values to other accounts.
 var newProjectQuotas = []string{
 	"a new project usually has: CPUS_ALL_REGIONS 32 (4 jobs with cpu=8), IN_USE_ADDRESSES 8 per region (8 VMs with external IPs),",

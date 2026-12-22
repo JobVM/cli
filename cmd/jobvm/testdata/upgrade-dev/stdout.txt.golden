@@ -42,6 +42,7 @@ Steps (in this order):
    jobvm doctor --project p1 --region us-central1 --stage deployed --only gcp.versions,gcp.cache,gcp.run
    jobvm doctor --project p1 --region us-central1
    Run one job, then: jobvm logs --project p1 --region us-central1 --full <job-id>
-Rollback: jobvm upgrade --project p1 --region us-central1 --to 0.1.0 --allow-downgrade. Keep the bundle folders of 0.1.0 in the bucket until you do not need a rollback.
+Rollback: jobvm upgrade --project p1 --region us-central1 --to 0.1.0 --allow-downgrade --controller-image us-central1-docker.pkg.dev/p1/jobvm/controller:0.1.0
+   Keep the bundle folders of 0.1.0 in the bucket until you do not need a rollback.
 
 BLOCKED: fix the BLOCK items first. Nothing was changed.

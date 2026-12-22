@@ -83,8 +83,9 @@ func Counts(rs []Report) map[provider.Status]int {
 	return m
 }
 
-// WriteText prints the reports. Each line is short. Fix lines follow WARN
-// and FAIL results. verbose prints the details of PASS results too.
+// WriteText prints the reports. Each line is short. Fix lines follow
+// WARN, FAIL and SKIP results: a SKIP fix tells how to run the check.
+// verbose prints the details of PASS results too.
 func WriteText(w io.Writer, header string, rs []Report, verbose bool) {
 	if header != "" {
 		fmt.Fprintln(w, header)
@@ -97,7 +98,7 @@ func WriteText(w io.Writer, header string, rs []Report, verbose bool) {
 				fmt.Fprintf(w, "  - %s\n", d)
 			}
 		}
-		if bad && r.Fix != "" {
+		if (bad || r.Status == provider.Skip) && r.Fix != "" {
 			fmt.Fprintf(w, "  fix: %s\n", r.Fix)
 		}
 	}

@@ -23,7 +23,7 @@ import (
 )
 
 // attestCmd checks the runtime attestation of a job
-// (docs/design/runtime-attestation-2026-11.md, "The verify command").
+// (the design notes).
 // It needs no cloud access: the public key and the envelope are files.
 func attestCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] != "verify" {

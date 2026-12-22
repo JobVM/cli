@@ -10,7 +10,7 @@ import (
 )
 
 // A runner that GitHub refused for its version (H1,
-// docs/research/competitors/oss-ideas-2026-11.md) flags a rebuild of each
+// a study) flags a rebuild of each
 // family whose newest image is older than the refusal. A newer image
 // clears the flag of its family. The next Tick after the note reads the
 // images again.

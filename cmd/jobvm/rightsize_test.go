@@ -47,7 +47,7 @@ func TestRightsizeCmd(t *testing.T) {
 		return rs, nil
 	}
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"rightsize", "--project", "p1", "--since", "14d"}, &out)
+	code, err := run(context.Background(), []string{"rightsize", "--project", "proj-p1", "--since", "14d"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -63,7 +63,7 @@ func TestRightsizeCmd(t *testing.T) {
 		t.Errorf("a group without a suggestion is printed without --all:\n%s", s)
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"rightsize", "--project", "p1", "--all", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"rightsize", "--project", "proj-p1", "--all", "--json"}, &out); err != nil || code != 0 {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep rightsizeReport

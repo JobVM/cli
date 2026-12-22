@@ -20,8 +20,7 @@ package github
 //     deletes) were in one sequence. Most reads were in the other, but
 //     some reads (runner lists, GETs with 404) were in the write sequence,
 //     also from the same code path a second before or after
-//     (docs/research/tm27-gce-cancel-2026-12-01.md, "Regression on
-//     dev181"). The two sequences had different reset times.
+//     (a study of a regression in a test install). The two sequences had different reset times.
 //   - The resource name alone thus does not tell the two sequences apart.
 //     The reset time does: GitHub gives one fixed X-RateLimit-Reset for
 //     one window of one bucket.

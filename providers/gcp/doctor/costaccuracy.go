@@ -37,7 +37,8 @@ func (c *Checker) costAccuracy(ctx context.Context) provider.Result {
 	}
 	now := c.now()
 	q := provider.CostQuery{Name: c.F.Name, Project: c.F.Project, Region: c.F.Region,
-		Since: now.Add(-AccuracyDays * 24 * time.Hour), BillingView: view}
+		Since: now.Add(-AccuracyDays * 24 * time.Hour), BillingView: view,
+		EventOrigin: c.F.Origin().Token, EventOriginSince: c.F.Origin().Since}
 	src := &CostSource{API: c.API}
 	real, err := src.RealCosts(ctx, q)
 	if err != nil {

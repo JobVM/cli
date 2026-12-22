@@ -133,6 +133,9 @@ type GitHubChecks struct {
 	Repos    []string // owner/name
 	Jobs     int      // jobs to sample for start latency
 	Now      func() time.Time
+	// CLIHost is the GitHub Enterprise Server host of the CLI calls.
+	// Empty for github.com.
+	CLIHost string
 }
 
 func (g *GitHubChecks) now() time.Time {
@@ -169,6 +172,11 @@ func scopes(h http.Header) []string {
 
 func (g *GitHubChecks) cliToken(ctx context.Context) provider.Result {
 	if g.CLIToken == "" {
+		if g.CLIHost != "" {
+			return provider.Result{Status: provider.Skip, Reason: "no token for " + g.CLIHost,
+				Fix: fmt.Sprintf("run gh auth login --hostname %[1]s, or set JOBVM_GITHUB_HOST=%[1]s and export GH_ENTERPRISE_TOKEN. "+
+					"The CLI sends a token variable only to a host that you set: JOBVM_GITHUB_HOST, GITHUB_API_URL or github_host in the main.tf of --tf", g.CLIHost)}
+		}
 		return provider.Result{Status: provider.Skip, Reason: "no GITHUB_TOKEN and no gh login",
 			Fix: "export GITHUB_TOKEN or run gh auth login"}
 	}
@@ -333,7 +341,7 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 	}
 	jwt, err := a.JWT()
 	if err != nil {
-		return provider.Result{Status: provider.Fail, Reason: "App JWT: " + err.Error()}
+		return provider.Result{Status: provider.Fail, Reason: "App JWT: " + err.Error(), Fix: "store a valid PEM key"}
 	}
 	var info struct {
 		Slug  string `json:"slug"`
@@ -356,7 +364,7 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 		} `json:"account"`
 	}
 	if _, err := g.GH.Get(ctx, jwt, "/app/installations?per_page=100", &inst); err != nil {
-		return provider.Result{Status: provider.Fail, Reason: "GET /app/installations: " + Trunc(err.Error(), 80)}
+		return provider.Result{Status: provider.Fail, Reason: "GET /app/installations: " + Trunc(err.Error(), 80), Fix: fixAppAPI}
 	}
 	r := provider.Result{Status: provider.Pass, Reason: fmt.Sprintf("App %s, %d installations", info.Slug, len(inst))}
 	// Each permission that the install needs. A missing permission of
@@ -604,14 +612,14 @@ func (g *GitHubChecks) webhook(ctx context.Context) provider.Result {
 	if cerr == nil && c.Kind == "app" {
 		a, err := g.app(c)
 		if err != nil {
-			return provider.Result{Status: provider.Fail, Reason: "App key: " + err.Error()}
+			return provider.Result{Status: provider.Fail, Reason: "App key: " + err.Error(), Fix: "store a valid PEM key"}
 		}
 		jwt, _ := a.JWT()
 		var cfg struct {
 			URL string `json:"url"`
 		}
 		if _, err := g.GH.Get(ctx, jwt, "/app/hook/config", &cfg); err != nil {
-			return provider.Result{Status: provider.Fail, Reason: "GET /app/hook/config: " + Trunc(err.Error(), 80)}
+			return provider.Result{Status: provider.Fail, Reason: "GET /app/hook/config: " + Trunc(err.Error(), 80), Fix: fixAppAPI}
 		}
 		if !g.urlMatches(cfg.URL) {
 			return provider.Result{Status: provider.Fail, Reason: "App webhook URL is " + cfg.URL,
@@ -625,7 +633,7 @@ func (g *GitHubChecks) webhook(ctx context.Context) provider.Result {
 			Fix: "add --repo owner/name"}
 	}
 	if g.CLIToken == "" {
-		return provider.Result{Status: provider.Skip, Reason: "no GitHub token for the CLI"}
+		return provider.Result{Status: provider.Skip, Reason: "no GitHub token for the CLI", Fix: fixCLIToken}
 	}
 	res := provider.Result{Status: provider.Pass}
 	ok := 0
@@ -683,11 +691,11 @@ func (g *GitHubChecks) deliveries(ctx context.Context) provider.Result {
 		in.App = true
 		a, err := g.app(c)
 		if err != nil {
-			return provider.Result{Status: provider.Fail, Reason: "App key: " + err.Error()}
+			return provider.Result{Status: provider.Fail, Reason: "App key: " + err.Error(), Fix: "store a valid PEM key"}
 		}
 		rd, err := a.ReadDeliveries(ctx, "", since, github.DeliveryPages)
 		if err != nil {
-			return provider.Result{Status: provider.Fail, Reason: "App deliveries: " + Trunc(err.Error(), 80)}
+			return provider.Result{Status: provider.Fail, Reason: "App deliveries: " + Trunc(err.Error(), 80), Fix: fixAppAPI}
 		}
 		for _, d := range rd.Deliveries {
 			in.All = append(in.All, delivery{ID: d.ID, GUID: d.GUID, DeliveredAt: d.DeliveredAt, StatusCode: d.StatusCode, Event: d.Event})
@@ -701,7 +709,7 @@ func (g *GitHubChecks) deliveries(ctx context.Context) provider.Result {
 	} else {
 		targets := g.hookTargets(ctx)
 		if g.CLIToken == "" || len(targets) == 0 {
-			return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token"}
+			return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token", Fix: fixRepoToken(len(targets) == 0, g.CLIToken == "")}
 		}
 		for _, t := range targets {
 			var hooks []hook
@@ -776,7 +784,7 @@ func oldestDelivery(ds []delivery) time.Time {
 //
 // A failed ping webhook is not a failure: it carries no job. The check
 // shows an INFO detail for it (fault 3 of the M1 record in
-// docs/e2e-results.md). When all webhooks are failed pings, the result is
+// the end-to-end test results). When all webhooks are failed pings, the result is
 // a WARN: no delivery shows that the webhooks work.
 //
 // The App janitor redelivers only a failed workflow_job webhook of the
@@ -1024,9 +1032,18 @@ func (g *GitHubChecks) envNote() string {
 	return ""
 }
 
+// firstLabel is a runs-on label for a first job on this install. A job
+// without env=ENV goes to the install with the default env.
+func (g *GitHubChecks) firstLabel() string {
+	if e := g.installEnv(); e != "production" {
+		return "jobvm/cpu=2/env=" + e
+	}
+	return "jobvm/cpu=2"
+}
+
 func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 	if len(g.Repos) == 0 || g.CLIToken == "" {
-		return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token"}
+		return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token", Fix: fixRepoToken(len(g.Repos) == 0, g.CLIToken == "")}
 	}
 	n := g.Jobs
 	if n <= 0 {
@@ -1060,7 +1077,8 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 		vals = append(vals, rv...)
 	}
 	if len(vals) == 0 {
-		return provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details}
+		return provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details,
+			Fix: "run a workflow job with runs-on: " + g.firstLabel() + ", then run the first-job stage again"}
 	}
 	p50, p90 := Percentile(vals, 50), Percentile(vals, 90)
 	r := provider.Result{Status: provider.Pass, Details: details,
@@ -1070,17 +1088,17 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 	}
 	if p90 > 3*time.Minute {
 		r.Status = provider.Warn
-		r.Fix = "check GCE create time, image boot time and NAT ports (docs/e2e-results.md)"
+		r.Fix = "check GCE create time, image boot time and NAT ports"
 	}
 	return r
 }
 
 // stuck finds jobvm jobs that stay queued for more than 10 minutes. The
 // usual causes are a lost webhook, no capacity or quota, or a VM that ran
-// another job with the same labels (docs/e2e-results.md, problem 2).
+// another job with the same labels (seen in an end-to-end test).
 func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 	if len(g.Repos) == 0 || g.CLIToken == "" {
-		return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token"}
+		return provider.Result{Status: provider.Skip, Reason: "needs --repo and a GitHub token", Fix: fixRepoToken(len(g.Repos) == 0, g.CLIToken == "")}
 	}
 	r := provider.Result{Status: provider.Pass}
 	total, old := 0, 0
@@ -1106,7 +1124,7 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 	if old > 0 {
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d of %d queued jobvm jobs wait more than 10m", old, total)
-		r.Fix = "jobvm logs <job-id>; check gcp.errors (quota, capacity) and gh.deliveries"
+		r.Fix = docsurl.Links("read the lines of one job: jobvm logs --project PROJECT JOB_ID; check gcp.errors (quota, capacity) and gh.deliveries; see docs/troubleshooting.md")
 	}
 	return r
 }
@@ -1132,3 +1150,22 @@ func worse(a, b provider.Status) provider.Status {
 
 // Worse returns the more severe of two statuses.
 func Worse(a, b provider.Status) provider.Status { return worse(a, b) }
+
+// fixCLIToken is the fix when the CLI has no GitHub token.
+const fixCLIToken = "export GITHUB_TOKEN or run gh auth login"
+
+// fixAppAPI is the fix when a GitHub App API call fails.
+const fixAppAPI = "check the App ID and the private key, then run the github stage again"
+
+// fixRepoToken is the fix of a check that needs --repo and a GitHub token
+// of the CLI. It names only what is missing.
+func fixRepoToken(noRepo, noToken bool) string {
+	var s []string
+	if noRepo {
+		s = append(s, "add --repo owner/name")
+	}
+	if noToken {
+		s = append(s, fixCLIToken)
+	}
+	return strings.Join(s, "; ")
+}

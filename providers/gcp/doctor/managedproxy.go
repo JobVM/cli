@@ -32,7 +32,7 @@ func (c *Checker) managedProxyEgress(ctx context.Context, s *subnet) provider.Re
 	raw := c.F.Env["JOBVM_HTTP_PROXY"]
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.Port() == "" {
-		return fail("terraform apply (the module sets JOBVM_HTTP_PROXY)", "proxy URL %q is not valid", raw)
+		return fail("terraform apply (the module sets JOBVM_HTTP_PROXY)", "proxy URL %s is not valid", proxyForReport(raw))
 	}
 	var fr struct {
 		IPAddress string   `json:"IPAddress"`

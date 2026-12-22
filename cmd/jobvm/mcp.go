@@ -5,9 +5,11 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 
@@ -37,7 +39,7 @@ type mcpServer struct {
 	Call    toolCall
 	Version string // the JobVM version
 	// Ext is set by --extensions. Nil: the server is as before (tools
-	// only). See docs/design/mcp-skills-apps.md, "Built in v0.2".
+	// only). See the design notes.
 	Ext *mcpExt
 
 	tasks      taskStore
@@ -71,20 +73,33 @@ const (
 	rpcInvalidParams  = -32602
 )
 
-// maxMessage is the largest message that the server reads.
+// maxMessage is the largest message that the server reads. A longer
+// message gets an error, and the server reads the next message.
 const maxMessage = 1 << 20
 
 // Serve reads messages from in and writes the answers to out until in
 // ends or ctx is done.
 func (s *mcpServer) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64<<10), maxMessage)
+	rd := bufio.NewReaderSize(in, 64<<10)
 	enc := json.NewEncoder(out)
-	for sc.Scan() {
+	for {
+		line, long, err := readMessage(rd)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		line := sc.Bytes()
+		if long {
+			msg := fmt.Sprintf("the message is larger than %d bytes", maxMessage)
+			if err := enc.Encode(rpcOut{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{rpcInvalidRequest, msg}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -107,10 +122,31 @@ func (s *mcpServer) Serve(ctx context.Context, in io.Reader, out io.Writer) erro
 			return err
 		}
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, io.EOF) {
-		return err
+}
+
+// readMessage reads one line without its line end. long: the line is
+// larger than maxMessage; its text is dropped. The error io.EOF comes
+// only with no text.
+func readMessage(rd *bufio.Reader) (line []byte, long bool, err error) {
+	some := false
+	for {
+		part, err := rd.ReadSlice('\n')
+		some = some || len(part) > 0
+		if !long {
+			line = append(line, part...)
+		}
+		if n := len(bytes.TrimRight(line, "\r\n")); n > maxMessage {
+			line, long = nil, true
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF) && some, err == nil:
+			return bytes.TrimRight(line, "\r\n"), long, nil
+		default:
+			return nil, false, err
+		}
 	}
-	return nil
 }
 
 func (s *mcpServer) handle(ctx context.Context, m rpcMsg) (any, *rpcErr) {

@@ -30,7 +30,7 @@ const DefaultReservePercent = 10
 // DefaultOptionalPercent is the share of the core limit below which the
 // controller skips its optional GitHub steps (the budget guard,
 // JOBVM_GITHUB_OPTIONAL_PCT; see OptionalLow and
-// docs/design/swap-and-free-list.md, "The GitHub budget guard").
+// the design notes).
 const DefaultOptionalPercent = 20
 
 type lowKey struct{}

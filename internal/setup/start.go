@@ -23,7 +23,7 @@ import (
 //
 // The caller must set the cookies on its answer (http.SetCookie): a new
 // setup session and the nonce of the state. The callback needs them
-// (F-08 of docs/research/security-review-2026-11-27.md). StartForm
+// (F-08 of the security review of 2026-11-27). StartForm
 // refuses when the setup page is off (the page mode, the expiry, an App
 // that exists).
 func (h *Handler) StartForm(ctx context.Context, owner string) (action, manifest string, cookies []*http.Cookie, err error) {
@@ -34,7 +34,7 @@ func (h *Handler) StartForm(ctx context.Context, owner string) (action, manifest
 		return "", "", nil, errors.New("setup: the owner name is not valid")
 	}
 	// The same rule as the setup page (F-21 of
-	// docs/research/security-review-2026-11-27.md).
+	// the security review of 2026-11-27).
 	if owner != "" && !h.allowed(owner) {
 		return "", "", nil, fmt.Errorf("setup: the account %q is not in allowed_owners (%s)", owner, strings.Join(h.Owners, ", "))
 	}

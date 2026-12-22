@@ -8,8 +8,8 @@
 // The site publishes some pages of docs/ only. The list of these pages
 // is PAGES in scripts/sync-docs.mjs of the site repository; the sync
 // copies only these files. Pages below is a copy of that list. The
-// operator did not decide the final list yet (decision OD6 of
-// docs/launch-readiness-2026-11-28.md), but these pages are on the
+// operator did not decide the final list yet (an open
+// decision), but these pages are on the
 // preview site. TestPagesMatchSite compares Pages with
 // scripts/check-public-docs.sh of this repository, and with
 // sync-docs.mjs when a site checkout is in $JOBVM_SITE (or
@@ -41,6 +41,7 @@ type Page struct {
 var Pages = []Page{
 	{"README.md", "install"},
 	{"docs/golden-setup.md", "golden-setup"},
+	{"docs/troubleshooting.md", "troubleshooting"},
 	{"docs/labels.md", "labels"},
 	{"docs/cli.md", "cli"},
 	{"docs/knobs.md", "knobs"},

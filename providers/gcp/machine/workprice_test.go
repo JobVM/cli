@@ -37,7 +37,7 @@ func TestWorkPrice(t *testing.T) {
 }
 
 // The default job sizes with the default lists and the cost-per-work sort
-// (docs/research/machine-families-2026-11-28.md, operator decision
+// (a study, operator decision
 // 2026-11-28). The default strategy (spot-first) sorts by the spot price.
 func TestWorkPriceDefaultPicks(t *testing.T) {
 	for _, tc := range []struct{ label, first, second string }{

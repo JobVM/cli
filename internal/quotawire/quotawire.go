@@ -9,7 +9,7 @@
 // The launcher writes the snapshot (internal/quotaview). The doctor of
 // the jobvm CLI reads it. The reservation algorithm stays in
 // internal/quotaview, so that the jobvm CLI can read the snapshot
-// without it (docs/design/cli-split-2026-11.md).
+// without it (the design notes).
 package quotawire
 
 import (

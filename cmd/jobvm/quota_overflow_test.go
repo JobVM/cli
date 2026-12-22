@@ -15,14 +15,14 @@ import (
 // one table per region and the requests of each region.
 func TestQuotaPlanOverflow(t *testing.T) {
 	f := newQuotaFake()
-	c := "https://compute.googleapis.com/compute/v1/projects/p1"
+	c := "https://compute.googleapis.com/compute/v1/projects/proj-p1"
 	f.get[c+"/regions/us-west1"] = map[string]any{"quotas": []any{
 		map[string]any{"metric": "N2D_CPUS", "limit": 16, "usage": 0},
 		map[string]any{"metric": "INSTANCES", "limit": 32, "usage": 0},
 		map[string]any{"metric": "SSD_TOTAL_GB", "limit": 2048, "usage": 0}}}
 	withQuotaFake(t, f, "")
 	var b bytes.Buffer
-	code, err := run(context.Background(), []string{"quota", "plan", "--project", "p1", "--vm-cpus", "4", "--families", "n2d",
+	code, err := run(context.Background(), []string{"quota", "plan", "--project", "proj-p1", "--vm-cpus", "4", "--families", "n2d",
 		"--overflow-regions", "us-west1"}, &b)
 	if code != 0 || err != nil {
 		t.Fatalf("code %d err %v\n%s", code, err, b.String())
@@ -43,7 +43,7 @@ func TestQuotaPlanOverflow(t *testing.T) {
 		t.Errorf("CPUS-ALL-REGIONS requested %d times\n%s", n, out)
 	}
 	b.Reset()
-	if code, err := run(context.Background(), []string{"quota", "plan", "--project", "p1", "--families", "n2d",
+	if code, err := run(context.Background(), []string{"quota", "plan", "--project", "proj-p1", "--families", "n2d",
 		"--overflow-regions", "us-west1", "--json"}, &b); code != 0 || err != nil {
 		t.Fatal(code, err)
 	}
@@ -60,7 +60,7 @@ func TestQuotaPlanOverflow(t *testing.T) {
 	}
 	// "none" turns the overflow regions off.
 	b.Reset()
-	if code, err := run(context.Background(), []string{"quota", "plan", "--project", "p1", "--families", "n2d",
+	if code, err := run(context.Background(), []string{"quota", "plan", "--project", "proj-p1", "--families", "n2d",
 		"--overflow-regions", "none"}, &b); code != 0 || err != nil || strings.Contains(b.String(), "Overflow region") {
 		t.Errorf("none: code %d err %v\n%s", code, err, b.String())
 	}

@@ -94,13 +94,13 @@ func TestDefaultPoolCost(t *testing.T) {
 	if h := d.HoursPerWeek(); h != 50 {
 		t.Errorf("hours per week %d, want 50 (10 h x 5 days)", h)
 	}
-	// c4d-standard-2 spot with a 75 GB disk in us-central1 on 2026-11-28
-	// (docs/prices.csv): 0.042180039 + 0.008219175 USD/h.
-	got := d.CostUSDMonth(0.042180039 + 0.008219175)
-	if math.Abs(got-10.95) > 0.01 {
-		t.Errorf("cost %.4f USD/month, want about 10.95", got)
+	// c4d-standard-2 spot with a 75 GB disk in us-central1 on 2026-12-15
+	// (docs/prices.csv): 0.038501287 + 0.008219175 USD/h.
+	got := d.CostUSDMonth(0.038501287 + 0.008219175)
+	if math.Abs(got-10.15) > 0.01 {
+		t.Errorf("cost %.4f USD/month, want about 10.15", got)
 	}
-	if d2 := (&DefaultPool{Size: 2}); math.Abs(d2.CostUSDMonth(1)-2*got/(0.042180039+0.008219175)) > 1e-9 {
+	if d2 := (&DefaultPool{Size: 2}); math.Abs(d2.CostUSDMonth(1)-2*got/(0.038501287+0.008219175)) > 1e-9 {
 		t.Error("the cost of 2 VMs is 2 times the cost of 1")
 	}
 	if h := (&DefaultPool{Size: 1, Hours: "7-19", Days: "1-6"}).HoursPerWeek(); h != 72 {

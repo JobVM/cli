@@ -41,7 +41,7 @@ import (
 // The metadata keys of the GitLab agent block (phase 3 of the design).
 //
 // MetaRunnerToken is the key of the runner token in the releases before
-// the one-time fetch (TM-1 of docs/design/threat-model.md). The
+// the one-time fetch (TM-1 of the threat model). The
 // controller does not write it any more, and VMMetadata removes it from
 // the base metadata. The agent fetches the token from the controller
 // with MetaTokenFetch and MetaTokenURL (vm.go).
@@ -511,7 +511,7 @@ func (f *Forge) ensure(ctx context.Context, r provider.CredentialRequest, mode i
 // jobvm-forge and jobvm-forge-url (phase 3). The metadata has no token:
 // the agent fetches the token once from the controller (the one-time
 // fetch, VMMetadata). So a principal that can read the VM metadata does
-// not get the token (TM-1 of docs/design/threat-model.md).
+// not get the token (TM-1 of the threat model).
 func (f *Forge) AgentConfig(provider.RunnerCredential) map[string]string {
 	return map[string]string{MetaForgeURL: f.Client.Web(), MetaForge: "gitlab"}
 }

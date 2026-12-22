@@ -48,7 +48,7 @@ func TestLicenseCommand(t *testing.T) {
 	fakeUsageTarget(t, st, 0)
 	ctx := context.Background()
 	var out bytes.Buffer
-	if code, err := run(ctx, []string{"license", "status", "--project", "p1"}, &out); err != nil || code != 0 {
+	if code, err := run(ctx, []string{"license", "status", "--project", "proj-p1"}, &out); err != nil || code != 0 {
 		t.Fatal(code, err)
 	}
 	if !strings.Contains(out.String(), "jobvm license: none:") || !strings.Contains(out.String(), "Degraded mode") {
@@ -61,7 +61,7 @@ func TestLicenseCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if code, err := run(ctx, []string{"license", "install", "--project", "p1", f}, &out); err != nil || code != 0 {
+	if code, err := run(ctx, []string{"license", "install", "--project", "proj-p1", f}, &out); err != nil || code != 0 {
 		t.Fatal(code, err, out.String())
 	}
 	if !strings.Contains(out.String(), "stored lease "+id) || !strings.Contains(out.String(), "jobvm license: valid") {
@@ -69,13 +69,13 @@ func TestLicenseCommand(t *testing.T) {
 	}
 	// An emergency code for another lease: refused.
 	bad, _ := cliLease(t, 1, strings.Repeat("f", 32), time.Now(), 14)
-	if code, err := run(ctx, []string{"license", "extend", "--project", "p1", bad}, &out); err == nil || code != 1 {
+	if code, err := run(ctx, []string{"license", "extend", "--project", "proj-p1", bad}, &out); err == nil || code != 1 {
 		t.Fatal("a code with a wrong prev was stored")
 	}
 	// An emergency code with prev = the current lease.
 	code14, id2 := cliLease(t, 2, id, time.Now(), 14)
 	out.Reset()
-	if code, err := run(ctx, []string{"license", "extend", "--project", "p1", code14}, &out); err != nil || code != 0 {
+	if code, err := run(ctx, []string{"license", "extend", "--project", "proj-p1", code14}, &out); err != nil || code != 0 {
 		t.Fatal(code, err)
 	}
 	if !strings.Contains(out.String(), "lease: "+id2) {
@@ -86,7 +86,7 @@ func TestLicenseCommand(t *testing.T) {
 		t.Fatalf("a token in the output:\n%s", out.String())
 	}
 	out.Reset()
-	if code, err := run(ctx, []string{"license", "status", "--project", "p1", "--json"}, &out); err != nil || code != 0 || strings.Contains(out.String(), license.Prefix) {
+	if code, err := run(ctx, []string{"license", "status", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 || strings.Contains(out.String(), license.Prefix) {
 		t.Fatal(code, err, out.String())
 	}
 }
@@ -109,7 +109,7 @@ func TestLicenseStatusEnforce(t *testing.T) {
 	} {
 		licenseEnforceTarget = func(context.Context, common, string) (string, bool) { return c.env, c.known }
 		var out bytes.Buffer
-		if code, err := run(context.Background(), []string{"license", "status", "--project", "p1"}, &out); err != nil || code != 0 {
+		if code, err := run(context.Background(), []string{"license", "status", "--project", "proj-p1"}, &out); err != nil || code != 0 {
 			t.Fatal(code, err)
 		}
 		for _, w := range c.want {

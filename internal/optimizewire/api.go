@@ -5,8 +5,16 @@ package optimizewire
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
+
+// RepoIn tells if the list has the repository. The letter case has no
+// effect: GitHub serves ACME/Web and acme/web as one repository.
+func RepoIn(list []string, repo string) bool {
+	return repo != "" && slices.ContainsFunc(list, func(r string) bool { return strings.EqualFold(r, repo) })
+}
 
 // APIVersion is the version of the tool names and schemas.
 const APIVersion = "v1"

@@ -81,7 +81,7 @@ func Build(in Input) Payload {
 		if !events.Known(name) || !eventRE.MatchString(name) || strings.HasPrefix(name, "optimizer.") {
 			// The optimizer events are not in the summary until the
 			// operator decides (open decision 11 of
-			// docs/design/ai-optimizer-2026-11.md) and the server schema
+			// the design notes) and the server schema
 			// has them.
 			continue
 		}

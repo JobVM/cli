@@ -24,6 +24,14 @@ func bootEvent(ago time.Duration, class, sig, loaderReason string) map[string]an
 		"vm": "jobvm-71", "job_id": "71", "details": d}}
 }
 
+// refusalEvent is one vm.boot_failure line of a boot refusal.
+func refusalEvent(ago time.Duration, code, why, next string) map[string]any {
+	e := bootEvent(ago, "agent_refusal", code, "")
+	d := e["jsonPayload"].(map[string]any)["details"].(map[string]any)
+	d["refusal_error"], d["refusal_reason"], d["refusal_next"] = code, why, next
+	return e
+}
+
 func TestBootFailures(t *testing.T) {
 	const why = "cannot read the metadata key jobvm-agent-gz (curl exit 22)"
 	for _, tc := range []struct {
@@ -44,6 +52,11 @@ func TestBootFailures(t *testing.T) {
 		}, status: provider.Warn,
 			reason: "3 VMs had a known boot failure in 24 h; 2: the agent loader failed: " + why,
 			detail: "agent loader: " + why + " (2 VMs)", fix: "sha256sum"},
+		{name: "boot refusal", events: []any{
+			refusalEvent(time.Hour, "firewall_missing", "the runner image has no nft", "Install nftables in the image."),
+			refusalEvent(2*time.Hour, "firewall_missing", "the runner image has no nft", "Install nftables in the image."),
+		}, status: provider.Warn, reason: "2 VMs had a known boot failure in 24 h",
+			detail: "boot refusal: the runner image has no nft (2 VMs)", fix: "Install nftables in the image."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := statusServer(t, 200)

@@ -277,7 +277,7 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 	own := provider.InstallID(p.Name)
 	planned := strings.ToLower(strings.TrimSpace(p.Params["env"]))
 	if err := CheckEnvName(planned); err != nil {
-		return fail("use a valid env name in jobvm init --env NAME (Terraform variable env)", "%v", err)
+		return fail("use a valid env name in --env NAME of jobvm install or jobvm init (Terraform variable env)", "%v", err)
 	}
 	ownEnv := envName(planned)
 	sc, err := scanInstalls(ctx, p.API, p.Project, p.Region, own, p.Name+"-controller", true)
@@ -295,14 +295,34 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 		return r
 	}
 	r := sc.verdict(p.Project, p.Region, own, ownEnv,
-		"give this install its own env: jobvm init --env NAME (Terraform variable env), and use the label part env=NAME in its workflows; see README \"Several installs in one project\"")
+		"give this install its own env: --env NAME of jobvm install or jobvm init (Terraform variable env), and use the label part env=NAME in its workflows; see README \"Several installs in one project\"")
 	if sc.selfEnv != "" && sc.selfEnv != ownEnv && r.Status != provider.Fail {
 		w := warn("if this is a second install, use another --name with jobvm init; to change the env of this install, keep the Terraform variable env",
 			"install %s exists with env %q; the plan has env %q", own, sc.selfEnv, ownEnv)
 		w.Details = r.Details
 		return w
 	}
+	if id := sc.prefixOf(own); id != "" && sc.selfEnv == "" && r.Status != provider.Fail {
+		w := warn("give jobvm install another --name that does not start with the name of the other install and \"-\", for example --name ci-test; do not change the name after the apply",
+			"the names %s and %s have a common start: by default, the IAM rule of the controller with the shorter name also matches the VMs of the other install", id, own)
+		w.Details = append(r.Details, r.Reason)
+		return w
+	}
 	return r
+}
+
+// prefixOf returns another install whose name starts with own and "-", or
+// the other way round. The name condition of narrow_compute_iam then
+// matches the resources of both. "": none.
+func (sc *installScan) prefixOf(own string) string {
+	var ids []string
+	for id := range sc.others {
+		if strings.HasPrefix(id, own+"-") || strings.HasPrefix(own, id+"-") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, ", ")
 }
 
 // runLocationsAPI lists the Cloud Run regions of a project (v1: the v2

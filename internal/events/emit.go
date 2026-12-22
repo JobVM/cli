@@ -64,8 +64,10 @@ type Emitter struct {
 	// nothing.
 	Observe func(ev Event)
 	Install string // the install name
-	Env     string // the environment label
-	Now     func() time.Time
+	// Origin is the value of the field OriginField. Empty: no field.
+	Origin string
+	Env    string // the environment label
+	Now    func() time.Time
 
 	mem *Memory // tests
 
@@ -160,6 +162,7 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 			r.AddAttrs(slog.String(k, v))
 		}
 	}
+	str(OriginField, e.Origin)
 	str("install", e.Install)
 	str("env", e.Env)
 	if ev.JobID != 0 {

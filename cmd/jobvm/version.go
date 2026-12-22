@@ -50,10 +50,21 @@ func versionCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	return printVersions(ctx, api, &http.Client{Timeout: 15 * time.Second}, c, *asJSON, out)
 }
 
+// noService is the error for an install with no controller service. The
+// usual cause of a 404 is a wrong --region or --name: each command has the
+// default region us-central1.
+func noService(f *gcpdoctor.Facts, c common) error {
+	hint := ""
+	if gcpdoctor.IsNotFound(f.ServiceErr) {
+		hint = fmt.Sprintf(". Check --region (now %s) and --name (now %s); main.tf has the values", c.region, c.name)
+	}
+	return fmt.Errorf("read the Cloud Run service %s: %w%s", f.ServiceName(), f.ServiceErr, hint)
+}
+
 func printVersions(ctx context.Context, api gcpdoctor.API, hc *http.Client, c common, asJSON bool, out io.Writer) (int, error) {
 	f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
 	if f.Service == nil {
-		return 2, fmt.Errorf("read the Cloud Run service %s: %v", f.ServiceName(), f.ServiceErr)
+		return 2, noService(f, c)
 	}
 	v := gcpdoctor.ReadVersions(ctx, hc, f)
 	mis := v.Mismatch()

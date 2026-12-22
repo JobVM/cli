@@ -14,6 +14,15 @@
 //   - Emit never blocks a job, never panics and returns no error.
 package events
 
+// OriginField is the log field with the origin value: a random value of
+// the install (the env OriginEnv) that the runner VMs do not know. The
+// readers of the events ask for it, because a VM can write a log entry
+// with each other field (docs/events.md, "Origin of an event").
+const (
+	OriginField = "jobvm_origin"
+	OriginEnv   = "JOBVM_EVENT_ORIGIN_TOKEN"
+)
+
 // SchemaVersion is the value of the field jobvm_event.
 const SchemaVersion = 1
 
@@ -46,6 +55,9 @@ const (
 	LaunchPrestart Name = "launch.prestart"
 	RunnerStarted  Name = "runner.started"
 	RunnerSwap     Name = "runner.swap"
+	// RunnerRefused: a job that the public repository guard refuses took
+	// a runner of this install (server/jobguard.go).
+	RunnerRefused Name = "runner.refused"
 	// GitHubBudget: the GitHub budget guard skipped an optional step
 	// (server/ghbudget.go).
 	GitHubBudget Name = "github.budget"
@@ -68,7 +80,7 @@ const (
 	VMBootFailure Name = "vm.boot_failure"
 	RunnerRemoved Name = "runner.removed"
 	// RunnerDeprecated: GitHub refused the runner version (H1,
-	// docs/research/competitors/oss-ideas-2026-11.md).
+	// a study).
 	RunnerDeprecated Name = "runner.deprecated"
 	JobRelaunch      Name = "job.relaunch"
 	JobDead          Name = "job.dead"
@@ -115,7 +127,7 @@ const (
 	// the OSV database (internal/osvscan, docs/telemetry.md "OSV lookup").
 	OSVScan Name = "osv.scan"
 	// JobAttestation: the runtime attestation of a job (opt-in,
-	// server/attest.go, docs/design/runtime-attestation-2026-11.md).
+	// server/attest.go, the design notes).
 	JobAttestation Name = "job.attestation"
 	// ProjectNAT: the hourly read of the NAT gateway metrics of the
 	// install (internal/projectrecords, docs/project-records.md).
@@ -328,10 +340,16 @@ const (
 	BootNetwork     Reason = "network"
 	BootGuestAgent  Reason = "guest_agent"
 	BootAgentLoader Reason = "agent_loader"
-	ExitCode        Reason = "exit_code"
-	LogLine         Reason = "log_line"
-	QueuedAgain     Reason = "queued_again"
-	Reconcile       Reason = "reconcile"
+	// The agent refused the job before the runner start
+	// (server/bootrefusal.go, bootsig.Refusals).
+	BootAgentRefusal Reason = "agent_refusal"
+	// job.provision_failed: the VMs of the job refused it at boot, and no
+	// fail runner could show the reason in the job log.
+	BootRefused Reason = "boot_refused"
+	ExitCode    Reason = "exit_code"
+	LogLine     Reason = "log_line"
+	QueuedAgain Reason = "queued_again"
+	Reconcile   Reason = "reconcile"
 	// vm.deleted: a person or another tool deleted the VM, not the
 	// controller (server/deletegone.go).
 	External Reason = "external"
@@ -573,6 +591,7 @@ var Catalog = []Spec{
 	{LaunchFailover, []Reason{FailoverReplaced, FailoverSlowWon, FailoverOnline, FailoverFailed, FailoverJITError, FailoverCheckErr, Held}},
 	{LaunchPrestart, []Reason{PrestartStarted, PrestartClaimed, PrestartWaste, PrestartLate, PrestartRunCap, PrestartInstallCap, PrestartNotFit, Brake, SpendLimit, CapWait, Held, Error}},
 	{RunnerStarted, runtimes},
+	{RunnerRefused, []Reason{Denied}},
 	{RunnerSwap, []Reason{NewRunner, SwapSpared, SpareTaken, SpareGone, BusyWait, NotQueued, Unknown404, AttemptLimit, Held, Error}},
 	{GitHubBudget, []Reason{OptionalSkipped}},
 	{VMPreempted, []Reason{Rerun, AttemptLimit, RetryOff, NoRepo, RerunError, RetryUser, Cancelled, NoRunCheck}},
@@ -580,7 +599,7 @@ var Catalog = []Spec{
 	{VMPreemptNotice, []Reason{GuestNotice}},
 	{RunRerun, []Reason{RerunJob, RerunFailed, Cancelled, RerunRefused, RerunNone}},
 	{VMDeleted, []Reason{JobDone, JobCancelled, PoweredOff, MaxAge, MaxHours, NoRunner, RunnerIdle, RunnerHung, DeprecatedRunner, DebugHoldEnd, BootFailure, LaunchRelease, Preempted, Reconcile, External}},
-	{VMBootFailure, []Reason{BootKernel, BootFileSystem, BootEmergency, BootMemory, BootNetwork, BootGuestAgent, BootAgentLoader}},
+	{VMBootFailure, []Reason{BootKernel, BootFileSystem, BootEmergency, BootMemory, BootNetwork, BootGuestAgent, BootAgentLoader, BootAgentRefusal}},
 	{RunnerRemoved, []Reason{PoweredOff, Idle, JobCancelled, Hung, LaunchRelease, BootFailure, Busy422, Error, VMGone}},
 	{RunnerDeprecated, []Reason{ExitCode, LogLine}},
 	{JobRelaunch, []Reason{QueuedAgain, Reconcile, ScanLostWebhook, WorkerMove, Preempted, AttemptLimit, RunnerDeleted}},
@@ -600,7 +619,7 @@ var Catalog = []Spec{
 	{JobUsage, []Reason{Sampled, Short}},
 	{LaunchBrake, []Reason{On, Off}},
 	{ControlMode, []Reason{ModeActive, ModeDraining, ModePaused}},
-	{ProvisionFailed, []Reason{NoCapacity, Quota, Permission, Error, UnknownReason}},
+	{ProvisionFailed, []Reason{NoCapacity, Quota, Permission, Error, UnknownReason, BootRefused}},
 	{OptimizerFinding, []Reason{FindingNew, Gone, Fixed, Reopened}},
 	{OptimizerDecision, []Reason{Accepted, Dismissed, Fixed, FindingNew}},
 	{OptimizerOutcome, []Reason{Verified, NoEffect, Regressed, NotEnoughData}},

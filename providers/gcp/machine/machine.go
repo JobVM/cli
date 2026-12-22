@@ -10,7 +10,7 @@
 // Family fallback: a job that names no machine (no type=, family= or gpu=,
 // and no nested-virt) gets candidates from a list of default families, not
 // from one family. When one family has no quota or no capacity, the
-// launcher tries the next one. See docs/design/cost-and-placement.md,
+// launcher tries the next one. See the design notes,
 // section "Family fallback".
 package machine
 
@@ -66,7 +66,7 @@ var std3n2 = map[string]float64{"highcpu": 1, "standard": 4, "highmem": 8}
 // Usable is the lowest measured MemTotal / nominal memory of the family:
 // the guest kernel and the firmware keep a part of the memory. Source:
 // job.usage mem_total_mb (dev, 2026-11-25 to 2026-11-28) and the e2e
-// check-vm.sh MemTotal lines; see docs/research/machine-families-2026-11-28.md,
+// check-vm.sh MemTotal lines; see a study,
 // section "Usable memory". The smallest shape has the lowest ratio (2 vCPU:
 // 96.6 % to 96.9 %; 16 vCPU: 98.1 %). n4 and c4: 4 vCPU measured (97.5 %),
 // the value is the lowest 2 vCPU value of the other families. e2 and n1:
@@ -283,7 +283,7 @@ const (
 // that has the shape. All families here support spot, pd-balanced boot
 // disks or Hyperdisk, and the 4 GB per vCPU shape.
 //
-// The order (docs/research/machine-families-2026-11-28.md, operator
+// The order (a study, operator
 // decision 2026-11-28): c4d first, because it is the cheapest per unit of
 // work at 2 vCPU (the default job) and it has all shapes; c3d has no
 // 2 vCPU shape. The sort gives c4d at cpu=2 and c3d at cpu=4 and more.

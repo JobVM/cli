@@ -7,7 +7,7 @@
 // the profiles bucket). A small file can hold millions of empty objects,
 // and a gzip file of some KiB can hold many MiB of JSON. A decode of such
 // a file can use all the memory of the controller (F-07 of
-// docs/research/security-review-2026-11-27.md). The guard counts the
+// the security review of 2026-11-27). The guard counts the
 // bytes, the nesting depth, the objects and arrays, and the values as the
 // bytes pass. It stops at the first limit, before encoding/json keeps the
 // values in memory.

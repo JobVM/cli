@@ -6,7 +6,7 @@ package doctor
 // The doctor check gcp.insights-coverage: the share of the jobs that have
 // each insights record, from the view coverage_daily
 // (terraform/insights/coverage_daily.sql). See
-// docs/design/insights-data-2026-11.md.
+// the design notes.
 
 import (
 	"context"
@@ -143,10 +143,10 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 		switch {
 		case tableLast == "" && len(days) > 0:
 			problems = append(problems, "job_facts_table is empty: the scheduled query has not run")
-			fix = "BigQuery > Scheduled queries > NAME-insights-tables: check the run history, or run it now (docs/design/insights-data-2026-11.md)"
+			fix = "BigQuery > Scheduled queries > NAME-insights-tables: check the run history, or run it now"
 		case tableLast != "" && tableLast < stale:
 			problems = append(problems, fmt.Sprintf("job_facts_table ends on %s, want %s: the scheduled query did not run", tableLast, yesterday))
-			fix = "BigQuery > Scheduled queries > NAME-insights-tables: check the run history (docs/design/insights-data-2026-11.md)"
+			fix = "BigQuery > Scheduled queries > NAME-insights-tables: check the run history"
 		}
 	}
 	var last *CoverageDay
@@ -167,7 +167,7 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 	if enough && last.Webhook > 0 && tl < CoverageTimelineWarn {
 		problems = append(problems, fmt.Sprintf("%s: job.timeline for %d of %d jobs (%.0f%%)", last.Day, last.Timeline, last.Webhook, tl))
 		if fix == "" {
-			fix = "jobvm doctor --check gcp.errors; check the log sink NAME-insights and the controller logs of the jobs without a timeline"
+			fix = "jobvm doctor --only gcp.errors; check the log sink NAME-insights and the controller logs of the jobs without a timeline"
 		}
 	}
 	var never []string
@@ -196,7 +196,7 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 		if enough && last.VM >= coverageMinJobs && len(before) > 0 && base-cur >= CoverageDropWarn {
 			problems = append(problems, fmt.Sprintf("%s: %s for %.0f%% of the VM jobs, %.0f%% before", last.Day, s.name, cur, base))
 			if fix == "" {
-				fix = "compare the jobs with and without the record (view job_facts); docs/design/insights-data-2026-11.md"
+				fix = "compare the jobs with and without the record (view job_facts)"
 			}
 		}
 	}

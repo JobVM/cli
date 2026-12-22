@@ -124,7 +124,7 @@ func TestPinnedManifest(t *testing.T) {
 	}
 }
 
-// F-03 (docs/research/security-review-2026-11-27.md): a Source with no
+// F-03 (the security review of 2026-11-27): a Source with no
 // pin refuses each manifest, unless AllowUnpinned is set.
 func TestUnpinnedManifestRefused(t *testing.T) {
 	f, src, _ := newRelease(t, "0.1.0", map[string][]byte{"a.tar.gz": []byte("a")})
@@ -340,7 +340,7 @@ func TestHead(t *testing.T) {
 	}
 }
 
-// F-11 (docs/research/security-review-2026-11-27.md): the release client
+// F-11 (the security review of 2026-11-27): the release client
 // follows a redirect only on the same host, and the size limit is
 // 128 MiB.
 func TestRedirects(t *testing.T) {

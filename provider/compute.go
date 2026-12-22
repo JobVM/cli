@@ -208,7 +208,7 @@ type Instance struct {
 	// for example "Intel Ice Lake"); empty: not known. PhysicalHost is
 	// the physical host ID (GCE resourceStatus.physicalHost); GCE gives
 	// it only for some VMs, so it is usually empty. The job end records
-	// them (D2 of docs/research/data-instrumentation-2026-11.md).
+	// them (D2 of a study).
 	CPUPlatform  string
 	PhysicalHost string
 	// MaxRun is the max run time of the machine (GCE
@@ -239,7 +239,7 @@ type Instance struct {
 //   - StickyStore: sticky disks (a disk copy that the next job gets).
 //
 // Without one of them, the core turns the feature off. See
-// docs/design/providers.md, "How to add a provider".
+// the design notes.
 type Compute interface {
 	// Insert creates the machine and waits until the create operation ends.
 	// It returns ErrCapacity or ErrExists (wrapped) when they apply.

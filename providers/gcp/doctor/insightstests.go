@@ -16,7 +16,7 @@ const insightsTestsPrivacy = "test names, suites and test file paths can show in
 
 // insightsTests shows the state of the opt-in copy of the test results
 // to BigQuery (Terraform insights_tests, env JOBVM_INSIGHTS_TESTS;
-// docs/design/insights-data-2026-11.md part 12). The check never fails:
+// the design notes). The check never fails:
 // the setting is a choice. The load state is in the events tests.load.
 func (c *Checker) insightsTests(_ context.Context) provider.Result {
 	if c.F.Service == nil {

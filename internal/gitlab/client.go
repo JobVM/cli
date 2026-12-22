@@ -3,7 +3,7 @@
 
 // Package gitlab is the GitLab forge adapter (provider.Forge) and a small
 // REST client for the GitLab API v4. It is a preview: phase 1 of
-// docs/design/gitlab-runners-2026-11.md. The controller reads jobs and
+// the design notes. The controller reads jobs and
 // records decision events. It does not launch a VM for a GitLab job yet.
 //
 // The client never puts the API token into an error text or a log line.

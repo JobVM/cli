@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package provider defines the ports of the JobVM controller and the
-// registry of its components. See docs/design/providers.md ("Plugin
-// contract") and docs/design/components.md.
+// registry of its components. See the plugin
+// contract in the design notes.
 //
 // This package has no cloud SDK imports. A provider is a package
 // controller/providers/<name>. It registers a preset (a Factory that
@@ -145,7 +145,7 @@ type Set struct {
 type Factory func(ctx context.Context, d Deps) (*Set, error)
 
 // Overrides maps a kind to the environment variable that replaces the
-// component of the preset (rule 4 of docs/design/components.md).
+// component of the preset (rule 4 of the design notes).
 var Overrides = map[Kind]string{
 	KindCompute:   "JOBVM_COMPUTE",
 	KindSizer:     "JOBVM_SIZER",
@@ -182,7 +182,7 @@ func Build(ctx context.Context, name string, d Deps) (*Set, error) {
 	if set.GuestFacts == nil {
 		// A preset can forget this optional port. The GCP preset did, and
 		// all job.timeline records then had no guest phases
-		// (docs/research/boot-time-2026-11.md).
+		// (a study).
 		set.GuestFacts, _ = set.Compute.(GuestFacts)
 	}
 	return set, nil

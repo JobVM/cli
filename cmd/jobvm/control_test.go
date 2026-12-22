@@ -33,24 +33,24 @@ func TestControlStatusAndSetMode(t *testing.T) {
 		return code, out.String(), err
 	}
 
-	code, out, err := runOut("control", "status", "--project", "p1")
+	code, out, err := runOut("control", "status", "--project", "proj-p1")
 	if err != nil || code != 0 || !strings.Contains(out, "jobvm control: active") || !strings.Contains(out, "never set") ||
 		!strings.Contains(out, "new jobs: allowed") {
 		t.Fatalf("status: %d %v\n%s", code, err, out)
 	}
 
 	// A reason is necessary, and the mode must be known.
-	if code, _, err := runOut("control", "set-mode", "draining", "--project", "p1"); code != 2 || err == nil {
+	if code, _, err := runOut("control", "set-mode", "draining", "--project", "proj-p1"); code != 2 || err == nil {
 		t.Errorf("no reason: %d %v", code, err)
 	}
-	if code, _, err := runOut("control", "set-mode", "stopped", "--reason", "x", "--project", "p1"); code != 2 || err == nil {
+	if code, _, err := runOut("control", "set-mode", "stopped", "--reason", "x", "--project", "proj-p1"); code != 2 || err == nil {
 		t.Errorf("bad mode: %d %v", code, err)
 	}
 	if code, _, _ := runOut("control", "bogus"); code != 2 {
 		t.Errorf("bad command: %d", code)
 	}
 
-	code, out, err = runOut("control", "set-mode", "draining", "--reason", "image upgrade", "--by", "ops", "--project", "p1")
+	code, out, err = runOut("control", "set-mode", "draining", "--reason", "image upgrade", "--by", "ops", "--project", "proj-p1")
 	if err != nil || code != 0 || !strings.Contains(out, "The operator mode is draining (it was active).") || !strings.Contains(out, "within about 30s") ||
 		!strings.Contains(out, "To go back: jobvm control set-mode active") {
 		t.Fatalf("set-mode: %d %v\n%s", code, err, out)
@@ -61,12 +61,12 @@ func TestControlStatusAndSetMode(t *testing.T) {
 		t.Fatalf("state %+v", got)
 	}
 	// The same mode again: nothing to do.
-	if code, out, err := runOut("control", "set-mode", "draining", "--reason", "again", "--project", "p1"); err != nil || code != 0 ||
+	if code, out, err := runOut("control", "set-mode", "draining", "--reason", "again", "--project", "proj-p1"); err != nil || code != 0 ||
 		!strings.Contains(out, "Nothing to do") {
 		t.Fatalf("same mode: %d %v %s", code, err, out)
 	}
 
-	_, out, _ = runOut("control", "status", "--project", "p1")
+	_, out, _ = runOut("control", "status", "--project", "proj-p1")
 	for _, want := range []string{"jobvm control: draining", `by "ops" (claimed): "image upgrade"`, "new jobs: held", "jobvm control set-mode active"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status has no %q:\n%s", want, out)
@@ -81,14 +81,14 @@ func TestControlStatusAndSetMode(t *testing.T) {
 	if _, _, err := l.ApplyBudget(ctx, n, 1, now); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ = runOut("control", "set-mode", "active", "--reason", "done", "--project", "p1"); code != 0 {
+	if code, out, _ = runOut("control", "set-mode", "active", "--reason", "done", "--project", "proj-p1"); code != 0 {
 		t.Fatal(code, out)
 	}
 	// The way back to active is no next step after a change to active.
 	if strings.Contains(out, "To go back") {
 		t.Errorf("set-mode active prints the way back to active:\n%s", out)
 	}
-	code, out, _ = runOut("control", "status", "--project", "p1", "--json")
+	code, out, _ = runOut("control", "status", "--project", "proj-p1", "--json")
 	var js controlStatus
 	if err := json.Unmarshal([]byte(out), &js); err != nil || code != 0 {
 		t.Fatalf("json: %v\n%s", err, out)
@@ -109,7 +109,7 @@ func TestControlStatusQuotesOperatorText(t *testing.T) {
 	fakeControlTarget(t, st)
 	ctx := context.Background()
 	var out bytes.Buffer
-	if code, err := run(ctx, []string{"control", "set-mode", "paused", "--reason", "fix\n\x1b[31mok", "--by", "a\rb", "--project", "p1"}, &out); err != nil || code != 0 {
+	if code, err := run(ctx, []string{"control", "set-mode", "paused", "--reason", "fix\n\x1b[31mok", "--by", "a\rb", "--project", "proj-p1"}, &out); err != nil || code != 0 {
 		t.Fatalf("set-mode: %d %v\n%s", code, err, out.String())
 	}
 	s := &control.Store{State: st, Env: "production", TTL: -1}
@@ -127,7 +127,7 @@ func TestControlStatusQuotesOperatorText(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if code, err := run(ctx, []string{"control", "status", "--project", "p1"}, &out); err != nil || code != 0 {
+	if code, err := run(ctx, []string{"control", "status", "--project", "proj-p1"}, &out); err != nil || code != 0 {
 		t.Fatalf("status: %d %v", code, err)
 	}
 	text := out.String()

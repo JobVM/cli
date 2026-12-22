@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/provider"
+	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
 type fakeCost struct {
@@ -38,14 +39,16 @@ func (f *fakeCost) Billing(_ context.Context, q provider.CostQuery) ([]provider.
 func withFakeCost(t *testing.T, f *fakeCost) {
 	old := newCostSource
 	newCostSource = func(context.Context, string, string) (provider.CostSource, error) { return f, nil }
-	t.Cleanup(func() { newCostSource = old })
+	oldOrigin := costOrigin
+	costOrigin = func(context.Context, common) gcpdoctor.Origin { return gcpdoctor.Origin{} }
+	t.Cleanup(func() { newCostSource, costOrigin = old, oldOrigin })
 }
 
 func TestCostNoData(t *testing.T) {
 	f := &fakeCost{}
 	withFakeCost(t, f)
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"cost", "--project", "p1", "--since", "1d"}, &out)
+	code, err := run(context.Background(), []string{"cost", "--project", "proj-p1", "--since", "1d"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -68,7 +71,7 @@ func TestCostReportJSON(t *testing.T) {
 	}
 	withFakeCost(t, f)
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"cost", "--project", "p1", "--repo", "acme/web", "--by", "workflow",
+	code, err := run(context.Background(), []string{"cost", "--project", "proj-p1", "--repo", "acme/web", "--by", "workflow",
 		"--billing-table", "p1.b.t", "--json"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
@@ -99,9 +102,9 @@ func TestCostReportJSON(t *testing.T) {
 func TestCostFlags(t *testing.T) {
 	withFakeCost(t, &fakeCost{})
 	for _, args := range [][]string{
-		{"cost", "--project", "p1", "--since", "x"},
-		{"cost", "--project", "p1", "--by", "zone"},
-		{"cost", "--project", "p1", "--repo", "a/b,c/d"},
+		{"cost", "--project", "proj-p1", "--since", "x"},
+		{"cost", "--project", "proj-p1", "--by", "zone"},
+		{"cost", "--project", "proj-p1", "--repo", "a/b,c/d"},
 	} {
 		if code, err := run(context.Background(), args, &bytes.Buffer{}); err == nil || code != 2 {
 			t.Errorf("%v: code %d err %v", args, code, err)
@@ -121,7 +124,7 @@ func TestCostReal(t *testing.T) {
 	billingView = func(context.Context, common) (string, error) { return "p1.b.jobvm_job_cost", nil }
 	t.Cleanup(func() { billingView = old })
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"cost", "--real", "--project", "p1", "--since", "7d", "--by", "job"}, &out)
+	code, err := run(context.Background(), []string{"cost", "--real", "--project", "proj-p1", "--since", "7d", "--by", "job"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -134,7 +137,7 @@ func TestCostReal(t *testing.T) {
 		}
 	}
 	out.Reset()
-	code, err = run(context.Background(), []string{"cost", "--real", "--project", "p1", "--billing-view", "p1.b.v", "--json"}, &out)
+	code, err = run(context.Background(), []string{"cost", "--real", "--project", "proj-p1", "--billing-view", "p1.b.v", "--json"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -148,8 +151,8 @@ func TestCostReal(t *testing.T) {
 		t.Errorf("json %v %s", err, out.String())
 	}
 	for _, args := range [][]string{
-		{"cost", "--project", "p1", "--by", "job"},
-		{"cost", "--project", "p1", "--real", "--billing-table", "p.d.t"},
+		{"cost", "--project", "proj-p1", "--by", "job"},
+		{"cost", "--project", "proj-p1", "--real", "--billing-table", "p.d.t"},
 	} {
 		if code, err := run(context.Background(), args, &bytes.Buffer{}); err == nil || code != 2 {
 			t.Errorf("%v: code %d err %v", args, code, err)

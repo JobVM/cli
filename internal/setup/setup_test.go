@@ -216,7 +216,7 @@ func TestManifestFlow(t *testing.T) {
 		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
 	// The install step tells the owner to select the repositories
-	// (fault 4 of the M1 record in docs/e2e-results.md).
+	// (fault 4 of the M1 record in the end-to-end test results).
 	for _, want := range []string{"Only select repositories", "the repositories for this JobVM install",
 		"Two JobVM installs on the same repository", `class="button"`} {
 		if !strings.Contains(rec.Body.String(), want) {
@@ -233,7 +233,7 @@ func TestManifestFlow(t *testing.T) {
 	}
 	// After the first App, the page is off (setup_page "auto").
 	if rec := c.get("/setup"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "so the setup page is off") ||
-		!strings.Contains(rec.Body.String(), "setup_token[0]") {
+		!strings.Contains(rec.Body.String(), "setup_token[0]") || !strings.Contains(html.UnescapeString(rec.Body.String()), `setup_page = "on"`) {
 		t.Errorf("the page must be off after the first App: %d %s", rec.Code, rec.Body)
 	}
 	if rec := c.login("tok"); rec.Code != 404 {
@@ -326,9 +326,28 @@ func TestTokenExpiry(t *testing.T) {
 	}
 	// After Expires, the token does not work.
 	now = now.Add(time.Hour)
-	if rec := c.get("/setup"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "expired") {
-		t.Errorf("expired: %d %s", rec.Code, rec.Body)
+	rec := c.get("/setup")
+	if body := rec.Body.String(); rec.Code != 404 || !strings.Contains(body, "expired") {
+		t.Errorf("expired: %d %s", rec.Code, body)
 	}
+	// No App yet: the steps make a new token only. They do not tell to
+	// set setup_page (that is for another App), and they name the folder.
+	body := html.UnescapeString(rec.Body.String())
+	for _, want := range []string{"terraform -chdir=DIR apply -replace='module.jobvm.random_password.setup_token[0]'", "terraform -chdir=DIR output -raw setup_url"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expired, no App: no %q in %s", want, body)
+		}
+	}
+	if strings.Contains(body, "setup_page") || strings.Contains(body, "another GitHub App") {
+		t.Errorf("expired, no App: the setup_page step: %s", body)
+	}
+	// With an App, the steps tell to set setup_page = "on".
+	h.Configured = func() bool { return true }
+	if body := html.UnescapeString(c.get("/setup").Body.String()); !strings.Contains(body, `set <code>setup_page = "on"</code>`) ||
+		!strings.Contains(body, "only to add another GitHub App") {
+		t.Errorf("expired, with an App: %s", body)
+	}
+	h.Configured = nil
 	if rec := c.login("tok"); rec.Code != 404 {
 		t.Errorf("login after expiry: %d", rec.Code)
 	}
@@ -615,7 +634,7 @@ func TestPermissionsAuto(t *testing.T) {
 	}
 }
 
-// F-08 (docs/research/security-review-2026-11-27.md): with
+// F-08 (the security review of 2026-11-27): with
 // setup_page = "off", an existing App and no session cookie, the callback
 // does not save an App. Before the fix it answered HTTP 200.
 func TestCallbackPageOff(t *testing.T) {
@@ -733,7 +752,7 @@ func TestStartFormCallback(t *testing.T) {
 	}
 }
 
-// F-21 (docs/research/security-review-2026-11-27.md): the console form
+// F-21 (the security review of 2026-11-27): the console form
 // checks allowed_owners, as the setup page does.
 func TestStartFormAllowedOwners(t *testing.T) {
 	h := &Handler{Token: "tok", ServiceURL: "https://ctl.example", AppName: "JobVM p", Store: &memStore{}, Log: quiet(),
@@ -787,7 +806,7 @@ func TestSetupCSP(t *testing.T) {
 
 // The listing fields of the manifest: the homepage, the description
 // (what the App does, what it reads, where the runners run) and a
-// private App (docs/research/github-app-listing-2026-11-29.md).
+// private App (a study).
 func TestManifestListing(t *testing.T) {
 	h := &Handler{ServiceURL: "https://ctl.example", AppName: "JobVM p"}
 	m := h.manifestFor(1, PermOptions{RepoRunners: true})
@@ -862,7 +881,7 @@ func TestPagesForPhones(t *testing.T) {
 	if !strings.Contains(pages["choice"].Body.String(), `<ul class="choices">`) {
 		t.Errorf("choice page: %s", pages["choice"].Body)
 	}
-	if !strings.Contains(pages["form"].Body.String(), `<table class="perms">`) {
+	if !strings.Contains(pages["form"].Body.String(), `<table class="perms" aria-label="Permissions">`) {
 		t.Errorf("form page: %s", pages["form"].Body)
 	}
 }

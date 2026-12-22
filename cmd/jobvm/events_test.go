@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestEventsCmd(t *testing.T) {
 	old := eventSource
 	t.Cleanup(func() { eventSource = old })
 	eventSource = func(_ context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
-		if c.name != "ci" || c.project != "p1" {
+		if c.name != "ci" || c.project != "proj-p1" {
 			t.Errorf("install %s project %s", c.name, c.project)
 		}
 		gotEvent, gotSince = event, since
@@ -33,7 +34,7 @@ func TestEventsCmd(t *testing.T) {
 		}, nil
 	}
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"events", "--project", "p1", "--name", "ci", "--since", "2h", "--event", "vm.deleted", "--list", "2"}, &out)
+	code, err := run(context.Background(), []string{"events", "--project", "proj-p1", "--name", "ci", "--since", "2h", "--event", "vm.deleted", "--list", "2"}, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
@@ -50,23 +51,47 @@ func TestEventsCmd(t *testing.T) {
 		t.Errorf("--list 2 printed 3 events:\n%s", s)
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"events", "--project", "p1", "--name", "ci", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"events", "--project", "proj-p1", "--name", "ci", "--json"}, &out); err != nil || code != 0 {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep eventsReport
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.Read != 3 || len(rep.Counts) != 2 || rep.Counts[0].N != 2 || rep.Events != nil {
 		t.Errorf("json %+v %v", rep, err)
 	}
-	if code, err := run(context.Background(), []string{"events", "--project", "p1", "--event", "no.such"}, &out); err == nil || code != 2 {
+	if code, err := run(context.Background(), []string{"events", "--project", "proj-p1", "--event", "no.such"}, &out); err == nil || code != 2 {
 		t.Errorf("unknown event: %d %v", code, err)
 	}
 }
 
 func TestEventFilter(t *testing.T) {
-	f := gcpdoctor.EventFilter("ci", time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), "job.dead")
+	f := gcpdoctor.EventFilter(gcpdoctor.Origin{}, "ci", time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), "job.dead")
 	for _, want := range []string{`jsonPayload.jobvm_event>=1`, `jsonPayload.install="ci"`, `timestamp>="2026-11-22T00:00:00Z"`, `jsonPayload.event="job.dead"`} {
 		if !strings.Contains(f, want) {
 			t.Errorf("filter %s lacks %s", f, want)
 		}
+	}
+}
+
+// noRunViewer is an account with no right to read the Cloud Run service.
+type noRunViewer struct{ gets int }
+
+func (n *noRunViewer) Get(context.Context, string, any) error {
+	n.gets++
+	return errors.New("HTTP 403")
+}
+func (n *noRunViewer) Post(context.Context, string, any, any) error { return nil }
+
+// TestReadOriginOnce: a command with several reads asks for the origin and
+// prints the note one time, and it still reads the lines.
+func TestReadOriginOnce(t *testing.T) {
+	api := &noRunViewer{}
+	c := common{project: "p", region: "r", name: "origin-once"}
+	for range 2 {
+		if o := readOrigin(t.Context(), api, c); o.Clause() != "" {
+			t.Errorf("clause %q", o.Clause())
+		}
+	}
+	if api.gets != 1 {
+		t.Errorf("%d reads of the service, want 1", api.gets)
 	}
 }

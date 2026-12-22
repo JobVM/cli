@@ -37,7 +37,7 @@ func TestSpendStatusAndResume(t *testing.T) {
 	fakeSpendTarget(t, st, set)
 
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"spend", "status", "--project", "p1"}, &out)
+	code, err := run(context.Background(), []string{"spend", "status", "--project", "proj-p1"}, &out)
 	if err != nil || code != 0 {
 		t.Fatal(code, err)
 	}
@@ -50,7 +50,7 @@ func TestSpendStatusAndResume(t *testing.T) {
 
 	// Nothing to resume.
 	out.Reset()
-	if code, err := run(context.Background(), []string{"spend", "resume", "--project", "p1"}, &out); err != nil || code != 0 ||
+	if code, err := run(context.Background(), []string{"spend", "resume", "--project", "proj-p1"}, &out); err != nil || code != 0 ||
 		!strings.Contains(out.String(), "not active") {
 		t.Fatal(code, err, out.String())
 	}
@@ -62,20 +62,20 @@ func TestSpendStatusAndResume(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	out.Reset()
-	run(context.Background(), []string{"spend", "status", "--project", "p1", "--json"}, &out)
+	run(context.Background(), []string{"spend", "status", "--project", "proj-p1", "--json"}, &out)
 	var s spend.Status
 	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.State != spend.StateStopped || !s.Stop.Stopped {
 		t.Fatalf("json status %v %+v\n%s", err, s, out.String())
 	}
 	out.Reset()
-	if code, err := run(context.Background(), []string{"spend", "resume", "--project", "p1", "--by", "ops"}, &out); err != nil || code != 0 ||
+	if code, err := run(context.Background(), []string{"spend", "resume", "--project", "proj-p1", "--by", "ops"}, &out); err != nil || code != 0 ||
 		!strings.Contains(out.String(), "The budget stop is off") {
 		t.Fatal(code, err, out.String())
 	}
 	if got, _ := l.GetStop(context.Background(), now); got.Active(now) || got.ResumedBy != "ops" {
 		t.Fatalf("stop %+v", got)
 	}
-	if code, _ := run(context.Background(), []string{"spend", "bogus", "--project", "p1"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"spend", "bogus", "--project", "proj-p1"}, &out); code != 2 {
 		t.Fatal(code)
 	}
 }

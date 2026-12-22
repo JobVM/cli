@@ -73,6 +73,12 @@ func TestNextStep(t *testing.T) {
 		t.Error(s)
 	}
 	ok := []Report{{ID: "x", Result: provider.Result{Status: provider.Pass}}}
+	// The preflight step names both paths: jobvm install and the manual
+	// terraform commands of jobvm init.
+	if s := NextStep([]Stage{Preflight}, ok, sc); !strings.HasPrefix(s, "with jobvm install: run the same jobvm install command again") ||
+		!strings.Contains(s, "With jobvm init: in the folder from jobvm init: terraform init") {
+		t.Errorf("preflight: %q", s)
+	}
 	want := map[Stage]string{
 		Preflight: "terraform apply", Deployed: "--stage github --repo acme/app",
 		GitHub: "--stage first-job --repo acme/app", FirstJob: "--stage github,first-job --repo acme/app",
@@ -140,6 +146,7 @@ func TestShellQuote(t *testing.T) {
 		"out/fresh5":       "out/fresh5",
 		"C:/jobvm-install": "C:/jobvm-install",
 		"":                 "''",
+		"~/x":              "'~/x'",
 		"/Users/a b/x":     "'/Users/a b/x'",
 		"it's":             `'it'\''s'`,
 		"$(rm -rf x)":      "'$(rm -rf x)'",

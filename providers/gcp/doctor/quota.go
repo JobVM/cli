@@ -228,7 +228,7 @@ type Workload struct {
 	// Suspend: a suspend pool. GCE keeps the memory state of a suspended
 	// VM on the "Persistent disk standard (GB)" quota of the region
 	// (DISKS_TOTAL_GB), also for a VM with Hyperdisk only (R-SP-4;
-	// docs/research/suspend-pool-2026-11.md, section 1). A Local SSD
+	// a study). A Local SSD
 	// does not add to it: the pool discards its data at the park
 	// (gcp.GCE.Suspend and Stop; docs/quotas.md, fact Q5).
 	Suspend bool

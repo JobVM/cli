@@ -9,7 +9,7 @@
 // The control plane (the offers, the claims, the placement order and the
 // pool authentication) stays in internal/workerpool, so that the doctor
 // of the jobvm CLI can read the pool status without it
-// (docs/design/cli-split-2026-11.md).
+// (the design notes).
 package workerpoolwire
 
 import (

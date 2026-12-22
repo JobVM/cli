@@ -22,7 +22,7 @@ import (
 // not import internal/agent.
 const gceMetadataValueMax = 256 << 10
 
-// The fixes of the two risk switches (docs/research/security-review-2026-11-27.md).
+// The fixes of the two risk switches (the security review of 2026-11-27).
 var (
 	fixDockerCacheAuto = docsurl.Links("set docker_layer_cache_backend = \"gha\" with cache_keyless = true (the defaults), or docker_layer_cache_auto = false, and terraform apply, unless each person who can run a job may change each image (docs/docker-cache.md, Isolation)")
 	// fixOBISmall: the default job shape (%d vCPU) is below
@@ -174,8 +174,7 @@ func (c *Checker) features(ctx context.Context) provider.Result {
 		add("slow_start_failover", s, "a slow start gets a replacement VM in another region after this time")
 	}
 
-	// The agent delivery (docs/design/architecture-internals.md, "Agent
-	// delivery"). GET /version of the controller has the mode that the
+	// The agent delivery (the design notes). GET /version of the controller has the mode that the
 	// VMs get and the sizes.
 	ad := c.readVersions(ctx).AgentDelivery
 	sizes := ""

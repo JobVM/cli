@@ -16,6 +16,7 @@ import (
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/gitlab"
 	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/provider"
@@ -545,7 +546,7 @@ func (c *Checker) cache(ctx context.Context) provider.Result {
 // text is the upload command. lack is what a VM has in its first job
 // when it starts before the copy ends, for example "no cache". A
 // controller with no manifest pin does not copy (F-03 of
-// docs/research/security-review-2026-11-27.md): the text is then the
+// the security review of 2026-11-27): the text is then the
 // upload.
 func (c *Checker) bundleFix(ctx context.Context, upload, lack string) string {
 	base := c.F.Get("JOBVM_RELEASE_BASE_URL", "")
@@ -800,6 +801,9 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 		if len(out.Entries) > limit-n {
 			out.Entries = out.Entries[:limit-n]
 		}
+		for _, e := range out.Entries {
+			delete(e.JSONPayload, events.OriginField) // no report or archive shows it
+		}
 		n += len(out.Entries)
 		if err := fn(out.Entries); err != nil {
 			return err
@@ -843,10 +847,19 @@ func errorKey(s string) string {
 	return core.Trunc(b.String(), 90)
 }
 
+// errorsFilter is the Cloud Logging filter of gcp.errors: the log lines
+// of the controller service since the time since. It reads no Cloud
+// Audit Logs entry (resource.type gce_instance). Thus the expected ERROR
+// entries of GCE for the cancel of a hedge insert by a delete
+// (OPERATION_CANCELED_BY_USER, code 6) do not count.
+func errorsFilter(service string, since time.Time) string {
+	return fmt.Sprintf(`resource.type="cloud_run_revision" AND resource.labels.service_name=%q AND severity>=WARNING AND timestamp>=%q`,
+		service, since.UTC().Format(time.RFC3339))
+}
+
 func (c *Checker) errors(ctx context.Context) provider.Result {
 	now := c.now()
-	filter := fmt.Sprintf(`resource.type="cloud_run_revision" AND resource.labels.service_name=%q AND severity>=WARNING AND timestamp>=%q`,
-		c.F.ServiceName(), now.Add(-24*time.Hour).UTC().Format(time.RFC3339))
+	filter := errorsFilter(c.F.ServiceName(), now.Add(-24*time.Hour))
 	es, err := ReadLogs(ctx, c.API, c.F.Project, filter, 3000)
 	if err != nil {
 		return apiErr("read logs", err)
@@ -897,11 +910,11 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 	case errHour >= 5:
 		r.Status = provider.Fail
 		r.Reason = fmt.Sprintf("%d errors in 1h, %d in 24h, %d warnings", errHour, errDay, warnDay)
-		r.Fix = "read: jobvm logs, or Cloud Logging for " + c.F.ServiceName()
+		r.Fix = "read the messages below, and the Cloud Run service " + c.F.ServiceName() + " in Cloud Logging. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
 	case errDay > 0:
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d errors in 24h (%d in 1h), %d warnings", errDay, errHour, warnDay)
-		r.Fix = "read the messages below in Cloud Logging"
+		r.Fix = "read the messages below. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
 	}
 	return r
 }
@@ -910,6 +923,12 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 
 func (c *Checker) terraform(ctx context.Context) provider.Result {
 	f := c.F
+	if f.TFRemote {
+		// The doctor does not run terraform: it reads only a local state.
+		r := skip("remote state (backend gcs): the doctor reads only local state")
+		r.Fix = "to see the outputs, run: terraform -chdir=" + core.ShellQuote(f.TFDir) + " output (or tofu)"
+		return r
+	}
 	if f.TFErr != nil {
 		return warn("pass the folder that holds terraform.tfstate", "state: %v", f.TFErr)
 	}

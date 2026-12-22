@@ -10,7 +10,7 @@ import (
 )
 
 // The records of the customer project (D10 of
-// docs/research/data-instrumentation-2026-11.md, docs/project-records.md):
+// a study, docs/project-records.md):
 // the free metrics of the cloud for the NAT gateways and the VM disks of
 // the install, and the role recommendations of the cloud for the runner
 // service accounts. A hosted runner product cannot read these records,

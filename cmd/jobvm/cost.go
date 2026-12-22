@@ -20,6 +20,16 @@ import (
 // newCostSource makes the cost source of a provider. Tests replace it.
 var newCostSource = provider.NewCost
 
+// costOrigin reads the event origin of the install. Tests replace it.
+// With no credentials, newCostSource gives the error.
+var costOrigin = func(ctx context.Context, c common) gcpdoctor.Origin {
+	api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
+	if err != nil {
+		return gcpdoctor.Origin{}
+	}
+	return readOrigin(ctx, api, c)
+}
+
 // billingView finds the view of the real cost per job of the install:
 // the env JOBVM_BILLING_VIEW of the controller (Terraform
 // billing_export_table). Tests replace it.
@@ -85,6 +95,10 @@ func costCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		if *view, err = billingView(ctx, c); err != nil {
 			return 2, err
 		}
+	}
+	if c.provider == "gcp" {
+		o := costOrigin(ctx, c)
+		q.EventOrigin, q.EventOriginSince = o.Token, o.Since
 	}
 	src, err := newCostSource(ctx, c.provider, c.project)
 	if err != nil {

@@ -58,7 +58,7 @@ func (s *slowGetState) Get(ctx context.Context, key string) ([]byte, string, err
 	return s.MemState.Get(ctx, key)
 }
 
-// R6 (docs/research/scalability-2026-11.md): GetMany reads in parallel
+// R6 (a study): GetMany reads in parallel
 // with a bound, keeps the order of the keys, and gives each key its own
 // error. A panic of the store becomes an error.
 func TestGetMany(t *testing.T) {

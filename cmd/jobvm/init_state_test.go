@@ -210,7 +210,7 @@ func TestInitCreateStateBucket(t *testing.T) {
 	}
 }
 
-// TestInitStateBucketOwner (F-05 of docs/research/security-review-2026-11-27.md):
+// TestInitStateBucketOwner (F-05 of the security review of 2026-11-27):
 // an existing state bucket must be in the install project (or in the
 // project of --state-project), with uniform access and enforced public
 // access prevention. jobvm init refuses another bucket.

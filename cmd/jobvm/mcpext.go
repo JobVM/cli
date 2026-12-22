@@ -22,11 +22,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/optimizewire"
 	scrubpkg "github.com/jobvm/cli/internal/scrub"
 )
 
 // The MCP extension IDs and the protocol revision of the extensions
-// (docs/design/mcp-skills-apps.md, sec. 3.3).
+// (the design notes).
 const (
 	extSkills     = "io.modelcontextprotocol/skills"
 	extTasks      = "io.modelcontextprotocol/tasks"
@@ -193,7 +194,13 @@ func (e *mcpExt) call(ctx context.Context, tool string, args json.RawMessage) (j
 		if err != nil {
 			return nil, err
 		}
-		data = json.RawMessage(scrubpkg.Text(string(raw)))
+		// Scrub the strings, not the encoded text: a rule can cut an
+		// escape and break the JSON.
+		clean, err := scrubpkg.JSON(raw)
+		if err != nil {
+			return nil, toolErr("doctor_failed", "the doctor gave no JSON")
+		}
+		data = json.RawMessage(clean)
 	default:
 		return nil, toolErr("unknown_tool", "no tool %q", toolName(tool))
 	}
@@ -221,7 +228,7 @@ func doctorViaCLI(c common, exclude []string) doctorRun {
 	return func(ctx context.Context, stage, only string) (json.RawMessage, error) {
 		args := []string{"--json", "--stage", stage, "--provider", c.provider, "--project", c.project, "--region", c.region, "--name", c.name}
 		for _, r := range c.repos {
-			if !slices.Contains(exclude, r) {
+			if !optimizewire.RepoIn(exclude, r) {
 				args = append(args, "--repo", r)
 			}
 		}

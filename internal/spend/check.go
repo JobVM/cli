@@ -223,8 +223,14 @@ func BuildStatus(lim Limits, t Totals, stop Stop, maxVMs, maxVCPUs int, now time
 		d := Check(lim, t, Stop{}, o, now)
 		if d.Refuse && !seen[d.Reason] {
 			seen[d.Reason] = true
-			if d.Kind != KindOwner && s.State != StateStopped {
+			switch {
+			case s.State == StateStopped:
+			case d.Kind != KindOwner:
 				s.State = StateLimit
+			case s.State == StateOK:
+				// Only the new jobs of one owner are refused: the install
+				// is not at its limit, but it is not ok.
+				s.State = StateSoft
 			}
 			s.Reasons = append(s.Reasons, d.Reason)
 		}

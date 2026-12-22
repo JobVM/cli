@@ -82,7 +82,7 @@ func (o *initOpts) stateProject() string {
 // state project, or that does not have uniform access and enforced public
 // access prevention. Versioning off gives a warning only. A name is
 // global: another person can create a bucket with an easy name first and
-// then read the state (F-05 of docs/research/security-review-2026-11-27.md).
+// then read the state (F-05 of the security review of 2026-11-27).
 func (o *initOpts) checkStateOwner(ctx context.Context, api gcpdoctor.API, b stateBucketMeta, out io.Writer) error {
 	proj := o.stateProject()
 	var p struct {
@@ -139,7 +139,7 @@ func (o *initOpts) stateBucket(ctx context.Context, api gcpdoctor.API, out io.Wr
 	case !gcpdoctor.IsNotFound(err):
 		// The state holds the setup token and the webhook secret. A
 		// bucket that the CLI cannot read can belong to another person
-		// (F-05 of docs/research/security-review-2026-11-27.md).
+		// (F-05 of the security review of 2026-11-27).
 		return fmt.Errorf("--state-bucket: cannot check gs://%s (%s). The state holds secrets, so jobvm uses only a bucket that it can check: the account needs storage.buckets.get on the bucket (for example roles/storage.admin). Fix the access, or use another bucket name with --create-state-bucket",
 			o.StateBucket, core.Trunc(err.Error(), 120))
 	}

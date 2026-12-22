@@ -10,7 +10,7 @@ import (
 )
 
 // The error signature of a failed job (S9 of
-// docs/research/observability-gap-review-2026-11.md, docs/events.md
+// a study, docs/events.md
 // "Error signature"). The agent (startup.sh, block "jobvm error
 // signature") finds the first error line of the failed step in the step
 // log pages of the runner, normalizes it, and writes the guest attribute

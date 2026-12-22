@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -79,7 +80,10 @@ type Facts struct {
 	TFOutputs             map[string]string    // non-sensitive Terraform outputs
 	TFLocked              bool                 // .terraform.tfstate.lock.info exists
 	TFErr                 error
+	TFDir                 string // the --tf folder
+	TFRemote              bool   // main.tf has a gcs backend: no local state
 	Params                map[string]string
+	origin                Origin // Origin()
 }
 
 // Get returns an env value or the default.
@@ -197,12 +201,29 @@ func Discover(ctx context.Context, api API, o provider.DoctorOptions) *Facts {
 					f.Env[e.Name] = e.Value
 				}
 			}
+			f.origin = newOrigin(f.Get(OriginEnv, ""), f.Get(OriginSinceEnv, ""))
+			delete(f.Env, OriginEnv) // only Origin() has it
 		}
 	}
 	if o.TerraformDir != "" {
-		f.TFOutputs, f.TFLocked, f.TFErr = readTFState(o.TerraformDir)
+		f.TFDir = o.TerraformDir
+		if remoteState(o.TerraformDir) {
+			f.TFRemote = true
+		} else {
+			f.TFOutputs, f.TFLocked, f.TFErr = readTFState(o.TerraformDir)
+		}
 	}
 	return f
+}
+
+// reGCSBackend finds a backend "gcs" block that is not a comment.
+var reGCSBackend = regexp.MustCompile(`(?m)^\s*backend\s+"gcs"\s*\{`)
+
+// remoteState reports whether dir/main.tf keeps the state in a GCS
+// bucket (jobvm init --state-bucket). Then dir has no local state.
+func remoteState(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "main.tf"))
+	return err == nil && reGCSBackend.Match(b)
 }
 
 // readTFState reads the non-sensitive outputs of a local state file. It

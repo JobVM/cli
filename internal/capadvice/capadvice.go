@@ -8,7 +8,7 @@
 //
 // The package has only types and constants. The refresh and the plan code
 // stay in internal/launcher, so that the jobvm CLI can read the snapshot
-// without the closed launcher (docs/design/cli-split-2026-11.md).
+// without the closed launcher (the design notes).
 package capadvice
 
 import "time"

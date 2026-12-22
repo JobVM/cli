@@ -279,7 +279,7 @@ func TestJobCost(t *testing.T) {
 }
 
 func TestRunBilledSec(t *testing.T) {
-	// Measured overheads (docs/research/serverless-vs-spot-arm.md).
+	// Measured overheads (a study).
 	approx(t, "request 5 s", RunRequestBilledSec(5), 14.3)
 	approx(t, "request 55 s", RunRequestBilledSec(55), 64.3)
 	approx(t, "instance 5 s", RunInstanceBilledSec(5), 60)

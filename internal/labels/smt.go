@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The key smt= ("full cores", docs/research/x64-speed-options-2026-12-05.md,
+// The key smt= ("full cores", a study,
 // section 7). smt=off asks for one thread per CPU core: the job sees cpu=N
 // vCPUs, and each vCPU is a full core. A 4 vCPU GCE type with SMT is 2
 // cores with 2 threads each. The 8 vCPU type with 1 thread per core gives

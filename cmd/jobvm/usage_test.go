@@ -42,7 +42,7 @@ func TestUsageCommand(t *testing.T) {
 	fakeUsageTarget(t, st, 12)
 
 	var out bytes.Buffer
-	code, err := run(context.Background(), []string{"usage", "--project", "p1", "--months", "3"}, &out)
+	code, err := run(context.Background(), []string{"usage", "--project", "proj-p1", "--months", "3"}, &out)
 	if err != nil || code != 0 {
 		t.Fatal(code, err, out.String())
 	}
@@ -77,7 +77,7 @@ func TestUsageCommand(t *testing.T) {
 	}
 
 	out.Reset()
-	if code, err := run(context.Background(), []string{"usage", "--project", "p1", "--json"}, &out); err != nil || code != 0 {
+	if code, err := run(context.Background(), []string{"usage", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 {
 		t.Fatal(code, err)
 	}
 	var r jobusage.Report
@@ -88,7 +88,7 @@ func TestUsageCommand(t *testing.T) {
 		t.Fatalf("json %+v", r)
 	}
 
-	if code, _ := run(context.Background(), []string{"usage", "--project", "p1", "--months", "0"}, &out); code != 2 {
+	if code, _ := run(context.Background(), []string{"usage", "--project", "proj-p1", "--months", "0"}, &out); code != 2 {
 		t.Errorf("--months 0: code %d", code)
 	}
 }

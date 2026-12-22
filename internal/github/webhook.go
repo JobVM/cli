@@ -80,7 +80,7 @@ type WorkflowJobEvent struct {
 	} `json:"installation"`
 	// Sender is the account of the webhook: for a workflow job, the
 	// account that started the run in most cases. The insights job facts
-	// record its login (docs/design/insights-data-2026-11.md).
+	// record its login (the design notes).
 	Sender struct {
 		Login string `json:"login"`
 		// Type is "User", "Bot" or "Organization". The actor kind

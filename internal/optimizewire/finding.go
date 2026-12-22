@@ -10,7 +10,7 @@
 // (internal/console). The jobvm CLI (jobvm optimize, jobvm mcp) is a
 // client of that API. The rules engine and the findings store stay in
 // internal/optimize, so that the jobvm CLI does not include them
-// (docs/design/cli-split-2026-11.md).
+// (the design notes).
 package optimizewire
 
 import (

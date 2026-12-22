@@ -3,7 +3,7 @@
 
 // Command jobvm writes, inspects and checks a JobVM install.
 //
-//	jobvm install --project P --owner O [--region R] [--dir D] [--yes] [--approve-apply] [--state-bucket B] [--fit-quotas]
+//	jobvm install --project P --owner O [--region R] [--dir D] [--yes] [--approve-apply] [--state-bucket B] [--fit-quotas] [--json]
 //	jobvm init    [--yes --provider gcp|homelab --project P --region R --owner O --auth app|token]
 //	jobvm doctor  --project P [--region R] [--name jobvm] [--repo owner/name] [--stage S] [--json]
 //	jobvm status  --project P [--region R] [--name jobvm] [--repo owner/name]
@@ -40,7 +40,8 @@
 // console findings endpoint) and changes nothing. "prices --pricing-table"
 // runs a BigQuery query job, which only reads the table.
 // Google APIs use Application Default Credentials
-// (or a gcloud token). GitHub uses GITHUB_TOKEN or `gh auth token`.
+// (or a gcloud token). GitHub uses GITHUB_TOKEN or `gh auth token`
+// (GITHUB_TOKEN only for github.com or a host that the operator sets).
 package main
 
 import (
@@ -51,12 +52,15 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	scrubpkg "github.com/jobvm/cli/internal/scrub"
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/internal/vmnames"
 	"github.com/jobvm/cli/provider"
@@ -259,12 +263,23 @@ func (c *common) bind(fs *flag.FlagSet) {
 	fs.Var(&c.repos, "repo", "GitHub repository owner/name (repeat or comma-separate)")
 }
 
+// reProjectRead is a Google Cloud project ID. It also accepts the old
+// domain-scoped form DOMAIN:ID. The read commands put the value into
+// Google API paths and into next-step text (audit finding A-11).
+var reProjectRead = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]{0,61}[a-z0-9]:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+
 func (c *common) check() error {
 	if c.project == "" {
 		return errors.New("--project is required (or set JOBVM_PROJECT)")
 	}
+	if !reProjectRead.MatchString(c.project) {
+		return fmt.Errorf("--project %q: want a Google Cloud project ID", c.project)
+	}
 	if c.region == "" {
 		c.region = "us-central1"
+	}
+	if !reRegion.MatchString(c.region) {
+		return fmt.Errorf("--region %q: want a region such as us-central1", c.region)
 	}
 	return nil
 }
@@ -277,6 +292,54 @@ func firstEnv(keys ...string) string {
 	}
 	return ""
 }
+
+// parseFlags parses the flags of a command. -h prints the usage text and
+// the flag list to out. A wrong flag gives one short error that names
+// -h, not the full flag list.
+func parseFlags(fs *flag.FlagSet, args []string, out io.Writer, usage string) error {
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(out)
+		fmt.Fprint(out, usage)
+		fs.PrintDefaults()
+		return err
+	}
+	fs.SetOutput(out)
+	if err != nil {
+		return fmt.Errorf("%v. For the flags, run: jobvm %s -h", err, fs.Name())
+	}
+	return nil
+}
+
+const doctorUsage = `jobvm doctor: check an install, from the plan to the first job
+
+  jobvm doctor --project P [--region R] [--name N] [--stage S]
+               [--repo OWNER/REPO] [--tf DIR] [--json] [-v]
+
+--project is required with the provider gcp (the default). You can also
+set JOBVM_PROJECT. --region has the default us-central1. With --dir or
+--tf, the doctor reads project_id, region and name from DIR/main.tf for
+each of --project, --region and --name that you do not give. A flag that
+you give always wins. The doctor prints the values that it read.
+
+The stages, in order, with one example for each stage:
+
+  preflight  before the apply:
+             jobvm doctor --project P --stage preflight
+  deployed   after the apply:
+             jobvm doctor --project P --stage deployed --tf DIR
+  github     after you install the GitHub App:
+             jobvm doctor --project P --stage github --repo OWNER/REPO
+  first-job  after the first job:
+             jobvm doctor --project P --stage first-job --repo OWNER/REPO
+
+Without --stage, the doctor runs deployed, github and first-job. Each run
+prints the next step. Exit code 1: one or more checks FAIL.
+
+Flags:
+`
 
 func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
@@ -306,14 +369,22 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	ref := fs.String("ref", "", "first-job --run-test: the branch (default: the default branch)")
 	runTimeout := fs.Duration("run-timeout", 15*time.Minute, "first-job --run-test: how long to wait for the jobs to start")
 	initDir := fs.String("dir", "", "the folder that jobvm init wrote (for the next-step text)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, doctorUsage); err != nil {
 		return 2, err
 	}
 	stages, err := core.ParseStages(*stageFlag)
 	if err != nil {
 		return 2, err
 	}
+	tfNote := ""
 	if c.provider == "gcp" {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		mainDir := *initDir
+		if mainDir == "" {
+			mainDir = *tf
+		}
+		tfNote = fillFromMainTF(&c, set, mainDir)
 		if err := c.check(); err != nil {
 			return 2, err
 		}
@@ -367,9 +438,16 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			return 2, err
 		}
 		cliGitHub = cliGH(h)
-		cliToken = githubToken(ctx, h)
+		tfDir := *initDir
+		if tfDir == "" {
+			tfDir = *tf
+		}
+		cliToken = githubTokenFor(ctx, h, tfDir)
 		gh := &core.GitHubChecks{GH: cliGitHub, CLIToken: cliToken, Env: *planEnv,
 			Install: install, Repos: c.repos, Jobs: *jobs}
+		if !h.IsDotcom() {
+			gh.CLIHost = h.Name()
+		}
 		checks = append(checks, cs...)
 		checks = append(checks, gh.Checks()...)
 		if install.GitLab != nil {
@@ -401,24 +479,25 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	flags := ""
 	if c.provider == "gcp" {
-		flags = "--project " + c.project + " --region " + c.region
+		q := core.ShellQuote
+		flags = "--project " + q(c.project) + " --region " + q(c.region)
 		if c.name != "jobvm" {
-			flags += " --name " + c.name
+			flags += " --name " + q(c.name)
 		}
 	} else if c.provider == "aws" {
 		var parts []string
 		if c.project != "" {
-			parts = append(parts, "--project "+c.project)
+			parts = append(parts, "--project "+core.ShellQuote(c.project))
 		}
 		if c.region != "" {
-			parts = append(parts, "--region "+c.region)
+			parts = append(parts, "--region "+core.ShellQuote(c.region))
 		}
 		if c.name != "jobvm" {
-			parts = append(parts, "--name "+c.name)
+			parts = append(parts, "--name "+core.ShellQuote(c.name))
 		}
 		flags = strings.Join(parts, " ")
 	} else if *envFile != "" {
-		flags = "--env-file " + *envFile
+		flags = "--env-file " + core.ShellQuote(*envFile)
 	}
 	env := install.Env
 	if env == "" {
@@ -430,7 +509,7 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	next := core.NextStep(stages, reports, core.StepContext{Provider: c.provider, Flags: flags, Repos: c.repos, Dir: dir, IaC: defaultIaC(), Env: env})
 	if *asJSON {
-		if err := core.WriteDoc(out, core.NewDoc(install, stages, reports, next)); err != nil {
+		if err := writeDoctorJSON(out, core.NewDoc(install, stages, reports, next)); err != nil {
 			return 2, err
 		}
 	} else {
@@ -449,6 +528,9 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			where = "local host"
 		}
 		header := fmt.Sprintf("jobvm doctor (%s): %s on %s %s", strings.Join(names, ","), c.name, c.provider, where)
+		if tfNote != "" {
+			header += "\n" + tfNote
+		}
 		core.WriteText(out, header, reports, *verbose)
 		fmt.Fprintln(out, "next: "+next)
 	}
@@ -456,6 +538,37 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// writeDoctorJSON prints the doctor document through the secret scrub
+// of the MCP doctor tool. Each check must keep secrets out of its
+// result; this is the last layer when one does not (audit finding A-07).
+// AI agents read this output (docs/ai/README.md).
+func writeDoctorJSON(out io.Writer, d core.Doc) error {
+	return core.WriteDoc(out, scrubDoc(d))
+}
+
+// scrubDoc returns a copy of d with each text field put through the
+// secret scrub. The scrub works on the strings before the JSON encoding:
+// on the encoded text a rule can remove the backslash of an escape
+// (\"), and the JSON becomes invalid.
+func scrubDoc(d core.Doc) core.Doc {
+	s := scrubpkg.Text
+	d.Provider, d.Name, d.URL, d.Next = s(d.Provider), s(d.Name), s(d.URL), s(d.Next)
+	checks := make([]core.Report, len(d.Checks))
+	for i, r := range d.Checks {
+		r.ID, r.Title, r.Reason, r.Fix = s(r.ID), s(r.Title), s(r.Reason), s(r.Fix)
+		if r.Details != nil {
+			det := make([]string, len(r.Details))
+			for j, l := range r.Details {
+				det[j] = s(l)
+			}
+			r.Details = det
+		}
+		checks[i] = r
+	}
+	d.Checks = checks
+	return d
 }
 
 func gcpAPI(ctx context.Context, c common) (gcpdoctor.API, error) {
@@ -650,6 +763,14 @@ func agentLines(text string, all bool) []string {
 }
 
 func printLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time) error {
+	if strings.HasPrefix(arg, "http") {
+		// The address of the job page on GitHub, as with --full.
+		t, err := parseTarget(c.name, arg)
+		if err != nil {
+			return err
+		}
+		arg = t.JobID
+	}
 	name, jobID := vmName(c.name, arg)
 	zone, err := gcpdoctor.FindVM(ctx, api, c.project, c.region, name)
 	if err != nil {
@@ -697,9 +818,24 @@ func printLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all
 	fmt.Fprintf(out, "controller lines: %d\n", len(ces))
 	for i := len(ces) - 1; i >= 0; i-- {
 		e := ces[i]
-		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(e.Text(), 100))
+		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(lineText(e), 240))
+	}
+	if len(lines)+len(ces) == 0 {
+		fmt.Fprintf(out, docsurl.Links("no line of %s: JobVM did not get this job, or the job is older than --since. Check the job ID (the number after /job/ in the address of the job page), --project and --name. "+
+			"Then see if GitHub sends the jobs to JobVM: jobvm doctor --project %s --region %s --name %s --stage github --repo OWNER/REPO. See docs/troubleshooting.md\n"),
+			arg, core.ShellQuote(c.project), core.ShellQuote(c.region), core.ShellQuote(c.name))
 	}
 	return nil
+}
+
+// lineText is the message of a controller line, with the reason of a
+// refusal (for example "webhook: job refused").
+func lineText(e gcpdoctor.LogEntry) string {
+	t := e.Text()
+	if r, ok := e.JSONPayload["reason"].(string); ok && r != "" && !strings.Contains(t, r) {
+		t += ": " + r
+	}
+	return t
 }
 
 // quoteNum returns a number for a log filter, or a quoted string.

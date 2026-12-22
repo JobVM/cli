@@ -54,8 +54,6 @@ type Client struct {
 	URL     string
 	HTTP    *http.Client // nil: a client with SendTimeout
 	Timeout time.Duration
-	// UserAgent is the User-Agent header. Empty: "jobvm-controller".
-	UserAgent string
 }
 
 var errRedirect = errors.New("vendortel: the server sent a redirect; not followed")
@@ -94,11 +92,8 @@ func (c *Client) SendProof(ctx context.Context, body []byte, proof string) (int,
 		return 0, "bad_url", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	ua := c.UserAgent
-	if ua == "" {
-		ua = "jobvm-controller"
-	}
-	req.Header.Set("User-Agent", ua)
+	// No version: the payload has it (docs/telemetry.md).
+	req.Header.Set("User-Agent", "jobvm-controller")
 	if proof != "" {
 		req.Header.Set(ProofHeader, proof)
 	}

@@ -25,7 +25,7 @@ func TestTelemetryShowAndHistory(t *testing.T) {
 	ctx := context.Background()
 	var out bytes.Buffer
 	// Before the first controller tick.
-	if code, _ := run(ctx, []string{"telemetry", "show", "--project", "p1"}, &out); code != 1 ||
+	if code, _ := run(ctx, []string{"telemetry", "show", "--project", "proj-p1"}, &out); code != 1 ||
 		!strings.Contains(out.String(), "did not write its state yet") {
 		t.Fatalf("show before the first tick: %d\n%s", code, out.String())
 	}
@@ -51,7 +51,7 @@ func TestTelemetryShowAndHistory(t *testing.T) {
 		Jitter: func(d time.Duration) time.Duration { return d / 2 }}
 	m.Tick(ctx)
 	out.Reset()
-	if code, err := run(ctx, []string{"telemetry", "show", "--project", "p1"}, &out); code != 0 || err != nil {
+	if code, err := run(ctx, []string{"telemetry", "show", "--project", "proj-p1"}, &out); code != 0 || err != nil {
 		t.Fatalf("show: %d %v\n%s", code, err, out.String())
 	}
 	s := out.String()
@@ -71,7 +71,7 @@ func TestTelemetryShowAndHistory(t *testing.T) {
 		t.Fatalf("sends %d", len(bodies))
 	}
 	out.Reset()
-	if code, err := run(ctx, []string{"telemetry", "history", "--project", "p1", "--json"}, &out); code != 0 || err != nil {
+	if code, err := run(ctx, []string{"telemetry", "history", "--project", "proj-p1", "--json"}, &out); code != 0 || err != nil {
 		t.Fatal(code, err)
 	}
 	var h []vendortel.Record

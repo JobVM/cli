@@ -58,7 +58,7 @@ type condPolicy struct {
 }
 
 // attestKey checks the runtime attestation (env JOBVM_ATTEST,
-// JOBVM_ATTEST_KEY; docs/design/runtime-attestation-2026-11.md): the key
+// JOBVM_ATTEST_KEY; the design notes): the key
 // version exists, is enabled and has an algorithm that the signer
 // accepts; the controller service account has the sign role on the key;
 // the runner and the repository service accounts have no role on the
@@ -85,7 +85,7 @@ func (c *Checker) attestKey(ctx context.Context) provider.Result {
 			"JOBVM_ATTEST_KEY %q is not a key version", key)
 	}
 	cryptoKey := m[1]
-	fix := "terraform apply (runtime_attestation.tf); see docs/design/runtime-attestation-2026-11.md"
+	fix := "terraform apply (runtime_attestation.tf)"
 	var problems, warns, details []string
 
 	// The key version: state and algorithm.
@@ -95,7 +95,7 @@ func (c *Checker) attestKey(ctx context.Context) provider.Result {
 	}
 	switch err := c.API.Get(ctx, kmsAPI+key, &kv); {
 	case IsNotFound(err):
-		return fail("create the key or fix runtime_attestation_kms_key; see docs/design/runtime-attestation-2026-11.md", "key version %s not found", key)
+		return fail("create the key or fix runtime_attestation_kms_key", "key version %s not found", key)
 	case IsDenied(err):
 		details = append(details, "cannot read the key version (roles/cloudkms.viewer on the key shows its state and algorithm)")
 	case err != nil:

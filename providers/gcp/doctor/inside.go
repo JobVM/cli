@@ -59,6 +59,7 @@ func InsideFacts(environ []string, params map[string]string) *Facts {
 	if f.Params == nil {
 		f.Params = map[string]string{}
 	}
+	f.origin = newOrigin(strings.TrimSpace(lookup(environ, OriginEnv)), env[OriginSinceEnv])
 	svc := &Service{URI: env["JOBVM_SERVICE_URL"]}
 	svc.Template.ServiceAccount = env["JOBVM_TASKS_SA"]
 	f.Service = svc

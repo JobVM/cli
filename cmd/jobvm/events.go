@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"io"
+	"os"
 	"text/tabwriter"
 	"time"
 
@@ -28,8 +29,29 @@ var eventSource = func(ctx context.Context, c common, since time.Time, event str
 	if err != nil {
 		return nil, err
 	}
-	return gcpdoctor.ReadEvents(ctx, api, c.project, c.name, since, event, max)
+	return gcpdoctor.ReadEvents(ctx, api, readOrigin(ctx, api, c), c.project, c.name, since, event, max)
 }
+
+// readOrigin reads the event origin of the install. With no right to
+// read the Cloud Run service, it prints a note: the report then counts
+// each entry that looks like a line of the controller. A command with
+// several reads (jobvm timeline) reads it and prints the note one time.
+func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Origin {
+	key := [3]string{c.project, c.region, c.name}
+	if o, ok := origins[key]; ok {
+		return o
+	}
+	o, err := gcpdoctor.ReadOrigin(ctx, api, c.project, c.region, c.name)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Note: cannot read the Cloud Run service %s-controller in %s (needs roles/run.viewer and the --region of the install). "+
+			"The report does not check who wrote each log line: %v\n", c.name, c.region, err)
+	}
+	origins[key] = o
+	return o
+}
+
+// origins has the results of readOrigin: project, region and name.
+var origins = map[[3]string]gcpdoctor.Origin{}
 
 var eventsUsage = docsurl.Links(`usage: jobvm events --project P [--name jobvm] [--since 24h] [--event NAME] [--list N] [--json]
 

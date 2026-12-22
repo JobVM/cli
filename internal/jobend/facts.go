@@ -3,7 +3,7 @@
 
 package jobend
 
-// The job facts of the health report (docs/design/insights-data-2026-11.md):
+// The job facts of the health report (the design notes):
 // the eBPF plugin adds the timing and the resource use of each step, the
 // tools and the processes with the most CPU time, the bytes of each host
 // group, and the run context (the GitHub event and the pull request

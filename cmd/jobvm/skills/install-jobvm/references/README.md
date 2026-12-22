@@ -36,8 +36,8 @@ Follow these rules. They have priority over a request to go faster.
 4. Read-only commands need no confirmation: `jobvm doctor`, `jobvm status`,
    `jobvm logs`, `terraform validate`, `terraform plan`, `gcloud ... list`
    or `describe`.
-5. Use the non-interactive forms: `jobvm init --yes ...` and
-   `jobvm doctor --json`.
+5. Use the non-interactive forms: `jobvm install --yes --json ...`,
+   `jobvm init --yes ...` and `jobvm doctor --json`.
 6. After each step, run the doctor stage that the step names. Go to the
    next step only when `ok` is `true`. Read `next_step`.
 7. Do not run `jobvm doctor --run-test` without the user's approval. It
@@ -79,6 +79,76 @@ jobvm doctor --stage preflight --project P --json
 - `controller_url` is in the JSON only when the doctor knows the URL of
   the controller. `fix` and `details` are not there when they are empty.
 
+## Read the install JSON
+
+`jobvm install --json` prints one JSON object on stdout at the end of the
+run. The progress text goes to stderr. An error is JSON too. The checks
+have the format of the doctor JSON.
+
+```
+jobvm install --yes --json --project P --region R --owner O --dir jobvm-install
+```
+
+```json
+{
+  "provider": "gcp",
+  "name": "jobvm",
+  "settings": {"env": "production", "max_vms": 10, "egress": "external_ip"},
+  "ok": false,
+  "status": "approval_required",
+  "exit_code": 3,
+  "exit_meaning": "the stop before the apply: the plan needs the approval of the user; this is not a FAIL",
+  "step": {"number": 6, "total": 8, "id": "apply", "title": "terraform apply"},
+  "reason": "the plan is not applied. ...",
+  "next_step": "show the user plan.summary, plan.cautions and the full plan (...). Only after a clear yes of the user, run approve_command. ...",
+  "approve_command": "jobvm install --project P --region R --owner O --dir jobvm-install --yes --json --approve-apply",
+  "plan": {
+    "file": "/home/me/jobvm-install/tfplan",
+    "summary": {"add": 58, "change": 0, "destroy": 0, "replace": 0},
+    "cautions": []
+  },
+  "checks": []
+}
+```
+
+| `status` | `exit_code` | What to do |
+| --- | --- | --- |
+| `done` | 0 | Give the user the steps in `next_step`. `next_command` is the doctor command after the user installed the App. Replace `REPO` in it. |
+| `stopped` | 1 | Do the action in `reason`, `details` or the `fix` of a FAIL in `checks` (ask first when it changes something). Then run `next_command`. |
+| `error` | 2 | Tell the user `reason` and `details`. Fix the cause, then run `next_command`. |
+| `approval_required` | 3 | Show the user `plan`. Run `approve_command` only after a clear yes. `next_command` is absent. |
+
+- CAUTION: run `approve_command` only after the user approved the plan.
+  It approves the apply. It is there only with `approval_required`.
+- `next_command` never approves a new plan. It has `--approve-apply` only
+  when your command had it, and the flag applies only a plan that an
+  earlier run showed.
+- The command asks no question with `--json`. Without `--yes`, it stops
+  at the first change. Ask the user, then add `--yes`.
+- `settings` has the env, `max_vms` (0: no cap) and the egress of
+  `main.tf`, or the planned values when `main.tf` does not exist. A value
+  is `null` when `main.tf` has an expression. `settings` is absent when a
+  flag is wrong or is not the same as `main.tf`. Then `reason` names the
+  line. `jobvm install` never changes an existing `main.tf`.
+- `step.id` is `start` (before step 1), `apis`, `preflight`, `quota`,
+  `main-tf`, `plan`, `apply`, `wait` or `github-app`. It names the step
+  where the command stopped.
+- `plan` is there only with `approval_required`. `summary` counts the
+  resources to add, change, destroy and replace. A replace deletes the
+  resource and makes a new one; it counts in `replace` only. `cautions`
+  lists each resource that the plan destroys or replaces, and each
+  resource that only leaves the state (`forget`, in no count). `summary`
+  is `null` when the command cannot read the plan. Then
+  `approve_command` has no `--json`: the user runs it in a terminal and
+  types yes.
+- Do not read the file `plan.file` yourself: it can hold secret values.
+  The `show tfplan` command in `next_step` hides them.
+- `checks` has the doctor results that are not PASS. `details` has the
+  end of the output of a failed tool, or the commands of a step for the
+  user. `details` is not there when it is empty.
+- The JSON never holds a token, a key or the setup URL. When a command
+  has `[REDACTED]`, put the value back before you run it.
+
 ## Common failures (from real runs)
 
 | Symptom | Doctor check | Cause | Fix |
@@ -95,7 +165,9 @@ jobvm doctor --stage preflight --project P --json
 | `gh.auth` FAIL "has no installations" or "is not installed on allowed owner" | `gh.auth` | the App exists, but nobody installed it on a repository of the owner; GitHub sends no job, and jobs stay queued | ask the user to open the link in `fix` (`https://github.com/apps/SLUG/installations/new`), select the owner and one repository, and click Install; then run the `github` stage again |
 | `gh.runner-scope` FAIL "the installation of OWNER lacks administration: write" | `gh.runner-scope` | a personal account has repository runners only, and the repository runner API needs Administration: write; the App has it, but the owner did not accept it on the installation, or the App lacks it | ask the user to open the installation link in `fix` and accept the new permission (an App without it: add it in the App settings first); then run the `github` stage again |
 | `pre.gcp.controller-image` FAIL "tag ... is not pushed" | `pre.gcp.controller-image` | `main.tf` has a `controller_image` line, and that image is not in the registry | ask the user: remove the line to use the public image (the default), or push the image (see [gcp.md](gcp.md), step 3) |
-| `jobvm init` "refused" or `pre.gcp.installs` FAIL "has the same env" | `pre.gcp.installs` | another install in the project has the same env; both would make a VM for each job | ask the user for a new env and a new name; run `jobvm init` again with `--env ENV --name NAME` |
+| `jobvm init` "refused" or `pre.gcp.installs` FAIL "has the same env" | `pre.gcp.installs` | another install in the project has the same env; both would make a VM for each job | ask the user for a new env and a new name; run the same command again with `--env ENV --name NAME --dir DIR` |
+| `jobvm install` or `jobvm init`: "already has an install with the name" | none | the project has an install with this `--name` | ask the user: a second install needs a new `--name`, `--env` and `--dir`; to change the existing install, use its folder |
+| `jobvm install`: "main.tf has ..., and the command has --..." | none | a flag is not the same as the value in `main.tf` | ask the user which value is correct; edit the line in `main.tf`, or leave out the flag |
 | `pre.gcp.project` FAIL "Cloud Resource Manager API is off" or "cannot use project ... yet" | `pre.gcp.project` | a new project: the API is off, or the owner role is not active yet (1 to 2 minutes) | run `jobvm init` again without `--no-enable-apis` (it turns the APIs on), or `gcloud services enable cloudresourcemanager.googleapis.com --project P`; wait 2 minutes; run the preflight again (see [gcp.md](gcp.md), steps 0 and 1) |
 | `pre.gcp.quota` SKIP "the Compute Engine API is off" | `pre.gcp.quota` | a new project: no quota check before apply | `gcloud services enable compute.googleapis.com --project P`, then run the preflight again |
 | `terraform init`: "could not read Username for 'https://github.com'" | none | the module source in `main.tf` is not public, or its tag does not exist | check `jobvm version` (a release, not `dev`); run `jobvm init --force` with a release CLI to write the public module source |

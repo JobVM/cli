@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// The default module source (launch blocker B3, docs/distribution.md): a
+// The default module source (launch blocker B3, the release process notes): a
 // release CLI uses the public module repository at the tag of its
 // version. A dev CLI uses devModuleSource when devsource.go sets it (the
 // source repository), else the public module repository at main (the

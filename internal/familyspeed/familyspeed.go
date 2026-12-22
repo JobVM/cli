@@ -13,14 +13,14 @@ const Reference = "c3d"
 // speed is the relative speed of a 4 vCPU VM of each family for a
 // CPU-bound build (the Redis make), c3d = 1.00.
 //
-// Source of most values: docs/research/machine-families-2026-11-28.md
+// Source of most values: a study
 // (measured 2026-11-28, us-central1, spot, 4 vCPU, n = 5 jobs per cell).
 // The value is the c3d Redis time divided by the Redis time of the
 // family (p50). The c3d time is 61.6 s: the p50 of all 12 c3d-standard-4
 // samples of the study, because c3d varied by 40 %.
 //
 // t2d, c4 and c3 are not in that study. Their values are the Redis
-// ratios of docs/research/build-speed-2026-11.md (measured 2026-11-25,
+// ratios of a study (measured 2026-11-25,
 // c3d 53 s).
 //
 // A family that is not here has no measurement (for example e2, n1 and
@@ -28,7 +28,7 @@ const Reference = "c3d"
 // measurement.
 //
 // n4a: the section "n4a against c4a" of
-// docs/research/machine-families-2026-11-28.md (measured 2026-11-28,
+// a study (measured 2026-11-28,
 // us-central1, spot, 4 vCPU, n = 10 jobs per cell) gives 0.96 times the
 // c4a speed (Redis 38.8 s against 37.3 s; p = 0.17, not significant).
 // The value is the c4a value times 0.96: 1.65 x 0.96 = 1.584, rounded
@@ -46,7 +46,7 @@ var speed = map[string]float64{
 	"c3":  0.85, // Intel Sapphire Rapids; build speed study, Redis 62 s against 53 s
 	// n4d: not measured. 1.00 is a placeholder until the monthly
 	// family run measures it
-	// (docs/research/machine-families-2026-11-28.md).
+	// (a study).
 	"n4d": 1.00, // AMD Turin (as c4d); not measured
 	"n4a": 1.58, // Google Axion (arm64), Neoverse-N3; 0.96 x c4a, Redis 38.8 s (n = 10)
 }

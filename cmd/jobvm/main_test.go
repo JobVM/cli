@@ -39,6 +39,37 @@ func TestHelpExitCode(t *testing.T) {
 	}
 }
 
+// TestDoctorUsage: doctor -h prints the stages in order with an example
+// for each stage, to the given writer. A wrong flag gives one short line
+// that names -h, not the full flag list (also for init and install).
+func TestDoctorUsage(t *testing.T) {
+	var out bytes.Buffer
+	if code, err := run(context.Background(), []string{"doctor", "-h"}, &out); code != 0 || err != nil {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	s := out.String()
+	last := -1
+	for _, w := range []string{"--project is required",
+		"--stage preflight", "--stage deployed --tf DIR", "--stage github --repo OWNER/REPO", "--stage first-job --repo OWNER/REPO",
+		"-only"} {
+		i := strings.Index(s, w)
+		if i < 0 || i < last {
+			t.Errorf("no %q, or not in order, in:\n%s", w, s)
+		}
+		last = i
+	}
+	for _, cmd := range []string{"doctor", "init", "install"} {
+		out.Reset()
+		code, err := run(context.Background(), []string{cmd, "--no-such-flag"}, &out)
+		if code != 2 || err == nil || !strings.HasSuffix(err.Error(), "For the flags, run: jobvm "+cmd+" -h") {
+			t.Errorf("%s: code %d, err %v", cmd, code, err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s: a flag error printed:\n%s", cmd, out.String())
+		}
+	}
+}
+
 func TestVMName(t *testing.T) {
 	if n, j := vmName("jobvm", "136785847660"); n != "jobvm-136785847660" || j != "136785847660" {
 		t.Error(n, j)

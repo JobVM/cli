@@ -190,6 +190,22 @@ func TestPreflightInstallsOtherEnvWarns(t *testing.T) {
 	want(t, preflightInstalls(t, "ci", "staging", ownSvc()), provider.Warn, "share the quotas")
 }
 
+// A name that starts with the name of another install and "-": the IAM
+// name rule of the shorter name matches the VMs of both.
+func TestPreflightInstallsCommonStart(t *testing.T) {
+	r := preflightInstalls(t, "jobvm-test", "test", ownSvc())
+	want(t, r, provider.Warn, "the names jobvm and jobvm-test have a common start")
+	if !strings.Contains(r.Fix, "--name") || !strings.Contains(strings.Join(r.Details, " "), "share the quotas") {
+		t.Errorf("%+v", r)
+	}
+	byo := svc("ci-byo-controller", map[string]any{"jobvm": "controller", "jobvm-install": "ci-byo"}, "byo")
+	want(t, preflightInstalls(t, "ci", "test", byo), provider.Warn, "the names ci-byo and ci have")
+	want(t, preflightInstalls(t, "jobvmtest", "test", ownSvc()), provider.Warn, "share the quotas")
+	// The name exists: too late to change it.
+	self := svc("ci-controller", map[string]any{"jobvm": "controller", "jobvm-install": "ci"}, "test")
+	want(t, preflightInstalls(t, "ci", "test", byo, self), provider.Warn, "share the quotas")
+}
+
 // The install itself (a second preflight run after the apply) is not
 // another install.
 func TestPreflightInstallsSelf(t *testing.T) {

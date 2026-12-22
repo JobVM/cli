@@ -166,7 +166,7 @@ func TestInitQuotaPrecheck(t *testing.T) {
 		"IN-USE-ADDRESSES us-central1",
 		"jobvm quota request --project acme-ci-123 --region us-central1 --max-vms 10 --dry-run",
 		"--send --email YOU@example.com",
-		"--fit-quotas",
+		"run jobvm init again with --fit-quotas --force. It sets:",
 		"GPUS-ALL-REGIONS",
 	} {
 		if !strings.Contains(s, want) {

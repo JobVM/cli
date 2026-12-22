@@ -4,7 +4,7 @@
 package doctor
 
 // gcp.github-budget: did the GitHub budget guard of the controller act in
-// the last 24 h (server/ghbudget.go, docs/design/swap-and-free-list.md,
+// the last 24 h (server/ghbudget.go, the design notes,
 // "The GitHub budget guard")? The controller writes the event
 // github.budget (reason optional_skipped) each time that it skips an
 // optional GitHub step, because the core rate limit of an owner is low.
@@ -31,15 +31,15 @@ const (
 	budgetMaxLines = 2000
 )
 
-func budgetFilter(install string, since time.Time) string {
-	return EventFilter(install, since, string(events.GitHubBudget))
+func budgetFilter(o Origin, install string, since time.Time) string {
+	return EventFilter(o, install, since, string(events.GitHubBudget))
 }
 
 func (c *Checker) githubBudget(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-budgetWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	es, err := ReadLogs(ctx, c.API, c.F.Project, budgetFilter(install, since), budgetMaxLines)
+	es, err := ReadLogs(ctx, c.API, c.F.Project, budgetFilter(c.F.Origin(), install, since), budgetMaxLines)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}
@@ -64,7 +64,7 @@ func (c *Checker) githubBudget(ctx context.Context) provider.Result {
 	if total == 0 {
 		floor, err := optionalFloorText(c.F)
 		if err != nil {
-			return warn(docsurl.Links("set JOBVM_GITHUB_OPTIONAL_PCT and JOBVM_GITHUB_RESERVE_PCT to values that the controller accepts (docs/design/swap-and-free-list.md, \"The GitHub budget guard\")"),
+			return warn(docsurl.Links("set JOBVM_GITHUB_OPTIONAL_PCT and JOBVM_GITHUB_RESERVE_PCT to values that the controller accepts"),
 				"the GitHub budget guard did not act in the last 24 h, but the controller refuses its settings at the start: %v", err)
 		}
 		return pass("the GitHub budget guard did not act in the last 24 h (%s)", floor)
@@ -84,7 +84,7 @@ func (c *Checker) githubBudget(ctx context.Context) provider.Result {
 		newest.Time.UTC().Format(time.RFC3339), newest.Details["owner"], newest.Details["remaining"],
 		newest.Details["limit"], newest.Details["floor"], newest.Details["reset"]))
 	r := warn(docsurl.Links("the GitHub rate limit of an installation was low: add a GitHub App to the pool (docs/github-apps.md) "+
-		"or spread the bursts; while the guard acts, waiting jobs get new VMs in place of free runners (docs/design/swap-and-free-list.md)"),
+		"or spread the bursts; while the guard acts, waiting jobs get new VMs in place of free runners"),
 		"the GitHub budget guard skipped %d%s optional GitHub steps in the last 24 h (the core rate limit of an owner was below JOBVM_GITHUB_OPTIONAL_PCT)",
 		total, more)
 	r.Details = details

@@ -11,7 +11,7 @@ import (
 )
 
 // TestParseGuestCPUModel: the CPU model of the guest (D2 of
-// docs/research/data-instrumentation-2026-11.md) is plain text. The
+// a study) is plain text. The
 // parser keeps printable ASCII only and cuts it to MaxCPUModel bytes.
 func TestParseGuestCPUModel(t *testing.T) {
 	for _, c := range []struct{ in, want string }{

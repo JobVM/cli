@@ -437,6 +437,17 @@ func TestInitErrors(t *testing.T) {
 			t.Errorf("%v accepted", a)
 		}
 	}
+	// A missing --owner or --project says that the flag is required.
+	t.Setenv("JOBVM_PROJECT", "")
+	for msg, a := range map[string][]string{
+		"--owner is required":   {"--provider", "gcp", "--project", "acme-ci-123"},
+		"--project is required": {"--provider", "gcp", "--owner", "acme"},
+	} {
+		args := append([]string{"init", "--yes", "--no-doctor", "--dir", dir}, a...)
+		if _, err := run(context.Background(), args, &bytes.Buffer{}); err == nil || !strings.HasPrefix(err.Error(), msg) {
+			t.Errorf("%v: %v, want %q", a, err, msg)
+		}
+	}
 	// A second run does not overwrite without --force.
 	ok := []string{"init", "--yes", "--no-doctor", "--dir", dir, "--provider", "homelab", "--owner", "acme"}
 	if code, err := run(context.Background(), ok, &bytes.Buffer{}); code != 0 {

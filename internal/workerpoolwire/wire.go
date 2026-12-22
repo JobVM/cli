@@ -38,4 +38,7 @@ type JobSpec struct {
 	DiskGB      int    `json:"disk_gb,omitempty"`
 	Image       string `json:"image,omitempty"`
 	MaxRunHours int    `json:"max_run_hours"`
+	// JobGuard is the metadata jobvm-job-guard (agent.JobGuardConfig):
+	// the check of the job on the runner. An older worker ignores it.
+	JobGuard string `json:"job_guard,omitempty"`
 }

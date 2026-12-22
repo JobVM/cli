@@ -161,12 +161,12 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 			if worst > 3*time.Minute {
 				r.Status = provider.Warn
 				r.Reason = fmt.Sprintf("run %d: jobs started, slowest after %s", run.ID, Short(worst))
-				r.Fix = "jobvm logs <job-id>; see docs/e2e-results.md (GCE create time, NAT ports)"
+				r.Fix = "jobvm logs --project PROJECT JOB_ID; check GCE create time and NAT ports"
 			}
 			return r
 		}
 		if t.now().After(deadline) {
-			r := fail("jobvm logs <job-id>; jobvm doctor --stage deployed", "run %d: %d of %d jobvm jobs still queued after %s", run.ID, waiting, len(mine), Short(timeout))
+			r := fail("jobvm logs --project PROJECT JOB_ID; jobvm doctor --stage deployed", "run %d: %d of %d jobvm jobs still queued after %s", run.ID, waiting, len(mine), Short(timeout))
 			for _, j := range mine {
 				if j.StartedAt.IsZero() {
 					r.Details = append(r.Details, fmt.Sprintf("job %d queued: %s", j.ID, strings.Join(j.Labels, " ")))

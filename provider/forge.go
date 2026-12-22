@@ -5,7 +5,7 @@ package provider
 
 // The forge port: the code host that sends jobs and runs the runners
 // (GitHub now; GitLab, Bitbucket, Gitea later). See
-// docs/research/forges.md. Only GitHub JIT binds one job to one runner,
+// a study. Only GitHub JIT binds one job to one runner,
 // so the port does not require it: a forge gives demand (job events per
 // label set) and a runner credential with a scope (one job, one label
 // set or one machine).

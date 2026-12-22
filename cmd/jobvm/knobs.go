@@ -160,7 +160,8 @@ func ParseModule(dir string) ([]Knob, error) {
 // TestKnobsMatchTerraform writes it with -update (go generate).
 const knobsDoc = "../../../docs/knobs.md"
 
-// renderKnobsDoc writes docs/knobs.md: one table row for each variable.
+// renderKnobsDoc writes docs/knobs.md: the settings that most installs
+// decide (renderStartHere), then one table row for each variable.
 func renderKnobsDoc(knobs []Knob) string {
 	cell := func(s string) string {
 		return strings.ReplaceAll(strings.ReplaceAll(s, "|", "\\|"), "\n", " ")
@@ -176,6 +177,8 @@ func renderKnobsDoc(knobs []Knob) string {
 	b.WriteString("in the `*.tf` files of the module.\n\n")
 	b.WriteString("OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in\n")
 	b.WriteString("place of `terraform` in the commands of this page.\n\n")
+	b.WriteString(renderStartHere(knobs))
+	b.WriteString("## All variables\n\n")
 	fmt.Fprintf(&b, "%d variables. \"required\" means that the variable has no default.\n\n", len(knobs))
 	b.WriteString("| Variable | Default | Description |\n| --- | --- | --- |\n")
 	for _, k := range knobs {

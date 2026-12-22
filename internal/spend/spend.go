@@ -220,7 +220,7 @@ func (l *Ledger) lanes() *statelane.Lane {
 // them. A burst of job ends then makes a few writes to the key, not one
 // write for each job. Before, a burst of 1,000 job ends in 60 s got
 // HTTP 429 on the 8 shard keys, and each cleanup task waited for the
-// retries (the scalability study, docs/research/scalability-2026-11.md).
+// retries (the scalability study).
 type addQueue struct {
 	adds    []pendingAdd
 	writing bool

@@ -774,3 +774,31 @@ func TestReleaseRepo(t *testing.T) {
 		}
 	}
 }
+
+// Review L3: a target image that is not an image reference (made from
+// the image of the running service) stops the upgrade before main.tf
+// changes. Before, the upgrade went on with the old controller_image.
+func TestUpgradeInvalidTargetImageBlocks(t *testing.T) {
+	f, srv := upgradeFake(t, "0.1.0", "0.1.0", "0.3.0")
+	svc := "https://run.googleapis.com/v2/projects/p1/locations/us-central1/services/jobvm-controller"
+	c := f.get[svc].(map[string]any)["template"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	c["image"] = `r/i" # x:0.1.0`
+	dir := t.TempDir()
+	main := "module \"jobvm\" {\n  source = \"git::https://github.com/jobvm/terraform-google-jobvm.git?ref=v0.1.0\"\n  controller_image = \"r/i:0.1.0\"\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(main), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := upOpts("0.3.0")
+	o.Dir, o.DryRun = dir, false
+	var out bytes.Buffer
+	code, err := runUpgrade(context.Background(), f, srv.Client(), o, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 1 || !strings.Contains(out.String(), `BLOCK the target image "r/i\" # x:0.3.0"`) {
+		t.Errorf("exit %d, want 1 and a BLOCK line:\n%s", code, out.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "main.tf")); string(b) != main {
+		t.Errorf("main.tf changed:\n%s", b)
+	}
+}

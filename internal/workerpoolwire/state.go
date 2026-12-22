@@ -38,6 +38,11 @@ type Offer struct {
 	LeaseUntil time.Time       `json:"lease_until,omitzero"`
 	StartedAt  time.Time       `json:"started_at,omitzero"`
 	Worker     string          `json:"worker,omitempty"`
+	// Reopened tells that a worker claimed the offer, but the control
+	// plane could not make the runner config. The launch task can have
+	// seen that claim and ended, so the sweep moves the job when no
+	// worker claims the offer again.
+	Reopened bool `json:"reopened,omitempty"`
 	// RunnerName: controllers before the batch claim wrote it after the
 	// claim (a second write). Nothing reads it; the field stays for old state.
 	RunnerName string `json:"runner_name,omitempty"`

@@ -96,7 +96,7 @@ type Input struct {
 // GCE: a GCE stop, a power-off, a kill of the runner). A spot notice
 // stops the runner, and GitHub ends the job "failure" too. With a cancel,
 // the job ended "cancelled" 5 min after the cancel, also when its runner
-// was lost (2 of 2) (docs/research/lost-runner-report-2026-12-01.md).
+// was lost (2 of 2) (a study).
 // Thus "cancelled" wins over Preempted, MaxHours, RunnerLost and the
 // guest signals: the job ends "cancelled" with no loss too. The cleanup
 // does not re-run a cancelled job as preempted (server/preempt.go).
@@ -110,6 +110,8 @@ func Classify(in Input) Class {
 			return BootFailure
 		}
 		return VMNeverStarted
+	case in.FailRunner && in.BootFailure:
+		return BootFailure // the VMs refused the job (server/bootrefusal.go)
 	case in.FailRunner:
 		return JobFault
 	case in.Conclusion == "cancelled":

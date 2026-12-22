@@ -137,8 +137,7 @@ func TestSequencesAdd(t *testing.T) {
 }
 
 // gceGitHub is a fake GitHub with two rate-limit sequences for one token,
-// as on GCE (docs/research/tm27-gce-cancel-2026-12-01.md, "Regression on
-// dev181"): both have the header "core", each has its own reset time. The
+// as on GCE (a study of a regression in a test install): both have the header "core", each has its own reset time. The
 // JIT config, the runner deletes and the runner lists with writeList set
 // count in the write sequence; the other calls in the read sequence.
 func gceGitHub(t *testing.T, read, write *atomic.Int64, writeList *atomic.Bool, rr, rw time.Time) *httptest.Server {

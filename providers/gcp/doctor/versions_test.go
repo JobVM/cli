@@ -128,7 +128,7 @@ func TestBundleFixNoManifestPin(t *testing.T) {
 		if r.Status != provider.Warn {
 			t.Fatalf("%s: status %v, want WARN", id, r.Status)
 		}
-		if !strings.Contains(r.Fix, "no manifest pin") || strings.Contains(r.Fix, "Wait some minutes") || !strings.Contains(r.Fix, " out gs://ab/") || strings.Contains(r.Fix, "docs/distribution.md") {
+		if !strings.Contains(r.Fix, "no manifest pin") || strings.Contains(r.Fix, "Wait some minutes") || !strings.Contains(r.Fix, " out gs://ab/") || strings.Contains(r.Fix, "docs/") {
 			t.Errorf("%s: fix %q", id, r.Fix)
 		}
 	}

@@ -3,7 +3,7 @@
 
 // Package attest builds and signs the runtime attestation of a job: an
 // in-toto Statement v1 with the predicate runtime-trace v0.2, in a DSSE
-// envelope (docs/design/runtime-attestation-2026-11.md).
+// envelope (the design notes).
 //
 // The controller builds the statement at the job end from two sources:
 // the job and VM facts that the controller has (the webhook, the VM
@@ -54,7 +54,7 @@ const (
 // reads at most MaxFileBytes of each.
 var Files = []string{FileExec, FileNet, FileInventory, FileProfile, FileSubjects}
 
-// Limits (TM-4, docs/design/threat-model.md). The controller reads each
+// Limits (TM-4, the threat model). The controller reads each
 // per-job file into memory to hash it, so each read has the plugin limit
 // of that file. The gzip content is read as a stream, never into memory.
 const (

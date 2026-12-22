@@ -20,7 +20,7 @@ const (
 	// StartSec is the billed VM time before the job starts. Measured
 	// medians: queue to start p50 33 s (docs/start-time.md); spot VM life
 	// minus job time 28.3 s (c4a-standard-1) to 38.2 s (e2-small)
-	// (docs/research/serverless-vs-spot-arm.md, "Billed time").
+	// (a study).
 	StartSec = 30
 	// MinBillSec is the Compute Engine minimum: vCPU and memory are billed
 	// per second, at least 1 minute.
@@ -36,7 +36,7 @@ const (
 )
 
 // The measured Cloud Run overheads of a JobVM job (runner start and exit),
-// docs/research/serverless-vs-spot-arm.md, "Billed time", 2026-11-22.
+// a study, 2026-11-22.
 const (
 	// RunRequestOverheadSec is the request time minus the job time of the
 	// service mode (median: a 5 s job has a 12.3 s request).

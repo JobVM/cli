@@ -35,8 +35,8 @@ const (
 	reconnectWarnMin = 3
 )
 
-func scaleSetFilter(install string, since time.Time) string {
-	return EventFilter(install, since, "") + fmt.Sprintf(` AND jsonPayload.event=(%q OR %q)`,
+func scaleSetFilter(o Origin, install string, since time.Time) string {
+	return EventFilter(o, install, since, "") + fmt.Sprintf(` AND jsonPayload.event=(%q OR %q)`,
 		events.ScaleSetLabelsMismatch, events.ScaleSetReconnect)
 }
 
@@ -55,7 +55,7 @@ func (c *Checker) scaleSets(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-scaleSetWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	es, err := ReadLogs(ctx, c.API, c.F.Project, scaleSetFilter(install, since), scaleSetMaxLines)
+	es, err := ReadLogs(ctx, c.API, c.F.Project, scaleSetFilter(c.F.Origin(), install, since), scaleSetMaxLines)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}

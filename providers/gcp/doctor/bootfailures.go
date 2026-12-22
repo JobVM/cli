@@ -12,6 +12,7 @@ package doctor
 // The event never has serial text. The check reads Cloud Logging only.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -37,7 +38,8 @@ var (
 		"check that the image has curl, base64, gzip and sha256sum, and that the VM can read the metadata server; " +
 		"a SHA-256 mismatch: all controller instances must have the same version (jobvm doctor, gcp.versions); " +
 		"as a workaround set agent_delivery = \"direct\" while startup.sh fits in 256 KiB (docs/runner-lifecycle.md, Boot failure signatures)")
-	fixBootOther = docsurl.Links("read the serial console of a failed VM (jobvm logs --all VM_NAME; the newest VM is in the details) and the signature table " +
+	fixBootRefusal = docsurl.Links("a VM refused its job at boot (docs/runner-lifecycle.md, Boot refusals): ")
+	fixBootOther   = docsurl.Links("read the serial console of a failed VM (jobvm logs --all VM_NAME; the newest VM is in the details) and the signature table " +
 		"(docs/runner-lifecycle.md, Boot failure signatures); a failure of each VM often is a bad runner image")
 )
 
@@ -45,13 +47,15 @@ func (c *Checker) bootFailures(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-bootFailWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	rs, err := ReadEvents(ctx, c.API, c.F.Project, install, since, string(events.VMBootFailure), bootFailMax)
+	rs, err := ReadEvents(ctx, c.API, c.F.Origin(), c.F.Project, install, since, string(events.VMBootFailure), bootFailMax)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}
 	bySig := map[string]int{}
 	loader := map[string]int{} // loader reason -> count
 	loaderVMs := 0
+	refused := map[string]int{} // refusal reason -> count
+	refusalFix := ""            // the next step of the newest refusal
 	var newest events.Record
 	n := 0
 	for _, r := range rs {
@@ -64,6 +68,15 @@ func (c *Checker) bootFailures(ctx context.Context) provider.Result {
 		}
 		sig, _ := r.Details["signature"].(string)
 		bySig[r.Reason+"/"+sig]++
+		if r.Reason == string(events.BootAgentRefusal) {
+			// Fixed texts of the controller (internal/bootsig): the CLI
+			// does not import that closed package.
+			why, _ := r.Details["refusal_reason"].(string)
+			refused[cmp.Or(why, sig)]++
+			if next, _ := r.Details["refusal_next"].(string); next != "" && refusalFix == "" {
+				refusalFix = fixBootRefusal + next
+			}
+		}
 		if r.Reason == string(events.BootAgentLoader) {
 			loaderVMs++
 			why, _ := r.Details["loader_reason"].(string)
@@ -81,6 +94,9 @@ func (c *Checker) bootFailures(ctx context.Context) provider.Result {
 		class, sig, _ := strings.Cut(k, "/")
 		details = append(details, fmt.Sprintf("class %s, signature %s: %d VMs", class, sig, bySig[k]))
 	}
+	for _, k := range slices.Sorted(maps.Keys(refused)) {
+		details = append(details, fmt.Sprintf("boot refusal: %s (%d VMs)", k, refused[k]))
+	}
 	for _, k := range slices.Sorted(maps.Keys(loader)) {
 		details = append(details, fmt.Sprintf("agent loader: %s (%d VMs)", k, loader[k]))
 	}
@@ -96,6 +112,9 @@ func (c *Checker) bootFailures(ctx context.Context) provider.Result {
 		details = append(details, fmt.Sprintf("the check read only the newest %d events", bootFailMax))
 	}
 	fix := fixBootOther
+	if refusalFix != "" {
+		fix = refusalFix
+	}
 	reason := fmt.Sprintf("%d VMs had a known boot failure in 24 h", n)
 	if loaderVMs > 0 {
 		fix = fixBootLoader

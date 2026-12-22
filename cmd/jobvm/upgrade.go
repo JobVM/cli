@@ -151,6 +151,19 @@ type upgradeOpts struct {
 }
 
 func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
+	o, err := parseUpgrade(args)
+	if err != nil {
+		return 2, err
+	}
+	api, err := gcpAPI(ctx, o.c)
+	if err != nil {
+		return 2, err
+	}
+	return runUpgrade(ctx, api, &http.Client{Timeout: 15 * time.Second}, o, out)
+}
+
+// parseUpgrade reads and checks the arguments of "jobvm upgrade".
+func parseUpgrade(args []string) (upgradeOpts, error) {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	var o upgradeOpts
 	o.c.bind(fs)
@@ -161,31 +174,32 @@ func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "allow a target version lower than the installed version (a rollback)")
 	clPath := fs.String("changelog", "", "read the release notes of this file (CHANGELOG.md or docs/release-notes.md) instead of the copy in the binary")
 	if err := fs.Parse(args); err != nil {
-		return 2, err
+		return o, err
 	}
 	if o.To == "" || fs.NArg() > 0 {
-		return 2, errors.New("usage: jobvm upgrade --to VERSION [--dry-run] [--dir DIR] [--controller-image IMAGE] --project P")
+		return o, errors.New("usage: jobvm upgrade --to VERSION [--dry-run] [--dir DIR] [--controller-image IMAGE] --project P")
 	}
 	if _, err := jobvmversion.Parse(o.To); err != nil {
-		return 2, fmt.Errorf("--to: %w", err)
+		return o, fmt.Errorf("--to: %w", err)
 	}
 	o.To = strings.TrimPrefix(o.To, "v")
+	if o.ControllerImage != "" {
+		if err := checkImageRef("--controller-image", o.ControllerImage); err != nil {
+			return o, err
+		}
+	}
 	if err := o.c.check(); err != nil {
-		return 2, err
+		return o, err
 	}
 	o.Changelog = changelog
 	if *clPath != "" {
 		b, err := os.ReadFile(*clPath)
 		if err != nil {
-			return 2, err
+			return o, err
 		}
 		o.Changelog = string(b)
 	}
-	api, err := gcpAPI(ctx, o.c)
-	if err != nil {
-		return 2, err
-	}
-	return runUpgrade(ctx, api, &http.Client{Timeout: 15 * time.Second}, o, out)
+	return o, nil
 }
 
 // targetImage returns the image path with the tag to. A digest reference
@@ -299,7 +313,7 @@ func (p *upgradePlan) blocked() bool {
 func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgradeOpts, out io.Writer) (int, error) {
 	f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: o.c.name, Project: o.c.project, Region: o.c.region})
 	if f.Service == nil {
-		return 2, fmt.Errorf("read the Cloud Run service %s: %v", f.ServiceName(), f.ServiceErr)
+		return 2, noService(f, o.c)
 	}
 	p := &upgradePlan{To: o.To, Versions: gcpdoctor.ReadVersions(ctx, hc, f)}
 	v := p.Versions
@@ -434,6 +448,11 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 		p.add(upOK, "the module version pins the controller image (the public image v%s, by digest); no image build (doctor gcp.versions checks the version after the apply)", o.To)
 	case p.Image == "":
 		p.add(upBlock, "the current image %q has no tag to replace; give --controller-image", v.Image)
+	case !reImage.MatchString(p.Image):
+		// The target image comes from the image of the running service,
+		// not from a flag. The upgrade stops before it changes a file
+		// (review L3); before, it kept the old controller_image.
+		p.add(upBlock, "the target image %q (from the current image %q) is not an image reference; give --controller-image", p.Image, v.Image)
 	case p.Image == v.Image && p.From != o.To:
 		p.add(upWarn, "the image path %s does not change; Terraform then makes no new revision. Use a new tag for each version", p.Image)
 	default:
@@ -586,8 +605,9 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	w("   jobvm doctor %s --stage deployed --only gcp.versions,gcp.cache,gcp.run", flags)
 	w("   jobvm doctor %s", flags)
 	w("   Run one job, then: jobvm logs %s --full <job-id>", flags)
-	if p.From != "" && p.From != jobvmversion.Dev {
-		w("Rollback: jobvm upgrade %s --to %s --allow-downgrade. Keep the bundle folders of %s in the bucket until you do not need a rollback.", flags, p.From, p.From)
+	if cmd := rollbackCommand(p, o, flags); cmd != "" {
+		w("Rollback: %s", cmd)
+		w("   Keep the bundle folders of %s in the bucket until you do not need a rollback.", p.From)
 	} else {
 		w("Rollback: apply the old Terraform root with the old image %s again. Keep the old bundle folders in the bucket.", v.Image)
 	}
@@ -598,6 +618,28 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		w("")
 		w("Dry run: nothing was changed.")
 	}
+}
+
+// rollbackCommand gives the jobvm upgrade command that sets the install
+// back to its version and its image of now. An own image is in the command
+// with its full reference: the tag can have another form than the version
+// (v1.1.0), and a digest has no tag to replace. The public image is not:
+// the module version pins it. "" when no command can do the rollback.
+func rollbackCommand(p *upgradePlan, o upgradeOpts, flags string) string {
+	if _, err := jobvmversion.Parse(p.From); err != nil || p.From == jobvmversion.Dev {
+		return ""
+	}
+	cmd := "jobvm upgrade " + flags + " --to " + p.From + " --allow-downgrade"
+	if !p.Public {
+		if !reImage.MatchString(p.Versions.Image) {
+			return ""
+		}
+		cmd += " --controller-image " + core.ShellQuote(p.Versions.Image)
+	}
+	if o.Dir != "" {
+		cmd += " --dir " + core.ShellQuote(o.Dir)
+	}
+	return cmd
 }
 
 // writeReleaseBundleSteps gives the commands that copy the bundles of
@@ -709,7 +751,14 @@ func rewriteMainTF(src, to, image string) (string, []string, []string) {
 		if m := reCtlImage.FindStringSubmatch(l); m != nil {
 			imageLine = i
 			if image != "" && m[2] != image {
-				lines[i] = m[1] + image + m[3] + l[len(m[0]):]
+				if !reImage.MatchString(image) {
+					// The flag check refuses such a value; this guards
+					// an image of another source (audit finding A-03).
+					notes = append(notes, fmt.Sprintf("the image %q is not an image reference; set controller_image yourself", image))
+					continue
+				}
+				// m[1] ends with the opening quote; hcl writes its own.
+				lines[i] = strings.TrimSuffix(m[1], `"`) + hcl(image) + l[len(m[0]):]
 				changes = append(changes, fmt.Sprintf("controller_image = %q", image))
 			}
 			continue

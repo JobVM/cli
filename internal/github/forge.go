@@ -6,7 +6,7 @@ package github
 // Forge adapts the GitHub client to the neutral forge port
 // (provider.Forge). GitHub is the only forge today. The server still
 // calls the Client directly; the port exists so that GitLab or Bitbucket
-// can be added as a new package (docs/research/forges.md).
+// can be added as a new package (a study).
 
 import (
 	"context"

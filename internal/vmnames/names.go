@@ -3,7 +3,7 @@
 
 // Package vmnames makes and reads the VM and runner names of an install.
 // It is a pure package (no cloud SDK, no launcher code), so that the jobvm
-// CLI can use it without the closed launcher (docs/design/cli-split-2026-11.md).
+// CLI can use it without the closed launcher (the design notes).
 package vmnames
 
 import (

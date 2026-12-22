@@ -371,7 +371,7 @@ func TestMCPCommandExtensions(t *testing.T) {
 	ask := func(args ...string) string {
 		mcpStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"skills/list"}` + "\n")
 		var out bytes.Buffer
-		if _, err := run(context.Background(), append([]string{"mcp", "--project", "p1", "--audit", filepath.Join(t.TempDir(), "a")}, args...), &out); err != nil {
+		if _, err := run(context.Background(), append([]string{"mcp", "--project", "proj-p1", "--audit", filepath.Join(t.TempDir(), "a")}, args...), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
@@ -437,5 +437,27 @@ func TestMCPSkillsSpecRules(t *testing.T) {
 				t.Errorf("%s: token shape", f.URI)
 			}
 		}
+	}
+}
+
+// Review M1: the doctor tool scrubs the strings of the document, not the
+// encoded JSON, so an escape after a secret stays valid.
+func TestMCPExtDoctorScrubKeepsEscapes(t *testing.T) {
+	raw := `{"checks":[{"id":"x.y","reason":"GET \"https://x/a?key=abcdef\": 403","fix":"secret=abcd\" again"}]}`
+	ext := &mcpExt{Doctor: func(context.Context, string, string) (json.RawMessage, error) { return json.RawMessage(raw), nil }}
+	out, err := ext.call(context.Background(), "doctor", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env struct {
+		Data struct {
+			Checks []map[string]string `json:"checks"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("envelope does not parse: %v\n%s", err, out)
+	}
+	if strings.Contains(string(out), "abcdef") || strings.Contains(string(out), "abcd\\\"") || len(env.Data.Checks) != 1 {
+		t.Errorf("doctor tool output:\n%s", out)
 	}
 }

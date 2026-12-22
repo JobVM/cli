@@ -50,7 +50,7 @@ func (p *pagedLogs) Post(_ context.Context, url string, in, out any) error {
 func TestReadEventsEach(t *testing.T) {
 	p := &pagedLogs{n: 1200}
 	var ids []string
-	err := ReadEventsEach(context.Background(), p, proj, "jobvm", now, time.Time{}, "job.timeline", 1100, 500, func(r events.Record) error {
+	err := ReadEventsEach(context.Background(), p, Origin{}, proj, "jobvm", now, time.Time{}, "job.timeline", 1100, 500, func(r events.Record) error {
 		ids = append(ids, r.JobID)
 		return nil
 	})
@@ -63,7 +63,7 @@ func TestReadEventsEach(t *testing.T) {
 	// An error of fn stops the read.
 	p = &pagedLogs{n: 1200}
 	stop := errors.New("stop")
-	err = ReadEventsEach(context.Background(), p, proj, "jobvm", now, time.Time{}, "job.timeline", 5000, 2000, func(events.Record) error { return stop })
+	err = ReadEventsEach(context.Background(), p, Origin{}, proj, "jobvm", now, time.Time{}, "job.timeline", 5000, 2000, func(events.Record) error { return stop })
 	if !errors.Is(err, stop) || fmt.Sprint(p.sizes) != "[1000]" {
 		t.Errorf("stop: %v, page sizes %v", err, p.sizes)
 	}
@@ -77,7 +77,7 @@ func TestReadEventsEach(t *testing.T) {
 
 func TestReadJobEvents(t *testing.T) {
 	p := &pagedLogs{n: 3}
-	rs, err := ReadJobEvents(context.Background(), p, proj, "jobvm", now, "4242", 200)
+	rs, err := ReadJobEvents(context.Background(), p, Origin{}, proj, "jobvm", now, "4242", 200)
 	if err != nil || len(rs) != 3 {
 		t.Fatalf("%d %v", len(rs), err)
 	}

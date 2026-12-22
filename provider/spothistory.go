@@ -9,7 +9,7 @@ import (
 )
 
 // The spot history of the cloud (D9 of
-// docs/research/data-instrumentation-2026-11.md, docs/capacity-advice.md
+// a study, docs/capacity-advice.md
 // "Spot preemption history"): the daily preemption rate of a machine type
 // in a zone, and the spot list price in a region.
 

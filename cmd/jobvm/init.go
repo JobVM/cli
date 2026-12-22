@@ -32,6 +32,7 @@ var stdin io.Reader = os.Stdin
 type initOpts struct {
 	Provider string
 	Env      string // the env of the install; empty is the default env
+	envSet   bool   // --env is on the command line
 	Dir      string
 	Yes      bool
 	Force    bool
@@ -53,6 +54,7 @@ type initOpts struct {
 	// MaxVMs starts at defaultMaxVMs (decision B4); 0 is no cap.
 	MaxVMs       int
 	maxVMsSet    bool // --max-vms is on the command line
+	maxVMsFlag   int  // the value of --max-vms, before --fit-quotas
 	Egress       string
 	DiskGB       int
 	FitQuotas    bool // set the settings that fit the quotas of the project
@@ -65,14 +67,16 @@ type initOpts struct {
 	StateProject      string // the project that owns the bucket; "": Project
 
 	in      *bufio.Reader // the answers in a terminal; nil with --yes
+	install bool          // jobvm install runs, not jobvm init
 	stateOK bool          // the state bucket exists (checked or created)
 
 	// Results of the checks, for the next steps.
-	apisCmd    string     // the command that turns on the APIs; "": all on
-	quotaShort bool       // the quotas hold fewer jobs than the planned peak
-	fitted     bool       // --fit-quotas changed the settings
-	egressSet  bool       // the user gave --egress: --fit-quotas keeps it
-	image      imageState // the controller image (pre.gcp.controller-image)
+	apisCmd    string          // the command that turns on the APIs; "": all on
+	quotaShort bool            // the quotas hold fewer jobs than the planned peak
+	fitted     bool            // --fit-quotas changed the settings
+	egressSet  bool            // the user gave --egress: --fit-quotas keeps it
+	image      imageState      // the controller image (pre.gcp.controller-image)
+	notLiteral map[string]bool // the settings that main.tf sets with an expression
 
 	// all providers
 	Owner string
@@ -87,8 +91,13 @@ type initOpts struct {
 var (
 	reProject = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 	reRegion  = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+$`)
-	reOwner   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-	reName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,18}$`) // provider.InstallMaxLen
+	// reImage is a container image reference:
+	// [HOST[:PORT]/]PATH[:TAG][@sha256:DIGEST] (audit findings A-03, A-05).
+	reImage = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?$`)
+	// reSecretName is a Secret Manager secret ID.
+	reSecretName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+	reOwner      = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	reName       = regexp.MustCompile(`^[a-z][a-z0-9-]{0,18}$`) // provider.InstallMaxLen
 )
 
 // gcpNameProjectMax is the length limit of the install name and the
@@ -180,15 +189,15 @@ func initCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs.BoolVar(&o.Force, "force", false, "overwrite files that exist")
 	fs.BoolVar(&o.NoDoctor, "no-doctor", false, "call no Google API: no module source check, API enable, install check, quota pre-check or preflight")
 	fs.BoolVar(&o.Production, "production", false, productionUsage)
-	fs.StringVar(&o.Env, "env", "", "the env of the install (label part env=NAME); a second install in a project needs its own env (default production)")
+	fs.StringVar(&o.Env, "env", "", envUsage)
 	fs.StringVar(&o.Project, "project", firstEnv("JOBVM_PROJECT"), "gcp: the Google Cloud project ID")
 	fs.StringVar(&o.Region, "region", firstEnv("JOBVM_REGION"), "gcp: the region (default us-central1)")
 	fs.StringVar(&o.Name, "name", "jobvm", "gcp: the install name (prefix of all resources)")
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "gcp: the controller image (a release CLI: none, the module pins ghcr.io/jobvm/controller@DIGEST; a dev CLI: REGION-docker.pkg.dev/PROJECT/jobvm/controller:latest)")
 	fs.StringVar(&o.ModuleSource, "module-source", "", "gcp: the Terraform module source (default: the JobVM git repository at this version)")
 	fs.StringVar(&o.IaC, "iac", "", "gcp: terraform or tofu (OpenTofu), the tool in the next steps (default: the first on PATH, terraform first)")
-	fs.IntVar(&o.MaxVMs, "max-vms", defaultMaxVMs, "gcp: the most runner VMs at the same time (module max_vms; 0: no cap); also the peak of the quota plan (0: 10)")
-	fs.StringVar(&o.Egress, "egress", "", "gcp: the egress of the runner VMs (module egress): external_ip (the default), nat, managed_proxy, self_nat, proxy, existing")
+	fs.IntVar(&o.MaxVMs, "max-vms", defaultMaxVMs, maxVMsUsage)
+	fs.StringVar(&o.Egress, "egress", "", egressUsage)
 	fs.IntVar(&o.DiskGB, "disk-gb", 0, "gcp: the boot disk GB of a job without disk= (module disk_default_gb; 0: 75 GB)")
 	fs.Var(fitQuotasFlag{&o}, "fit-quotas", docsurl.Links("gcp: read the quotas and set max_vms and disk_default_gb to values that fit them; the runner VMs keep their external IPs (a first run in a new project; docs/quotas.md). --fit-quotas=nat: Cloud NAT when the IP addresses are the limit"))
 	fs.BoolVar(&o.NoEnableAPIs, "no-enable-apis", false, "gcp: do not turn on the APIs of the install (jobvm init turns them on by default; it is free)")
@@ -201,8 +210,7 @@ func initCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs.StringVar(&o.AppID, "app-id", "", "homelab, --auth app: the GitHub App ID")
 	fs.StringVar(&o.AppKeyFile, "app-key-file", "/etc/jobvm/github-app.pem", "homelab, --auth app: the App private key file")
 	fs.StringVar(&o.InstanceType, "instance-type", "virtual-machine", "homelab: virtual-machine (KVM) or container")
-	fs.Usage = func() { fmt.Fprint(out, initUsage); fs.PrintDefaults() }
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, initUsage); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0, nil
 		}
@@ -221,6 +229,9 @@ func initCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return 2, err
 	}
 	if o.Provider == "gcp" {
+		if err := o.checkNoMainTF(); err != nil {
+			return 2, err
+		}
 		if err := o.gcpChecks(ctx, out); err != nil {
 			return 2, err
 		}
@@ -278,6 +289,9 @@ func (o *initOpts) complete() error {
 	if o.Auth != "app" && o.Auth != "token" {
 		return fmt.Errorf("--auth %q: want app or token", o.Auth)
 	}
+	if o.Owner == "" {
+		return errors.New("--owner is required: the GitHub organization or user that uses the runners")
+	}
 	if !reOwner.MatchString(o.Owner) {
 		return fmt.Errorf("--owner %q: want a GitHub organization or user name", o.Owner)
 	}
@@ -291,10 +305,18 @@ func (o *initOpts) complete() error {
 		if o.Auth == "app" && o.AppID != "" && !regexp.MustCompile(`^[0-9]+$`).MatchString(o.AppID) {
 			return fmt.Errorf("--app-id %q: want a number", o.AppID)
 		}
+		// The value goes into a line of jobvm.env: a control character
+		// could add a setting (audit finding A-04).
+		if o.Auth == "app" && (!strings.HasPrefix(o.AppKeyFile, "/") || hasControl(o.AppKeyFile)) {
+			return fmt.Errorf("--app-key-file %q: want an absolute path with no control characters", o.AppKeyFile)
+		}
 		return nil
 	}
 	if o.Region == "" {
 		o.Region = "us-central1"
+	}
+	if o.Project == "" {
+		return errors.New("--project is required: the Google Cloud project ID (or set JOBVM_PROJECT)")
 	}
 	if !reProject.MatchString(o.Project) {
 		return fmt.Errorf("--project %q: want a Google Cloud project ID", o.Project)
@@ -328,11 +350,19 @@ func (o *initOpts) complete() error {
 	if o.ControllerImage == "" && !releaseCLI() {
 		o.ControllerImage = fmt.Sprintf("%s-docker.pkg.dev/%s/jobvm/controller:latest", o.Region, o.Project)
 	}
+	if o.ControllerImage != "" {
+		if err := checkImageRef("--controller-image", o.ControllerImage); err != nil {
+			return err
+		}
+	}
 	if o.ModuleSource == "" {
 		o.ModuleSource = defaultModuleSource(version)
 	}
 	if o.Auth == "token" && o.TokenSecret == "" {
 		o.TokenSecret = o.Name + "-github-token"
+	}
+	if o.TokenSecret != "" && !reSecretName.MatchString(o.TokenSecret) {
+		return fmt.Errorf("--token-secret %q: want a Secret Manager secret ID (letters, digits, - and _)", o.TokenSecret)
 	}
 	switch o.IaC {
 	case "":
@@ -348,7 +378,7 @@ func (o *initOpts) complete() error {
 var lookPath = exec.LookPath
 
 // defaultIaC is terraform when it is on PATH, else tofu when it is on
-// PATH, else terraform. The module works with both (docs/distribution.md).
+// PATH, else terraform. The module works with both (the release process notes).
 func defaultIaC() string {
 	if b, ok := iacOnPath(); ok {
 		return b
@@ -496,7 +526,7 @@ func (o *initOpts) checkInstalls(ctx context.Context, api gcpdoctor.API, out io.
 // releaseCLI reports a release build of the CLI (not "dev").
 func releaseCLI() bool { return version != "" && version != "dev" }
 
-// The default module sources of jobvm init (docs/distribution.md,
+// The default module sources of jobvm init (the release process notes,
 // "Launch checklist: the module source").
 const (
 	// releaseModuleRepo is the public module repository. Each release has
@@ -587,7 +617,7 @@ func (o *initOpts) nextSteps() []string {
 			"Review " + filepath.Join(o.Dir, "jobvm.env") + ". Keep it mode 0600. Turn knobs on by removing the \"# \" in front.",
 		}
 		if o.Auth == "app" {
-			s = append(s, docsurl.Links("Create the GitHub App by hand (docs/homelab.md, step 4) and save its key as ")+o.AppKeyFile+". Never paste the key into chat.")
+			s = append(s, docsurl.Links("Create the GitHub App by hand (docs/homelab.md, step 4) and save its key as ")+core.ShellQuote(o.AppKeyFile)+". Never paste the key into chat.")
 		} else {
 			s = append(s, "Append the token without showing it: cd "+core.ShellQuote(o.Dir)+" && (umask 077; printf 'GITHUB_TOKEN=%s\\n' \"$(gh auth token)\" >> jobvm.env)")
 		}
@@ -606,7 +636,7 @@ func (o *initOpts) nextSteps() []string {
 		s = append(s, "Turn on the APIs of the install (jobvm init did not): "+o.apisCmd+"; wait 1 minute")
 	}
 	if o.Auth == "token" {
-		s = append(s, fmt.Sprintf("Store the token without showing it: gh auth token | gcloud secrets create %s --data-file=- --project=%s", o.TokenSecret, o.Project))
+		s = append(s, fmt.Sprintf("Store the token without showing it: gh auth token | gcloud secrets create %s --data-file=- --project=%s", core.ShellQuote(o.TokenSecret), core.ShellQuote(o.Project)))
 	}
 	if o.ControllerImage != "" && o.image != imageExists {
 		s = append(s, o.imageStep())
@@ -621,6 +651,9 @@ func (o *initOpts) nextSteps() []string {
 	}
 	if o.Production {
 		s = append(s, productionStep)
+	}
+	if name, _ := egressValue(o.Egress); name != "" {
+		s = append(s, fmt.Sprintf("Set %s in %s (egress = %q needs it)", name, core.ShellQuote(filepath.Join(o.Dir, "main.tf")), o.Egress))
 	}
 	s = append(s,
 		"cd "+core.ShellQuote(o.Dir)+" && "+o.IaC+" init && "+o.IaC+" plan -out tfplan. Read the plan, then: "+o.IaC+" apply tfplan",
@@ -708,10 +741,11 @@ func (o *initOpts) imageStep() string {
 			loc, proj = l, parts[1]
 		}
 	}
+	q := core.ShellQuote
 	create := fmt.Sprintf("gcloud artifacts repositories create %s --repository-format=docker --location=%s --project=%s",
-		repoName, loc, proj)
+		q(repoName), q(loc), q(proj))
 	build := fmt.Sprintf("docker build --build-arg JOBVM_VERSION=%s -t %s controller/ && docker push %s",
-		releaseVersion(), o.ControllerImage, o.ControllerImage)
+		q(releaseVersion()), q(o.ControllerImage), q(o.ControllerImage))
 	switch o.image {
 	case imageNoRepo:
 		return "Build and push the controller image (from the JobVM source): " + create + "; " + build
@@ -742,38 +776,103 @@ func (o *initOpts) render() ([]genFile, error) {
 	}, nil
 }
 
+// writeFiles writes the files into dir. It does not follow a symlink
+// (audit finding A-02): it refuses a folder or a file that is a
+// symlink, and it writes each file to a new temporary file in dir
+// (O_EXCL) and renames that file over the name.
 func writeFiles(dir string, files []genFile, force bool) error {
-	if !force {
-		for _, f := range files {
-			if _, err := os.Stat(filepath.Join(dir, f.Name)); err == nil {
-				return fmt.Errorf("%s exists; use --force to overwrite", filepath.Join(dir, f.Name))
-			}
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; give a real folder", dir)
+	}
+	for _, f := range files {
+		p := filepath.Join(dir, f.Name)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink; remove it first", p)
+		}
+		if !force {
+			return fmt.Errorf("%s exists; use --force to overwrite", p)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
 		}
 	}
 	// The folder gets terraform.tfstate and tfplan, with the setup token
 	// and the webhook secret: only the owner can read it (F-12 of
-	// docs/research/security-review-2026-11-27.md).
+	// the security review of 2026-11-27).
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return err
+	} else if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("%s is not a real folder", dir)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	for _, f := range files {
-		p := filepath.Join(dir, f.Name)
-		if err := os.WriteFile(p, []byte(f.Body), f.Mode); err != nil {
-			return err
-		}
-		if err := os.Chmod(p, f.Mode); err != nil {
+		if err := writeFileNoFollow(filepath.Join(dir, f.Name), []byte(f.Body), f.Mode); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// writeFileNoFollow writes b to a new temporary file next to p, sets
+// the mode on the open file, and renames it to p. A rename replaces a
+// symlink at p; it does not write its target.
+func writeFileNoFollow(p string, b []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, p); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// hasControl reports whether s has a control character, for example a
+// new line.
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) })
+}
+
+// checkImageRef returns an error when s is not a container image
+// reference. A flag value goes into main.tf and into shell commands of
+// the next steps, so it must hold no quote, space or "${".
+func checkImageRef(flagName, s string) error {
+	if !reImage.MatchString(s) {
+		return fmt.Errorf("%s %q: want an image reference such as REGION-docker.pkg.dev/PROJECT/jobvm/controller:TAG", flagName, s)
+	}
+	return nil
+}
+
 // hcl returns s as an HCL string literal. "${" and "%{" become "$${"
 // and "%%{", so a flag value stays a literal and is not a template (F-13
-// of docs/research/security-review-2026-11-27.md).
+// of the security review of 2026-11-27).
 func hcl(s string) string {
 	q := fmt.Sprintf("%q", s)
 	return strings.NewReplacer("${", "$${", "%{", "%%{").Replace(q)
@@ -889,6 +988,10 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 	if o.Egress != "" {
 		w("  egress           = %s\n", hcl(o.Egress))
 		set["egress"] = true
+		if name, example := egressValue(o.Egress); name != "" {
+			w("\n  # This egress needs your value: remove the \"# \" and set it.\n")
+			w("  # %s = %s\n", name, hcl(example))
+		}
 	}
 	if o.DiskGB > 0 {
 		w("  disk_default_gb  = %d\n", o.DiskGB)
@@ -906,7 +1009,12 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 	w("  vendor_telemetry = true\n")
 	set["vendor_telemetry"] = true
 	if o.Production {
-		w("\n%s", productionLines(o.Project, o.Owner, set))
+		lines := productionLines(o.Project, o.Owner, set)
+		if o.Name != "jobvm" {
+			// A dataset ID is unique in the project: each install has its own.
+			lines = strings.Replace(lines, `"jobvm_billing"`, hcl(strings.ReplaceAll(o.Name, "-", "_")+"_billing"), 1)
+		}
+		w("\n%s", lines)
 	} else {
 		w("\n  # --- Knobs: the most used settings (all: %s) ---\n\n", docsurl.URL("docs/knobs.md"))
 		for _, l := range knobLines(knobs, mainTFKnobs, set, "  ") {

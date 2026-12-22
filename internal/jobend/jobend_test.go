@@ -208,6 +208,7 @@ func TestClassify(t *testing.T) {
 		{"cancel wins over a lost runner", Input{Conclusion: "cancelled", HadRunner: true, RunnerLost: true}, Cancelled},
 		{"cancel wins over oom", Input{Conclusion: "cancelled", HadRunner: true, Guest: Guest{OOMKills: 1}}, Cancelled},
 		{"cancel on a fail runner", Input{Conclusion: "cancelled", HadRunner: true, FailRunner: true}, JobFault},
+		{"fail runner after a boot refusal", Input{Conclusion: "failure", HadRunner: true, FailRunner: true, BootFailure: true}, BootFailure},
 		{"max hours", Input{Conclusion: "failure", HadRunner: true, MaxHours: true, RunnerLost: true}, MaxHours},
 		{"runner lost", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true}, RunnerLost},
 		{"oom", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 2, ENOSPC: 1}}, OOMKill},

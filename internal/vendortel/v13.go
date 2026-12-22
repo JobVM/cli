@@ -3,7 +3,7 @@
 
 package vendortel
 
-// Schema v1.3 (step 1 of docs/design/capacity-signal.md): the VM launches
+// Schema v1.3 (step 1 of the design notes): the VM launches
 // per machine family and vCPU size (family_sizes), and the capacity
 // outcomes per region, machine family and spot or on-demand (capacity).
 // The server must accept these optional fields first (jobvm-licensing
@@ -379,7 +379,7 @@ func buildV13(p *Payload, in Input) {
 }
 
 // validateV13 checks the v1.3 fields with the rules that the server must
-// have (docs/design/capacity-signal.md, "What the server must accept").
+// have (the design notes).
 func (p Payload) validateV13() []error {
 	var errs []error
 	cells := 0

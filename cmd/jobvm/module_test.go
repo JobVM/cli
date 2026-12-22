@@ -13,7 +13,7 @@ import (
 
 // TestModuleSelfContained fails when the Terraform module reads a file
 // outside its folder, or when its dashboard set is empty. The module
-// moves to its own repository (docs/distribution.md). There a path such as
+// moves to its own repository (the release process notes). There a path such as
 // "${path.module}/../dashboards" does not exist, and fileset() on a
 // missing folder returns an empty set with no error: the install then
 // gets no dashboard and nobody sees it.

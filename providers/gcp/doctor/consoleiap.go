@@ -4,7 +4,7 @@
 package doctor
 
 // gcp.console-iap: the IAP console service of Terraform console_iap_members
-// (docs/design/doctor.md, "Access with IAP"). Only an install with
+// (the design notes). Only an install with
 // JOBVM_CONSOLE_IAP_URL on the controller has this check. All calls are
 // read-only, and the result has no secret value.
 //
