@@ -45,6 +45,15 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &he) && he.Code == http.StatusNotFound
 }
 
+// IsNoLocation tells if err names a region that does not exist. Google
+// answers "is not a valid location" (Cloud Tasks), or a 403 "Permission
+// denied on 'locations/REGION' (or it may not exist)".
+func IsNoLocation(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && (strings.Contains(he.Msg, "not a valid location") ||
+		strings.Contains(he.Msg, "'locations/") && strings.Contains(he.Msg, "may not exist"))
+}
+
 // IsDenied tells if err is an HTTP 403.
 func IsDenied(err error) bool {
 	var he *HTTPError

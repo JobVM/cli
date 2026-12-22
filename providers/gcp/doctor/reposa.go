@@ -116,7 +116,7 @@ func (c *Checker) repoServiceAccounts(ctx context.Context) provider.Result {
 		r.Details = details
 		return r
 	case len(warns) > 0:
-		r := warn(fix, "%d of %d repository service accounts lack roles or have broad roles", countAccounts(warns), len(m.Accounts()))
+		r := warn(fix, "%d of %d repository service accounts lack roles, have broad roles or are not checked", countAccounts(warns), len(m.Accounts()))
 		r.Details = details
 		return r
 	}

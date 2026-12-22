@@ -105,7 +105,7 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		enc.SetIndent("", "  ")
 		return 0, enc.Encode(s)
 	}
-	writeSpendStatus(out, s, set.PushSA != "")
+	writeSpendStatus(out, c, s, set.PushSA != "")
 	return 0, nil
 }
 
@@ -116,7 +116,7 @@ func limitText(v float64) string {
 	return fmt.Sprintf("%.2f USD", v)
 }
 
-func writeSpendStatus(out io.Writer, s spend.Status, budget bool) {
+func writeSpendStatus(out io.Writer, c common, s spend.Status, budget bool) {
 	fmt.Fprintf(out, "jobvm spend: %s\n", s.State)
 	fmt.Fprintf(out, "today %s (UTC): %.2f USD, limit %s\n", s.Totals.Date, s.Totals.DayUSD, limitText(s.Limits.DailyUSD))
 	fmt.Fprintf(out, "month %s: %.2f USD, limit %s\n", s.Totals.Month, s.Totals.MonUSD, limitText(s.Limits.MonthlyUSD))
@@ -143,7 +143,7 @@ func writeSpendStatus(out io.Writer, s spend.Status, budget bool) {
 	switch {
 	case s.Stop.Active(s.Now):
 		fmt.Fprintf(out, "budget stop: ACTIVE since %s until %s\n", s.Stop.Since.Format(time.RFC3339), s.Stop.Until.UTC().Format(time.RFC3339))
-		fmt.Fprintln(out, "  run \"jobvm spend resume\" to allow new jobs")
+		fmt.Fprintln(out, c.cmd("  run \"jobvm spend resume\" to allow new jobs"))
 	case budget:
 		fmt.Fprintf(out, "budget stop: on at %.0f%%, not active\n", 100*s.Limits.StopRatio)
 	default:
@@ -158,7 +158,7 @@ func writeSpendStatus(out io.Writer, s spend.Status, budget bool) {
 			s.Stop.ResumedBy, s.Stop.ResumedUntil.UTC().Format(time.RFC3339))
 	}
 	for _, r := range s.Reasons {
-		fmt.Fprintln(out, "- "+r)
+		fmt.Fprintln(out, c.cmd("- "+r))
 	}
 	fmt.Fprintln(out, "The estimate counts VMs that ended (list price x VM life). Running VMs count when they end.")
 }

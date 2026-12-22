@@ -68,6 +68,27 @@ func TestParseChangelog(t *testing.T) {
 	}
 }
 
+// An HTML comment is not a part of the notes. Code keeps its text.
+func TestParseChangelogComments(t *testing.T) {
+	rs := ParseChangelog("## [1.2.1] - 2026-12-23\n\n<!-- 1.2.1 starts here. -->\n\n### Upgrade notes\n\n- One.\n\n<!-- 1.2.1 ends here.\n" +
+		"## [9.9.9] - 2030-01-01\n-->\n\n- Two <!-- inside -->words.\n- The marker `<!-- keep -->` stays.\n\n```html\n<!-- code -->\n```\n")
+	if len(rs) != 1 || rs[0].Version != "1.2.1" {
+		t.Fatalf("got %+v", rs)
+	}
+	want := "- One.\n\n- Two words.\n- The marker `<!-- keep -->` stays.\n\n```html\n<!-- code -->\n```"
+	if rs[0].Notes != want {
+		t.Errorf("notes:\n%s\nwant:\n%s", rs[0].Notes, want)
+	}
+	if strings.HasPrefix(rs[0].Body, "<!--") {
+		t.Errorf("body: %q", rs[0].Body)
+	}
+	// A comment with no end hides nothing.
+	rs = ParseChangelog("## [1.2.1]\n\n- One. <!-- open\n- Two.\n")
+	if len(rs) != 1 || rs[0].Body != "- One. <!-- open\n- Two." {
+		t.Errorf("no end: %+v", rs)
+	}
+}
+
 // TestChangelogCopy checks that the embedded file is the output of
 // scripts/release-notes.sh --no-draft for CHANGELOG.md of the repository
 // root (go generate ./cmd/jobvm makes it), and that
@@ -569,9 +590,49 @@ func TestTargetImage(t *testing.T) {
 		"r/p/jobvm/controller:dev44":      "r/p/jobvm/controller:0.2.0",
 		"localhost:5000/controller":       "localhost:5000/controller:0.2.0",
 		"r/p/jobvm/controller@sha256:abc": "",
+		"r/p/jobvm/controller:0.1.0":      "r/p/jobvm/controller:0.2.0",
+		// The form of the tag stays.
+		"r/p/jobvm/controller:v0.1.0":     "r/p/jobvm/controller:v0.2.0",
+		"r/p/jobvm/controller:v0.1.0-rc1": "r/p/jobvm/controller:v0.2.0",
+		"r/p/jobvm/controller:vendor":     "r/p/jobvm/controller:0.2.0",
+		// The public image has only tags with a "v".
+		"ghcr.io/jobvm/controller:v0.1.0":                         "ghcr.io/jobvm/controller:v0.2.0",
+		"ghcr.io/jobvm/controller:0.1.0":                          "ghcr.io/jobvm/controller:v0.2.0",
+		"ghcr.io/jobvm/controller":                                "ghcr.io/jobvm/controller:v0.2.0",
+		"ghcr.io/jobvm/controller:v0.1.0@sha256:abc":              "",
+		"r-docker.pkg.dev/p/jobvm-images/jobvm/controller:v0.1.0": "r-docker.pkg.dev/p/jobvm-images/jobvm/controller:v0.2.0",
 	} {
 		if got := targetImage(in, "0.2.0"); got != want {
 			t.Errorf("targetImage(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// main.tf can pin the public image with a controller_image line. The new
+// tag has a "v", as each public tag, and there is nothing to copy.
+func TestUpgradePublicImageLine(t *testing.T) {
+	setVersion(t, "0.2.0")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tf")
+	main := "module \"jobvm\" {\n  source = \"git::https://github.com/jobvm/terraform-google-jobvm.git?ref=v0.1.0\"\n  controller_image = \"ghcr.io/jobvm/controller:v0.1.0\"\n  jobvm_version = \"0.1.0\"\n}\n"
+	if err := os.WriteFile(path, []byte(main), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, srv := upgradeFake(t, "0.1.0", "0.1.0", "0.2.0")
+	const svc = "https://run.googleapis.com/v2/projects/p1/locations/us-central1/services/jobvm-controller"
+	f.get[svc].(map[string]any)["template"].(map[string]any)["containers"].([]any)[0].(map[string]any)["image"] = "ghcr.io/jobvm/controller:v0.1.0"
+	o := upOpts("0.2.0")
+	o.Dir, o.DryRun = dir, false
+	var out bytes.Buffer
+	if code, err := runUpgrade(context.Background(), f, srv.Client(), o, &out); err != nil || code != 0 {
+		t.Fatalf("exit %d %v\n%s", code, err, out.String())
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `controller_image = "ghcr.io/jobvm/controller:v0.2.0"`) {
+		t.Errorf("main.tf:\n%s", b)
+	}
+	for _, no := range []string{"crane copy", "docker build", "controller:0.2.0"} {
+		if strings.Contains(out.String(), no) {
+			t.Errorf("%q in:\n%s", no, out.String())
 		}
 	}
 }
@@ -800,5 +861,20 @@ func TestUpgradeInvalidTargetImageBlocks(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "main.tf")); string(b) != main {
 		t.Errorf("main.tf changed:\n%s", b)
+	}
+}
+
+// A comment with no end must not hide the next release with its breaking
+// changes, and each code block mark of Markdown keeps its text.
+func TestStripCommentsLimits(t *testing.T) {
+	open := "## [1.3.0] - 2026-02-01\n- a <!-- open\n## [1.2.0] - 2026-01-01\n- **Breaking:** z"
+	for in, want := range map[string]string{
+		open + " <!-- c -->\nend":                open + " \nend",
+		"~~~\n<!-- k -->\n~~~\n<!-- c -->x":      "~~~\n<!-- k -->\n~~~\nx",
+		"````\n```\n<!-- k -->\n````\n<!--c-->x": "````\n```\n<!-- k -->\n````\nx",
+	} {
+		if got := stripComments(in); got != want {
+			t.Errorf("%q:\ngot  %q\nwant %q", in, got, want)
+		}
 	}
 }

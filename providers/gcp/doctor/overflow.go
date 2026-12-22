@@ -139,7 +139,9 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 		// Egress: Cloud NAT is regional. self_nat: gcp.egress and
 		// gcp.egress-nat check the routes and the NAT VMs of each region.
 		if c.egressMode() == "nat" && s.Name != "" {
-			switch n := c.regionNAT(ctx, name, s); {
+			switch n, err := c.regionNAT(ctx, name, s); {
+			case err != nil:
+				worse(name, provider.Warn, "Cloud NAT not checked: "+core.Trunc(err.Error(), 100))
 			case n == nil:
 				worse(name, provider.Fail, "no Cloud NAT covers "+s.Name+": the VMs cannot reach GitHub")
 			default:
@@ -186,8 +188,8 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 }
 
 // regionNAT returns the Cloud NAT gateway in the region that covers the
-// subnet, or nil.
-func (c *Checker) regionNAT(ctx context.Context, region string, s subnet) *nat {
+// subnet, or nil. An error tells that it cannot read the routers.
+func (c *Checker) regionNAT(ctx context.Context, region string, s subnet) (*nat, error) {
 	var routers struct {
 		Items []struct {
 			Network string `json:"network"`
@@ -199,7 +201,7 @@ func (c *Checker) regionNAT(ctx context.Context, region string, s subnet) *nat {
 		proj = c.F.Project
 	}
 	if err := c.API.Get(ctx, fmt.Sprintf("%sprojects/%s/regions/%s/routers", computeAPI, proj, region), &routers); err != nil {
-		return nil
+		return nil, err
 	}
 	for _, rt := range routers.Items {
 		if !sameLink(rt.Network, s.Network) {
@@ -207,14 +209,14 @@ func (c *Checker) regionNAT(ctx context.Context, region string, s subnet) *nat {
 		}
 		for _, n := range rt.Nats {
 			if strings.HasPrefix(n.SourceSubnetworkIPRangesToNat, "ALL_SUBNETWORKS") {
-				return &n
+				return &n, nil
 			}
 			for _, sn := range n.Subnetworks {
 				if sameLink(sn.Name, s.SelfLink) || lastPart(sn.Name) == s.Name {
-					return &n
+					return &n, nil
 				}
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }

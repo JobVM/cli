@@ -32,9 +32,28 @@ func TestGitLabProtectedCheck(t *testing.T) {
 	if r := glRun(t, glChecks(t, fake, gl), "gitlab.protected"); r.Status != provider.Pass {
 		t.Errorf("protected: %+v", r)
 	}
-	gl.Unprotected = true
-	if r := glRun(t, glChecks(t, fake, gl), "gitlab.protected"); r.Status != provider.Warn || !strings.Contains(r.Fix, "ci_allow_fork_pipelines_to_run_in_parent_project") {
-		t.Errorf("unprotected: %+v", r)
+	const field = "ci_allow_fork_pipelines_to_run_in_parent_project"
+	gl.Unprotected, gl.Token = true, glToken("glpat-doctor-secret")
+	fake.Token = "glpat-doctor-secret"
+	fake.Projects["acme/web"] = 380
+	for _, c := range []struct {
+		name   string
+		fields map[string]any
+		groups []string
+		want   provider.Status
+	}{
+		{"fork pipelines allowed", map[string]any{field: true}, nil, provider.Fail},
+		{"setting not visible", nil, nil, provider.Fail},
+		{"fork pipelines off", map[string]any{field: false}, nil, provider.Warn},
+		{"merged results pipelines on", map[string]any{field: false, "merge_pipelines_enabled": true}, nil, provider.Fail},
+		{"a group", map[string]any{field: false}, []string{"tools"}, provider.Fail},
+	} {
+		gl.Groups = c.groups
+		fake.ProjectFields = map[int64]map[string]any{380: c.fields}
+		r := glRun(t, glChecks(t, fake, gl), "gitlab.protected")
+		if r.Status != c.want || (r.Status == provider.Fail && !strings.Contains(r.Fix, field)) {
+			t.Errorf("%s: %+v", c.name, r)
+		}
 	}
 }
 

@@ -1,0 +1,15 @@
+These JSON files are the example payloads of the GitLab documentation.
+They are test data. No JobVM binary or image contains them.
+
+Source: https://gitlab.com/gitlab-org/gitlab, tag v19.7.0-ee, folder doc/.
+License of the source folder: CC BY-SA 4.0, (c) GitLab Inc.
+https://creativecommons.org/licenses/by-sa/4.0/
+Change: only the JSON indentation.
+
+job_hook.json            doc/user/project/integrations/webhook_events.md, "Job events"
+job.json                 doc/api/jobs.md, "Retrieve a job by job ID"
+job_retry.json           doc/api/jobs.md, "Retry a job"
+runner.json              doc/api/runners.md, "Retrieve runner's details"
+group_runners.json       doc/api/runners.md, "List all of a group's runners"
+runner_reset.json        doc/api/runners.md, "Reset runner's authentication token by using the runner ID"
+user_runner_create.json  doc/api/users.md, "Create a runner linked to a user"

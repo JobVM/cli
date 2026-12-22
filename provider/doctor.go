@@ -71,6 +71,14 @@ type Install struct {
 	// GitLab is the GitLab intake of the install (preview, docs/gitlab.md).
 	// Nil: GitLab is off.
 	GitLab *GitLabInstall
+	// Labels are the label settings of the controller. Nil: not known.
+	Labels *LabelSettings
+}
+
+// LabelSettings are the settings that tell which labels are JobVM labels.
+type LabelSettings struct {
+	RunsOn string // JOBVM_RUNSON_LABELS, a bool
+	Plain  string // JOBVM_PLAIN_LABELS, a JSON object
 }
 
 // GitLabInstall is the GitLab setting of an install (JOBVM_GITLAB).

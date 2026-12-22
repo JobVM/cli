@@ -99,3 +99,38 @@ func TestStatusQueuedJobsEnv(t *testing.T) {
 		t.Errorf("env staging:\n%s", s)
 	}
 }
+
+// The name of a queued job is text of the author of a workflow, also of a
+// pull request from a fork. It must not send escape codes to the terminal.
+func TestStatusHostileJobName(t *testing.T) {
+	created := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := map[string]any{"workflow_runs": []any{map[string]any{"id": 1}}}
+		if strings.HasSuffix(r.URL.Path, "/jobs") {
+			v = map[string]any{"jobs": []any{map[string]any{"id": 11, "name": "\x1b[2J\x1b]0;x\x07build\u202e", "status": "queued", "labels": []string{"jobvm"}, "created_at": created}}}
+		} else if r.URL.Query().Get("status") == "in_progress" {
+			v = map[string]any{"workflow_runs": []any{}}
+		}
+		_ = json.NewEncoder(w).Encode(v)
+	}))
+	t.Cleanup(srv.Close)
+	f := newFakeAPI()
+	f.get["https://compute.googleapis.com/compute/v1/projects/acme-ci-123/aggregated/instances"] = map[string]any{"items": map[string]any{}}
+	f.get["https://run.googleapis.com/v2/projects/acme-ci-123/locations/us-central1/services/ci-controller"] = map[string]any{
+		"name": "projects/acme-ci-123/locations/us-central1/services/ci-controller", "template": map[string]any{"containers": []any{map[string]any{"image": "img"}}}}
+	var out bytes.Buffer
+	c := common{provider: "gcp", project: "acme-ci-123", region: "us-central1", name: "ci", repos: multi{"acme/a"}}
+	if err := printStatus(context.Background(), f, &core.GH{BaseURL: srv.URL}, "tok", c, &out, created.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "build") || strings.ContainsAny(s, "\x1b\x07\u202e") {
+		t.Errorf("escape codes: %q", s)
+	}
+}
+
+// The tables of the reports show names of workflows and jobs with dash.
+func TestDashHostileName(t *testing.T) {
+	if s := dash("a\x1b[2Jb\nc"); s != "a [2Jb c" {
+		t.Errorf("dash: %q", s)
+	}
+}

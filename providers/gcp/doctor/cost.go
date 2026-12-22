@@ -59,7 +59,7 @@ func CostFilter(q provider.CostQuery) string {
 	}
 	f := fmt.Sprintf(`resource.type="cloud_run_revision" AND resource.labels.service_name=(%q OR %q) AND jsonPayload.message=%q AND timestamp>=%q`,
 		name+"-controller", name+"-tasks", cost.LogMessage, q.Since.UTC().Format(time.RFC3339)) +
-		Origin{Token: q.EventOrigin, Since: q.EventOriginSince}.Clause()
+		q.EventOrigin
 	if q.Repo != "" {
 		// ":" is a case-insensitive "has" match; the report filters exactly.
 		f += fmt.Sprintf(` AND jsonPayload.repo:%q`, q.Repo)

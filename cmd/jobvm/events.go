@@ -16,6 +16,7 @@ import (
 
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/textcut"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
@@ -42,7 +43,11 @@ func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Orig
 		return o
 	}
 	o, err := gcpdoctor.ReadOrigin(ctx, api, c.project, c.region, c.name)
-	if err != nil {
+	switch {
+	case err != nil && o.Token != "":
+		fmt.Fprintf(os.Stderr, "Note: cannot read the earlier origin values of the log lines (needs roles/run.viewer). "+
+			"The report does not check who wrote the lines from before %s: %v\n", o.Since.UTC().Format(time.RFC3339), err)
+	case err != nil:
 		fmt.Fprintf(os.Stderr, "Note: cannot read the Cloud Run service %s-controller in %s (needs roles/run.viewer and the --region of the install). "+
 			"The report does not check who wrote each log line: %v\n", c.name, c.region, err)
 	}
@@ -159,5 +164,5 @@ func dash(s string) string {
 	if s == "" {
 		return "-"
 	}
-	return s
+	return textcut.Printable(s) // a workflow or job name is text of a user
 }

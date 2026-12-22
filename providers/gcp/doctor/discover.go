@@ -83,7 +83,7 @@ type Facts struct {
 	TFDir                 string // the --tf folder
 	TFRemote              bool   // main.tf has a gcs backend: no local state
 	Params                map[string]string
-	origin                Origin // Origin()
+	origin                *originCache // Origin(); nil: no value
 }
 
 // Get returns an env value or the default.
@@ -92,6 +92,15 @@ func (f *Facts) Get(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// Labels returns the label settings of the controller. Nil: the service is
+// not known.
+func (f *Facts) Labels() *provider.LabelSettings {
+	if f.Service == nil {
+		return nil
+	}
+	return &provider.LabelSettings{RunsOn: f.Get("JOBVM_RUNSON_LABELS", "false"), Plain: f.Get("JOBVM_PLAIN_LABELS", "")}
 }
 
 // List returns a comma-separated env value as a list.
@@ -201,7 +210,7 @@ func Discover(ctx context.Context, api API, o provider.DoctorOptions) *Facts {
 					f.Env[e.Name] = e.Value
 				}
 			}
-			f.origin = newOrigin(f.Get(OriginEnv, ""), f.Get(OriginSinceEnv, ""))
+			f.origin = &originCache{o: newOrigin(f.Get(OriginEnv, ""), f.Get(OriginSinceEnv, ""))}
 			delete(f.Env, OriginEnv) // only Origin() has it
 		}
 	}

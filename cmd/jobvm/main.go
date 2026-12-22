@@ -54,13 +54,16 @@ import (
 	"os/signal"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/clicmd"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/events"
 	scrubpkg "github.com/jobvm/cli/internal/scrub"
+	"github.com/jobvm/cli/internal/textcut"
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/internal/vmnames"
 	"github.com/jobvm/cli/provider"
@@ -126,7 +129,7 @@ func main() {
 	defer stop()
 	code, err := run(ctx, os.Args[1:], os.Stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "jobvm:", err)
+		fmt.Fprintln(termWriter{os.Stderr}, "jobvm:", err)
 		if code == 0 {
 			code = 2
 		}
@@ -137,7 +140,7 @@ func main() {
 // run runs one command. A -h or --help flag gives exit code 0 for each
 // command: the flag set writes the help, and it is not an error.
 func run(ctx context.Context, args []string, out io.Writer) (int, error) {
-	code, err := dispatch(ctx, args, out)
+	code, err := dispatch(ctx, args, termWriter{out})
 	if errors.Is(err, flag.ErrHelp) {
 		return 0, nil
 	}
@@ -238,6 +241,26 @@ func versionString() string {
 type common struct {
 	provider, project, region, name string
 	repos                           multi
+	fs                              *flag.FlagSet // tells which flags the user gave; nil in some tests
+}
+
+// cmd puts the flags of the install into the jobvm commands of a text
+// (internal/clicmd): --project always, and --region and --name when they
+// are not the default or when the user gave them.
+func (c common) cmd(s string) string { return c.install().Text(s) }
+
+func (c common) install() clicmd.Install {
+	if c.provider != "" && c.provider != "gcp" {
+		return clicmd.Install{} // no project: the texts stay as they are
+	}
+	i := clicmd.Install{Project: c.project, Region: c.region, Name: c.name}
+	if c.fs != nil {
+		c.fs.Visit(func(f *flag.Flag) {
+			i.RegionGiven = i.RegionGiven || f.Name == "region"
+			i.NameGiven = i.NameGiven || f.Name == "name"
+		})
+	}
+	return i
 }
 
 type multi []string
@@ -256,6 +279,7 @@ func (m *multi) Set(v string) error {
 }
 
 func (c *common) bind(fs *flag.FlagSet) {
+	c.fs = fs
 	fs.StringVar(&c.provider, "provider", "gcp", "provider: "+strings.Join(provider.DoctorNames(), ", "))
 	fs.StringVar(&c.project, "project", firstEnv("JOBVM_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT"), "cloud project")
 	fs.StringVar(&c.region, "region", firstEnv("JOBVM_REGION"), "region (default us-central1)")
@@ -427,6 +451,7 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			return 2, err
 		}
 		install = inst
+		useInstallLabels(install.Labels)
 		if *noSecrets {
 			install.GitHubCredential = nil
 			if install.GitLab != nil {
@@ -445,6 +470,15 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		cliToken = githubTokenFor(ctx, h, tfDir)
 		gh := &core.GitHubChecks{GH: cliGitHub, CLIToken: cliToken, Env: *planEnv,
 			Install: install, Repos: c.repos, Jobs: *jobs}
+		if c.provider == "gcp" {
+			gh.JobWhys = func(ctx context.Context, since time.Time, ids []int64) (map[int64]events.Why, error) {
+				api, err := gcpAPI(ctx, c)
+				if err != nil {
+					return nil, err
+				}
+				return gcpdoctor.JobWhys(ctx, api, readOrigin(ctx, api, c), c.project, c.name, since, ids)
+			}
+		}
 		if !h.IsDotcom() {
 			gh.CLIHost = h.Name()
 		}
@@ -481,9 +515,10 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if c.provider == "gcp" {
 		q := core.ShellQuote
 		flags = "--project " + q(c.project) + " --region " + q(c.region)
-		if c.name != "jobvm" {
+		if i := c.install(); c.name != "jobvm" || i.NameGiven {
 			flags += " --name " + q(c.name)
 		}
+		reports = c.install().Reports(reports)
 	} else if c.provider == "aws" {
 		var parts []string
 		if c.project != "" {
@@ -600,6 +635,11 @@ func status(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func printStatus(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string, c common, out io.Writer, now time.Time) error {
+	facts := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
+	if noInstall(facts) {
+		return noService(facts, c) // a wrong --region or --name, not an install with 0 VMs
+	}
+	useInstallLabels(facts.Labels())
 	all, err := gcpdoctor.ListRunners(ctx, api, c.project, c.region)
 	if err != nil {
 		return fmt.Errorf("list VMs: %w", err)
@@ -628,7 +668,6 @@ func printStatus(ctx context.Context, api gcpdoctor.API, gh *core.GH, token stri
 	}
 	// The queue names have a random suffix and one queue for each shard:
 	// read them from the controller (JOBVM_TASKS_QUEUE).
-	facts := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
 	queues := facts.Queues()
 	var tasks []gcpdoctor.Task
 	var terr error
@@ -680,8 +719,8 @@ func printStatus(ctx context.Context, api gcpdoctor.API, gh *core.GH, token stri
 			if j.Status != "queued" || !core.JobOfEnv(j, env) {
 				continue
 			}
-			fmt.Fprintf(out, "  %d %s, %s\n", j.ID, core.Trunc(j.Name, 30), core.Short(now.Sub(j.CreatedAt)))
-			fmt.Fprintf(out, "    %s\n", strings.Join(j.Labels, " "))
+			fmt.Fprintf(out, "  %d %s, %s\n", j.ID, core.Trunc(textcut.Printable(j.Name), 30), core.Short(now.Sub(j.CreatedAt)))
+			fmt.Fprintf(out, "    %s\n", textcut.Printable(strings.Join(j.Labels, " ")))
 		}
 	}
 	return nil
@@ -724,7 +763,7 @@ func logs(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return printLogs(ctx, api, c, pos[0], *all, *since, out, time.Now())
+	return printLogsWhy(ctx, api, c, pos[0], *all, *since, out, time.Now(), githubJob)
 }
 
 // vmName turns a job ID into the VM name of the install (vmnames.Names).
@@ -763,69 +802,156 @@ func agentLines(text string, all bool) []string {
 }
 
 func printLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time) error {
+	return printLogsWhy(ctx, api, c, arg, all, since, out, now, nil)
+}
+
+// printLogsWhy prints the lines of a job or a VM, and the reason and the
+// next step of a job that waits (logswhy.go). readJob reads a job from
+// GitHub (nil: no read).
+func printLogsWhy(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time, readJob jobReader) error {
+	url, runID := "", ""
 	if strings.HasPrefix(arg, "http") {
 		// The address of the job page on GitHub, as with --full.
 		t, err := parseTarget(c.name, arg)
 		if err != nil {
 			return err
 		}
-		arg = t.JobID
+		url, arg, runID = arg, t.JobID, t.RunID
 	}
 	name, jobID := vmName(c.name, arg)
 	zone, err := gcpdoctor.FindVM(ctx, api, c.project, c.region, name)
 	if err != nil {
 		return err
 	}
-	if zone != "" {
-		text, err := gcpdoctor.SerialOutput(ctx, api, c.project, zone, name)
+	ts := now.Add(-since).UTC().Format(time.RFC3339)
+	// Only the lines of this install: another install in the project can
+	// have lines of the same job, and its reason is not the reason here.
+	// The events have job_id (a cache.op event of the job can name the VM
+	// of another job after a swap).
+	jobFilter := fmt.Sprintf(`resource.type="cloud_run_revision" AND (jsonPayload.name=%q OR jsonPayload.job=%s%s%s) AND timestamp>=%q`,
+		name, quoteNum(jobID), jobIDClause(jobID), scaleSetClause(runID), ts)
+	services := gcpdoctor.ServiceClause(c.name)
+	readLines := func() ([]gcpdoctor.LogEntry, error) {
+		return gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND "+services, 200)
+	}
+	// After a swap, the VM with the name of this job runs another job. Then
+	// its console and its log are not of this job.
+	swapped := false
+	if arg == jobID {
+		r, ok, err := gcpdoctor.StartedOn(ctx, api, readOrigin(ctx, api, c), c.project, c.name, now.Add(-since), name)
 		if err != nil {
-			return fmt.Errorf("serial console of %s: %w", name, err)
+			fmt.Fprintf(out, "cannot read which job the VM %s runs: %s\n", name, core.Trunc(textcut.Printable(err.Error()), 200))
 		}
-		lines := agentLines(text, all)
-		fmt.Fprintf(out, "%s (%s), serial console, %d lines\n", name, zone, len(lines))
-		for _, l := range lines {
-			fmt.Fprintln(out, l)
+		if swapped = ok && r.JobID != "" && r.JobID != jobID; swapped {
+			fmt.Fprintf(out, "%s ran the job %s, not the job %s (GitHub gives a free runner to any job with the same labels). To see its log: %s\n",
+				name, textcut.Printable(r.JobID), jobID, c.logsCommand(name))
+		}
+	}
+	if zone != "" && !swapped {
+		text, err := gcpdoctor.SerialOutput(ctx, api, c.project, zone, name)
+		switch {
+		case gcpdoctor.IsNotReady(err):
+			fmt.Fprintf(out, "%s (%s): Google Cloud still makes this VM, and it has no serial console yet. Wait 1 minute, then run the command again\n", name, zone)
+		case err != nil:
+			return fmt.Errorf("serial console of %s: %w", name, err)
+		default:
+			lines := agentLines(text, all)
+			fmt.Fprintf(out, "%s (%s), serial console, %d lines\n", name, zone, len(lines))
+			for _, l := range lines {
+				fmt.Fprintln(out, textcut.Printable(l))
+			}
+		}
+		if arg == jobID {
+			// The reason of a job that did not start yet. The console is the
+			// answer already, so an error here is only a note.
+			ces, err := readLines()
+			if err != nil {
+				fmt.Fprintf(out, "cannot read the controller lines of the job: %s\n", core.Trunc(textcut.Printable(err.Error()), 200))
+			} else if len(ces) > 0 {
+				printWhy(ctx, api, c, whyInput{arg: arg, url: url, ctl: ces, readJob: readJob}, out)
+			}
 		}
 		return nil
 	}
-	fmt.Fprintf(out, "%s is gone; reading Cloud Logging (last %s)\n", name, core.Short(since))
-	ts := now.Add(-since).UTC().Format(time.RFC3339)
-	vmFilter := fmt.Sprintf(`resource.type="gce_instance" AND labels.instance_name=%q AND timestamp>=%q`, name, ts)
-	es, err := gcpdoctor.ReadLogs(ctx, api, c.project, vmFilter, 2000)
-	if err != nil {
-		return err
-	}
 	var lines []string
-	for i := len(es) - 1; i >= 0; i-- {
-		t := es[i].Text()
-		if all || strings.Contains(t, "jobvm-agent") || strings.Contains(es[i].LogName, "startupscript") {
-			lines = append(lines, agentLines(t, all)...)
+	if !swapped {
+		// JobVM makes no VM for a job that it refuses or holds: "gone" is
+		// false for such a job.
+		fmt.Fprintf(out, "%s: no VM with this name now (deleted, or never made); reading Cloud Logging (last %s)\n", name, core.Short(since))
+		vmFilter := fmt.Sprintf(`resource.type="gce_instance" AND labels.instance_name=%q AND timestamp>=%q`, name, ts)
+		es, err := gcpdoctor.ReadLogs(ctx, api, c.project, vmFilter, 2000)
+		if err != nil {
+			return err
+		}
+		for i := len(es) - 1; i >= 0; i-- {
+			t := es[i].Text()
+			if all || strings.Contains(t, "jobvm-agent") || strings.Contains(es[i].LogName, "startupscript") {
+				lines = append(lines, agentLines(t, all)...)
+			}
+		}
+		fmt.Fprintf(out, "VM log lines: %d\n", len(lines))
+		for _, l := range lines {
+			fmt.Fprintln(out, textcut.Printable(l))
 		}
 	}
-	fmt.Fprintf(out, "VM log lines: %d\n", len(lines))
-	for _, l := range lines {
-		fmt.Fprintln(out, l)
-	}
-	// Any install in the project: the VM name is unique per job. The
-	// events have job_id (a cache.op event of the job can name the VM of
-	// another job after a swap).
-	ctlFilter := fmt.Sprintf(`resource.type="cloud_run_revision" AND (jsonPayload.name=%q OR jsonPayload.job=%s%s) AND timestamp>=%q`,
-		name, quoteNum(jobID), jobIDClause(jobID), ts)
-	ces, err := gcpdoctor.ReadLogs(ctx, api, c.project, ctlFilter, 200)
+	ces, err := readLines()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "controller lines: %d\n", len(ces))
 	for i := len(ces) - 1; i >= 0; i-- {
 		e := ces[i]
-		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(lineText(e), 240))
+		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(textcut.Printable(lineText(e)), 240))
 	}
-	if len(lines)+len(ces) == 0 {
-		fmt.Fprintf(out, docsurl.Links("no line of %s: JobVM did not get this job, or the job is older than --since. Check the job ID (the number after /job/ in the address of the job page), --project and --name. "+
-			"Then see if GitHub sends the jobs to JobVM: jobvm doctor --project %s --region %s --name %s --stage github --repo OWNER/REPO. See docs/troubleshooting.md\n"),
-			arg, core.ShellQuote(c.project), core.ShellQuote(c.region), core.ShellQuote(c.name))
+	if len(ces) == 0 {
+		// Only a hint: after an error, the reason below still comes.
+		others, err := gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND NOT "+services, 50)
+		if err != nil {
+			fmt.Fprintf(out, "cannot look for lines of another install: %s\n", core.Trunc(textcut.Printable(err.Error()), 200))
+		}
+		if s := serviceNames(others); s != "" {
+			fmt.Fprintf(out, "another install of the project has lines of this job (%s): use its --name and --region to see them\n", s)
+		}
 	}
+	if arg == jobID {
+		if vm := startedRunner(ces, jobID); vm != "" && vm != name {
+			fmt.Fprintf(out, "the job %s started on %s. To see its log: %s\n", jobID, vm, c.logsCommand(vm))
+		}
+	}
+	printWhy(ctx, api, c, whyInput{arg: arg, url: url, vmLines: len(lines), ctl: ces, readJob: readJob}, out)
 	return nil
+}
+
+// logsCommand is the command that reads the log of a VM of this install.
+func (c common) logsCommand(vm string) string {
+	return strings.TrimSpace("jobvm logs " + vm + " " + c.install().Flags())
+}
+
+// startedRunner is the runner of the newest runner.started event of the
+// job, or "".
+func startedRunner(es []gcpdoctor.LogEntry, jobID string) string {
+	for _, e := range es {
+		if r, ok := events.FromFields(e.Timestamp, e.JSONPayload); ok && r.Event == string(events.RunnerStarted) && r.JobID == jobID && runnerRE.MatchString(r.Runner) {
+			return r.Runner
+		}
+	}
+	return ""
+}
+
+// runnerRE is a name that can be a VM name. The name goes in a command
+// that the user can run.
+var runnerRE = regexp.MustCompile(`^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// serviceNames lists the Cloud Run services of the lines.
+func serviceNames(es []gcpdoctor.LogEntry) string {
+	var out []string
+	for _, e := range es {
+		if s := e.Resource.Labels.ServiceName; s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return textcut.Printable(strings.Join(out, ", "))
 }
 
 // lineText is the message of a controller line, with the reason of a

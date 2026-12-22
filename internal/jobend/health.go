@@ -109,6 +109,12 @@ type Health struct {
 	Steps    []HealthStep  `json:"steps,omitempty"`
 	Groups   []HealthGroup `json:"groups,omitempty"`
 	StepsCut bool          `json:"steps_cut,omitempty"`
+	// StepsDropped is the count of the lost steps, and SamplesDropped the
+	// count of the steps that lost their sample values (n, psi, stall_ms,
+	// disk) to the size limit. A plugin of 1.2.0 or older sends no count:
+	// then StepsCut with 0 means "some steps, count not known".
+	StepsDropped   int `json:"steps_dropped,omitempty"`
+	SamplesDropped int `json:"samples_dropped,omitempty"`
 	// The job facts (facts.go): the run context, the tools and the
 	// processes with the most CPU time.
 	Run   *HealthRun   `json:"run,omitempty"`
@@ -182,9 +188,14 @@ func ParseHealth(s string, validGroup func(string) bool) (Health, bool) {
 		return Health{}, false
 	}
 	h.Job.clean()
+	h.StepsDropped = max(0, min(h.StepsDropped, maxFact))
 	steps := h.Steps[:0]
 	for _, st := range h.Steps {
-		if len(steps) >= maxHealthSteps || !validStepID(st.Step) {
+		if !validStepID(st.Step) {
+			continue
+		}
+		if len(steps) >= maxHealthSteps {
+			h.StepsDropped++
 			continue
 		}
 		// Name comes only from the opt-in jobvm/stepnames attribute (ApplyStepNames).
@@ -194,6 +205,8 @@ func ParseHealth(s string, validGroup func(string) bool) (Health, bool) {
 		steps = append(steps, st)
 	}
 	h.Steps = steps
+	h.SamplesDropped = max(0, min(h.SamplesDropped, len(h.Steps)))
+	h.StepsCut = h.StepsCut || h.StepsDropped > 0
 	groups := h.Groups[:0]
 	for _, g := range h.Groups {
 		if validGroup == nil || !validGroup(g.Host) || slices.ContainsFunc(groups, func(x HealthGroup) bool { return x.Host == g.Host }) {

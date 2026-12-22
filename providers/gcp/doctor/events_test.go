@@ -13,10 +13,13 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/provider"
 )
 
 // pagedLogs serves n log lines of job.timeline in pages of the asked
-// size, and records the page sizes and filters.
+// size, and records the page sizes and filters. As Cloud Logging does,
+// each page after the first one starts with the last line of the page
+// before. All lines have the same time.
 type pagedLogs struct {
 	n       int
 	sizes   []int
@@ -36,12 +39,12 @@ func (p *pagedLogs) Post(_ context.Context, url string, in, out any) error {
 	}
 	var es []map[string]any
 	for i := from; i < min(from+size, p.n); i++ {
-		es = append(es, map[string]any{"timestamp": ts(0), "jsonPayload": map[string]any{"jobvm_event": 1, "event": "job.timeline",
+		es = append(es, map[string]any{"timestamp": ts(0), "logName": "l", "insertId": fmt.Sprint("i", i), "jsonPayload": map[string]any{"jobvm_event": 1, "event": "job.timeline",
 			"job_id": fmt.Sprint(i), "details": map[string]any{"phases_ms": map[string]any{"job": 1000}}}})
 	}
 	ans := map[string]any{"entries": es}
 	if from+size < p.n {
-		ans["nextPageToken"] = fmt.Sprint(from + size)
+		ans["nextPageToken"] = fmt.Sprint(from + size - 1)
 	}
 	b, _ := json.Marshal(ans)
 	return json.Unmarshal(b, out)
@@ -57,7 +60,13 @@ func TestReadEventsEach(t *testing.T) {
 	if err != nil || len(ids) != 1100 || ids[0] != "0" || ids[1099] != "1099" {
 		t.Fatalf("read %d lines: %v", len(ids), err)
 	}
-	if fmt.Sprint(p.sizes) != "[500 500 100]" {
+	for i, id := range ids {
+		if id != fmt.Sprint(i) {
+			t.Fatalf("line %d is %s: a line counts two times or is lost", i, id)
+		}
+	}
+	// A later page asks for one line more: its first line is a repeat.
+	if fmt.Sprint(p.sizes) != "[500 501 101]" {
 		t.Errorf("page sizes %v", p.sizes)
 	}
 	// An error of fn stops the read.
@@ -72,6 +81,40 @@ func TestReadEventsEach(t *testing.T) {
 	es, err := ReadLogs(context.Background(), p, proj, "f", 5000)
 	if err != nil || len(es) != 1200 || fmt.Sprint(p.sizes) != "[1000 1000]" {
 		t.Errorf("ReadLogs: %d %v %v", len(es), err, p.sizes)
+	}
+}
+
+// TestReadLogsRepeat: Cloud Logging gives the last line of a page again
+// as the first line of the next page. The line counts one time, also with
+// small pages and at the limit. Lines with the same content and different
+// insert IDs are different lines.
+func TestReadLogsRepeat(t *testing.T) {
+	for _, c := range []struct{ n, limit, page, want int }{
+		{10, 100, 3, 10}, {10, 100, 2, 10}, {4, 100, 1, 4}, {10, 7, 3, 7}, {10, 1, 3, 1}, {10, 4, 3, 4}, {10, 10, 5, 10},
+	} {
+		p := &pagedLogs{n: c.n}
+		got := 0
+		err := ReadLogsEach(t.Context(), p, proj, "f", c.limit, c.page, func(es []LogEntry) error {
+			for _, e := range es {
+				if id := e.JSONPayload["job_id"]; id != fmt.Sprint(got) {
+					t.Errorf("%+v: line %d is %v", c, got, id)
+				}
+				got++
+			}
+			return nil
+		})
+		if err != nil || got != c.want {
+			t.Errorf("%+v: %d lines, %v", c, got, err)
+		}
+	}
+}
+
+// TestCostLinesRepeat: the cost total has each line one time.
+func TestCostLinesRepeat(t *testing.T) {
+	p := &pagedLogs{n: 2500}
+	es, err := ReadLogs(t.Context(), p, proj, CostFilter(provider.CostQuery{Name: "jobvm", Since: now}), MaxCostLines)
+	if err != nil || len(es) != 2500 {
+		t.Errorf("%d cost lines, want 2500: %v", len(es), err)
 	}
 }
 

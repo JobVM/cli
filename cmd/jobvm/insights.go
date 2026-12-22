@@ -188,6 +188,9 @@ func runInsightsViews(ctx context.Context, c common, ds string, d time.Duration,
 		}
 		return 1, err
 	}
+	for i := range rep.Items {
+		rep.Items[i].Action = c.cmd(rep.Items[i].Action)
+	}
 	if asJSON {
 		return 0, insights.WriteJSON(out, rep)
 	}

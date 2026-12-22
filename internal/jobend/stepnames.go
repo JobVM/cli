@@ -5,8 +5,10 @@ package jobend
 
 // The step ID to step name map from the runner worker diagnostic log:
 // the guest attribute jobvm/stepnames (startup.sh, block "jobvm step
-// names"; opt-in via Terraform insights_step_names). The controller
-// writes it to job.timeline (details.step_names) and populates
+// names"; opt-in via Terraform insights_step_names). An ID can have the
+// suffix "#N" of the eBPF plugin (for example a post step, which has the
+// ID of its main step); an older agent sends no such ID. The controller
+// writes it to job.timeline (details.step_name_list) and populates
 // HealthStep.Name in details.health only when the VM had the opt-in
 // metadata jobvm-step-names=true.
 //
@@ -26,8 +28,26 @@ import (
 // AttrStepNames is the guest attribute of the step name map.
 const AttrStepNames = "jobvm/stepnames"
 
-// DetailStepNames is the details key of job.timeline with the step map.
-const DetailStepNames = "step_names"
+// DetailStepNameList is the details key of job.timeline with the step
+// names (StepNameList). Up to 1.2.0, the event had an object with the step
+// IDs as keys (step_names). Each key of an object is a column in the table
+// of the BigQuery sink, and a workflow chooses the step IDs.
+const DetailStepNameList = "step_name_list"
+
+// StepName is one step of StepNameList.
+type StepName struct {
+	Step string `json:"step"`
+	Name string `json:"name"`
+}
+
+// StepNameList returns the names of ParseStepNames, sorted by step ID.
+func StepNameList(names map[string]string) []StepName {
+	out := make([]StepName, 0, len(names))
+	for _, k := range slices.Sorted(maps.Keys(names)) {
+		out = append(out, StepName{Step: k, Name: names[k]})
+	}
+	return out
+}
 
 // The limits of the step name parser.
 const (

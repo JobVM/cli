@@ -21,6 +21,8 @@ func FuzzParseHost(f *testing.F) {
 	f.Add("a.b.ghe.com")
 	f.Add("[::1]:80")
 	f.Add("host:0")
+	f.Add("0\u00a0:") // a no-break space from a web page
+	f.Add("%CE%80")   // a percent escape
 	f.Fuzz(func(t *testing.T, s string) {
 		h, err := ParseHost(s)
 		if err != nil {

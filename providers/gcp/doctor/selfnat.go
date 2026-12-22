@@ -6,6 +6,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -210,14 +211,27 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 			v.SelfTest = c.natSelfTest(ctx, v.Zone, v.Name)
 			vms = append(vms, v)
 		}
-		lbHealth := c.natLBHealth(ctx, region, prefix)
+		lbHealth, lbErr := c.natLBHealth(ctx, region, prefix)
+		if errors.Is(lbErr, errNoLBRead) {
+			// With next_hop = ecmp there is no load balancer: no SKIP.
+			r.Details = append(r.Details, region+": "+lbErr.Error())
+			lbErr = nil
+		}
+		if lbErr != nil {
+			r.Details = append(r.Details, region+": the load balancer health is not checked: "+core.Trunc(lbErr.Error(), 100))
+		}
 		zones := map[string]bool{}
-		healthy := 0
+		healthy, unread := 0, 0
 		for _, v := range vms {
 			zones[v.Zone] = true
 			ok := v.Status == "RUNNING" && strings.HasPrefix(v.SelfTest, "ok")
+			// unknown: no proof of a fault, but a read was refused.
+			unknown := v.Status == "RUNNING" && strings.HasPrefix(v.SelfTest, "unknown")
 			line := fmt.Sprintf("%s (%s): %s, egress IP %s, self test %s", v.Name, v.Zone, v.Status, v.EgressIP, v.SelfTest)
-			if lbHealth != nil {
+			if lbErr != nil {
+				unknown = unknown || ok
+				ok = false
+			} else if lbHealth != nil {
 				h := lbHealth[v.Name]
 				if h == "" {
 					// A new load balancer reports no state for some seconds.
@@ -225,9 +239,12 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 				}
 				line += ", load balancer " + h
 				ok = ok && h == "HEALTHY"
+				unknown = unknown && h == "HEALTHY"
 			}
 			if ok {
 				healthy++
+			} else if unknown {
+				unread++
 			}
 			r.Details = append(r.Details, line)
 			if v.Spot {
@@ -239,8 +256,12 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 		case len(vms) == 0:
 			worse(provider.Fail, fmt.Sprintf("%s: no NAT VM (%s-*)", region, prefix))
 			continue
-		case healthy == 0:
+		case unread > 0 && healthy+unread == len(vms):
+			worse(provider.Skip, fmt.Sprintf("%s: %d of %d NAT VMs healthy, %d not checked: no permission to read the self test or the load balancer health", region, healthy, len(vms), unread))
+		case healthy == 0 && unread == 0:
 			worse(provider.Fail, fmt.Sprintf("%s: no healthy NAT VM of %d: the runner VMs have no egress", region, len(vms)))
+		case unread > 0:
+			worse(provider.Warn, fmt.Sprintf("%s: %d of %d NAT VMs not healthy, %d not checked: no permission to read the self test or the load balancer health", region, len(vms)-healthy-unread, len(vms), unread))
 		case healthy < len(vms):
 			worse(provider.Warn, fmt.Sprintf("%s: %d of %d NAT VMs healthy: egress works, but without a spare", region, healthy, len(vms)))
 		default:
@@ -257,6 +278,8 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 	case provider.Fail:
 		r.Reason = bad[0]
 		r.Fix = "gcloud compute instance-groups managed list-instances " + c.natPrefix(names[0]) + "-0 --zone ZONE; read the serial port of the NAT VMs"
+	case provider.Skip:
+		r.Reason = strings.Join(bad, "; ")
 	default:
 		r.Reason = strings.Join(bad, "; ")
 		r.Fix = "wait for autohealing (up to 5 min), or read the serial port of the NAT VM; set the NAT VMs to standard VMs in 2 zones (self_nat_zones)"
@@ -264,9 +287,13 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 	return r
 }
 
+// errNoLBRead tells that the account cannot see if a load balancer exists.
+var errNoLBRead = errors.New("the load balancer is not checked: no permission to read the backend service")
+
 // natLBHealth returns the health state of each NAT VM in the load balancer
-// PREFIX (next_hop = ilb), or nil when there is no load balancer (ecmp).
-func (c *Checker) natLBHealth(ctx context.Context, region, prefix string) map[string]string {
+// PREFIX (next_hop = ilb), or nil when there is no load balancer (ecmp). An
+// error tells that a load balancer exists and its health was not read.
+func (c *Checker) natLBHealth(ctx context.Context, region, prefix string) (map[string]string, error) {
 	var bs struct {
 		Backends []struct {
 			Group string `json:"group"`
@@ -274,7 +301,10 @@ func (c *Checker) natLBHealth(ctx context.Context, region, prefix string) map[st
 	}
 	bsURL := fmt.Sprintf("%sprojects/%s/regions/%s/backendServices/%s", computeAPI, c.F.Project, region, prefix)
 	if err := c.API.Get(ctx, bsURL, &bs); err != nil {
-		return nil
+		if IsDenied(err) {
+			return nil, errNoLBRead
+		}
+		return nil, nil
 	}
 	out := map[string]string{}
 	for _, b := range bs.Backends {
@@ -285,13 +315,16 @@ func (c *Checker) natLBHealth(ctx context.Context, region, prefix string) map[st
 			} `json:"healthStatus"`
 		}
 		if err := c.API.Post(ctx, bsURL+"/getHealth", map[string]string{"group": b.Group}, &h); err != nil {
+			if IsDenied(err) {
+				return nil, err
+			}
 			continue
 		}
 		for _, x := range h.HealthStatus {
 			out[lastPart(x.Instance)] = x.HealthState
 		}
 	}
-	return out
+	return out, nil
 }
 
 // natSelfTest returns the guest attribute jobvm/nat of a NAT VM.

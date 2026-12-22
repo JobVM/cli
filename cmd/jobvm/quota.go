@@ -375,7 +375,7 @@ func sendQuotaRequests(ctx context.Context, api gcpdoctor.Patcher, reqs []gcpdoc
 		return 1, nil
 	}
 	if !q.dryRun {
-		fmt.Fprintf(out, "next: jobvm quota status --project %s\n", q.project)
+		fmt.Fprintln(out, q.cmd("next: jobvm quota status"))
 	}
 	return 0, nil
 }

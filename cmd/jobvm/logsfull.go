@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,13 +22,15 @@ import (
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	scrubpkg "github.com/jobvm/cli/internal/scrub"
+	"github.com/jobvm/cli/internal/textcut"
 	"github.com/jobvm/cli/internal/vmnames"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
 // jobvm logs --full: one diagnostic archive (tar.gz) for one job. All
-// calls are read-only. The archive never holds a secret (scrub.go).
+// calls are read-only. scrub.go keeps secrets out of the archive.
 
 const computeAPI = "https://compute.googleapis.com/compute/v1/"
 
@@ -42,6 +45,9 @@ type fullTarget struct {
 // reJobURL matches a job URL of github.com, a GHES host or a GHE.com
 // subdomain (docs/ghes.md): https://HOST/OWNER/REPO/actions/runs/RUN/job/JOB.
 var reJobURL = regexp.MustCompile(`^https://[^/]+/([^/]+/[^/]+)/actions/runs/(\d+)/jobs?/(\d+)`)
+
+// repoRE matches OWNER/NAME of a GitHub repository.
+var repoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // parseTarget reads a job ID, a GitHub job URL or a VM name.
 func parseTarget(install, arg string) (fullTarget, error) {
@@ -84,35 +90,185 @@ type archive struct {
 }
 
 type archiveFile struct {
-	name string
-	data []byte
+	name    string
+	data    []byte
+	checked bool // removeLeaks read the file
 }
 
 func (a *archive) add(name string, data []byte) {
-	a.files = append(a.files, archiveFile{name, []byte(scrub(string(data)))})
+	a.put(name, []byte(scrub(string(data))))
 }
 
+// put adds a file that is already scrubbed. A name can come from a log.
+func (a *archive) put(name string, data []byte) {
+	a.files = append(a.files, archiveFile{name: scrub(name), data: data})
+}
+
+// addJSON scrubs each string of v before the encoding: in the encoded text
+// a rule does not see all, and it can break the JSON.
 func (a *archive) addJSON(name string, v any) {
-	b, err := json.MarshalIndent(v, "", "  ")
+	raw, err := json.Marshal(v)
+	if err == nil {
+		raw, err = scrubpkg.JSON(raw)
+	}
+	var b bytes.Buffer
+	if err == nil {
+		err = json.Indent(&b, raw, "", "  ")
+	}
 	if err != nil {
 		a.note("%s: %v", name, err)
 		return
 	}
-	a.add(name, append(b, '\n'))
+	b.WriteByte('\n')
+	a.put(name, b.Bytes())
 }
 
 func (a *archive) note(format string, args ...any) {
 	a.notes = append(a.notes, fmt.Sprintf(format, args...))
 }
 
-// write writes the tar.gz. It refuses a file that still has a strong
-// secret shape after scrub.
+// removeLeaks runs the last check on each file. It replaces each line, or
+// each string of a JSON line, in which the check still finds a secret. So
+// the archive never has text that the check does not accept, and a wrong
+// hit costs one line, not the archive. The notes name the place and the
+// form, never the value.
+func (a *archive) removeLeaks() {
+	for i := range a.files {
+		f := &a.files[i]
+		if l := leak(f.name); l != "" {
+			f.name = fmt.Sprintf("file-%d%s", i+1, filepath.Ext(f.name))
+			if leak(f.name) != "" {
+				f.name = fmt.Sprintf("file-%d", i+1)
+			}
+			a.note("%s: "+lastCheck+"found a %s in the name of the file and removed the name", f.name, l)
+		}
+		l := leak(string(f.data))
+		if l != "" {
+			f.removeLeaks(a, l)
+		}
+		f.checked = true
+	}
+}
+
+func leakMark(l string) string { return redacted + " (the last check found a " + l + ")" }
+
+func (f *archiveFile) removeLeaks(a *archive, l string) {
+	switch filepath.Ext(f.name) {
+	case ".json":
+		f.data = cleanJSON(f.data, l, "  ")
+		a.note("%s: "+lastCheck+"found a %s after the scrub and removed the text", f.name, l)
+	default:
+		lines := strings.Split(string(f.data), "\n")
+		rows := strings.HasSuffix(f.name, ".jsonl")
+		first, n := 0, 0
+		for i, line := range lines {
+			hit := leak(line)
+			// A value can be on the line after its key.
+			if hit == "" && i > 0 && !rows {
+				hit = leak(lines[i-1] + "\n" + line)
+			}
+			if hit == "" {
+				continue
+			}
+			if n++; n == 1 {
+				first, l = i+1, hit
+			}
+			if rows {
+				lines[i] = string(cleanJSON([]byte(line), hit, ""))
+			} else {
+				lines[i] = leakMark(hit)
+			}
+		}
+		f.data = []byte(strings.Join(lines, "\n"))
+		a.note("%s: "+lastCheck+"found a %s after the scrub in line %d (%d lines in all) and removed the text", f.name, l, first, n)
+	}
+	if hit := leak(string(f.data)); hit != "" {
+		b, _ := json.Marshal(map[string]string{"text": leakMark(hit)})
+		f.data = append(b, '\n')
+		a.note("%s: "+lastCheck+"still found a %s and removed the file", f.name, hit)
+	}
+}
+
+// cleanJSON replaces each string of a JSON document in which the check
+// finds a secret. When that is not enough, it replaces the document.
+func cleanJSON(raw []byte, l, indent string) []byte {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	err := dec.Decode(&v)
+	v = cleanValue(v)
+	b := encodeJSON(v, indent)
+	if err != nil || leak(string(b)) != "" {
+		b = encodeJSON(map[string]string{"text": leakMark(l)}, indent)
+	}
+	if indent == "" {
+		return bytes.TrimRight(b, "\n") // the caller joins the lines
+	}
+	return b
+}
+
+func encodeJSON(v any, indent string) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	_ = enc.Encode(v)
+	return b.Bytes()
+}
+
+func cleanValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		if l := leak(x); l != "" {
+			return leakMark(l)
+		}
+	case []any:
+		for i := range x {
+			x[i] = cleanValue(x[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			if l := leak(k); l != "" {
+				k = leakMark(l)
+			}
+			out[k] = cleanValue(e)
+		}
+		return out
+	}
+	return v
+}
+
+// check returns an error when a file still has a form of a secret after the
+// scrub. It names the form and the line, and never the value.
+func (f archiveFile) check() error {
+	l := leak(string(f.data))
+	if l == "" {
+		if l = leak(f.name); l == "" {
+			return nil
+		}
+		return fmt.Errorf("the name of a file has a %s after the scrub; no archive written", l)
+	}
+	where := f.name
+	for i, line := range strings.Split(string(f.data), "\n") {
+		if leak(line) != "" {
+			where = fmt.Sprintf("%s, line %d", f.name, i+1)
+			break
+		}
+	}
+	return fmt.Errorf("%s: a %s is still there after the scrub; no archive written", where, l)
+}
+
+// write writes the tar.gz. It refuses a file with a secret (check): this
+// is a fault of JobVM, because removeLeaks ran before.
 func (a *archive) write(w io.Writer, now time.Time) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	for _, f := range a.files {
-		if l := leak(string(f.data)); l != "" {
-			return fmt.Errorf("%s: a secret shape survived the scrub (%s); no archive written", f.name, l)
+		if !f.checked {
+			if err := f.check(); err != nil {
+				return err
+			}
 		}
 		h := &tar.Header{Name: f.name, Mode: 0o600, Size: int64(len(f.data)), ModTime: now, Typeflag: tar.TypeReg}
 		if err := tw.WriteHeader(h); err != nil {
@@ -153,9 +309,43 @@ func rowOf(e gcpdoctor.LogEntry) logRow {
 	return r
 }
 
+// scrubRows returns the rows with each string scrubbed. The guest agent
+// writes one entry for each line. So a private key can be in many entries:
+// all entries from its first line to its last line lose their text.
+func scrubRows(rows []logRow) []logRow {
+	out := make([]logRow, len(rows))
+	open, first := false, 0 // first is the row before the key
+	for i, r := range rows {
+		raw, err := json.Marshal(r)
+		was := open
+		if open = scrubpkg.OpenKey(string(raw), open); !open {
+			first = i
+		} else if i-first > scrubpkg.MaxKeyLines {
+			open = false // only the text of a begin line: a key is shorter
+		}
+		out[i] = logRow{Time: r.Time, Severity: r.Severity, Log: scrub(r.Log), Text: redacted}
+		if was || err != nil {
+			continue
+		}
+		clean, err := scrubpkg.JSON(raw)
+		if err != nil {
+			continue
+		}
+		var c logRow
+		dec := json.NewDecoder(bytes.NewReader(clean))
+		dec.UseNumber()
+		if dec.Decode(&c) == nil {
+			out[i] = c
+		}
+	}
+	return out
+}
+
+// logJSONLines encodes rows that scrubRows returned.
 func logJSONLines(rows []logRow) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
 	for _, r := range rows {
 		_ = enc.Encode(r)
 	}
@@ -186,8 +376,9 @@ func str(v any) string {
 	return ""
 }
 
-// controllerFilter selects the controller entries of the job.
-func controllerFilter(t fullTarget, since string) string {
+// controllerFilter selects the entries of the job from the services of one
+// install: another install in the project can have entries of the same job.
+func controllerFilter(install string, t fullTarget, since string) string {
 	var or []string
 	if t.JobID != "" {
 		or = append(or, "jsonPayload.job="+t.JobID, fmt.Sprintf("jsonPayload.job=%q", t.JobID))
@@ -199,7 +390,8 @@ func controllerFilter(t fullTarget, since string) string {
 	}
 	re := "^" + regexp.QuoteMeta(t.VM) + "(-[a-z0-9]+)*$"
 	or = append(or, fmt.Sprintf("jsonPayload.vm=~%q", re), fmt.Sprintf("jsonPayload.name=~%q", re))
-	return fmt.Sprintf(`resource.type="cloud_run_revision" AND timestamp>=%q AND (%s)`, since, strings.Join(or, " OR "))
+	return fmt.Sprintf(`resource.type="cloud_run_revision" AND %s AND timestamp>=%q AND (%s)`,
+		gcpdoctor.ServiceClause(install), since, strings.Join(or, " OR "))
 }
 
 // writeFullLogs builds the archive and writes it to path. It returns the
@@ -209,7 +401,7 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 	ts := d.Now.Add(-since).UTC().Format(time.RFC3339)
 
 	// 1. The controller entries of the job.
-	ces, err := gcpdoctor.ReadLogs(ctx, d.API, c.project, controllerFilter(t, ts), 2000)
+	ces, err := gcpdoctor.ReadLogs(ctx, d.API, c.project, controllerFilter(c.name, t, ts), 2000)
 	var ctl []logRow
 	if err != nil {
 		a.note("controller log: %v", err)
@@ -217,26 +409,29 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 	for i := len(ces) - 1; i >= 0; i-- {
 		ctl = append(ctl, rowOf(ces[i]))
 	}
-	a.add("controller.jsonl", logJSONLines(ctl))
+	clean := scrubRows(ctl)
+	a.put("controller.jsonl", logJSONLines(clean))
 	var launch []logRow
 	vms := map[string]bool{t.VM: true}
 	jobURL := ""
-	for _, r := range ctl {
+	for i, r := range ctl {
 		if launchMessage(r) {
-			launch = append(launch, r)
+			launch = append(launch, clean[i])
 		}
 		for _, k := range []string{"vm", "name"} {
-			if v := str(r.Fields[k]); strings.HasPrefix(v, t.VM) {
+			if v := str(r.Fields[k]); strings.HasPrefix(v, t.VM) && runnerRE.MatchString(v) {
 				vms[v] = true
 			}
 		}
 		// The VM that ran the job: the runner of the in_progress webhook.
 		// It can be the VM of another job (docs/architecture.md, swap).
-		if act := str(r.Fields["action"]); (act == "in_progress" || act == "completed") && str(r.Fields["runner"]) != "" {
+		// The name is a folder in the archive, and a job can write a false
+		// line: only a name that can be a VM name counts.
+		if act := str(r.Fields["action"]); (act == "in_progress" || act == "completed") && runnerRE.MatchString(str(r.Fields["runner"])) {
 			vms[str(r.Fields["runner"])] = true
 		}
 		if t.Repo == "" {
-			if v := str(r.Fields["repo"]); strings.Count(v, "/") == 1 {
+			if v := str(r.Fields["repo"]); repoRE.MatchString(v) {
 				t.Repo = v
 			}
 		}
@@ -283,7 +478,8 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 			if err != nil {
 				a.note("%s: serial console: %v", name, err)
 			} else {
-				a.add(dir+"serial.log", []byte(text))
+				text = scrub(text)
+				a.put(dir+"serial.log", []byte(text))
 				vmLines = append(vmLines, strings.Split(text, "\n")...)
 			}
 		} else {
@@ -296,12 +492,14 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 		}
 		var rows []logRow
 		for i := len(es) - 1; i >= 0; i-- {
-			r := rowOf(es[i])
-			rows = append(rows, r)
+			rows = append(rows, rowOf(es[i]))
+		}
+		rows = scrubRows(rows)
+		for _, r := range rows {
 			vmLines = append(vmLines, r.Text)
 		}
 		if len(rows) > 0 {
-			a.add(dir+"cloud-logging.jsonl", logJSONLines(rows))
+			a.put(dir+"cloud-logging.jsonl", logJSONLines(rows))
 		} else {
 			a.note("%s: no VM entries in Cloud Logging since %s", name, ts)
 		}
@@ -355,13 +553,14 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 		if b, err := d.Doctor(ctx); err != nil {
 			a.note("doctor: %v", err)
 		} else {
-			a.add("doctor.json", b)
+			a.addJSON("doctor.json", json.RawMessage(b))
 		}
 	} else {
 		a.note("doctor: skipped (--no-doctor)")
 	}
 
-	// 5. The summary.
+	// 5. The last check and the summary.
+	a.removeLeaks()
 	sum := []string{
 		"jobvm logs --full",
 		"created: " + d.Now.UTC().Format(time.RFC3339),
@@ -381,8 +580,17 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 	for _, n := range a.notes {
 		sum = append(sum, "  "+n)
 	}
-	sum = append(sum, "", "Secrets: the VM metadata uses an allow list, and all text is scrubbed (tokens, keys, passwords, signed URLs).")
-	a.files = append([]archiveFile{{name: "summary.txt", data: []byte(scrub(strings.Join(sum, "\n") + "\n"))}}, a.files...)
+	sum = append(sum, "", "Secrets: the VM metadata uses an allow list, and all text is scrubbed (tokens, keys, passwords, signed URLs).",
+		"The scrub knows only common forms of secrets. Read the files before you send the archive.")
+	// The caller prints the lines too. A value can have an escape sequence
+	// or a line feed. The scrub is first: it needs the escape sequences.
+	for i := range sum {
+		sum[i] = textcut.Printable(scrub(sum[i]))
+	}
+	s := &archive{files: []archiveFile{{name: "summary.txt", data: []byte(scrub(strings.Join(sum, "\n")) + "\n")}}}
+	s.removeLeaks()
+	sum = strings.Split(strings.TrimSuffix(string(s.files[0].data), "\n"), "\n")
+	a.files = append(s.files, a.files...)
 
 	var buf bytes.Buffer
 	if err := a.write(&buf, d.Now); err != nil {
@@ -424,6 +632,21 @@ func sanitizeInstance(inst map[string]any) (map[string]any, []string) {
 	return doc, dropped
 }
 
+// printSummary prints the head of the summary, and each note of the last
+// check: the user must know that a text is not in the archive.
+func printSummary(w io.Writer, sum []string) {
+	head := true
+	for _, l := range sum {
+		head = head && !strings.HasPrefix(l, "files:")
+		if head && l != "" || strings.Contains(l, ": "+lastCheck) {
+			fmt.Fprintln(w, strings.TrimSpace(l))
+		}
+	}
+}
+
+// lastCheck is the start of each note of removeLeaks.
+const lastCheck = "the last check "
+
 // logsFull runs "jobvm logs --full".
 func logsFull(ctx context.Context, c common, arg, out string, since time.Duration, noDoctor bool, w io.Writer) error {
 	t, err := parseTarget(c.name, arg)
@@ -454,15 +677,9 @@ func logsFull(ctx context.Context, c common, arg, out string, since time.Duratio
 	if err != nil {
 		return err
 	}
-	for _, l := range sum {
-		if strings.HasPrefix(l, "files:") {
-			break
-		}
-		if l != "" {
-			fmt.Fprintln(w, l)
-		}
-	}
+	printSummary(w, sum)
 	fmt.Fprintln(w, "archive:", out)
+	fmt.Fprintln(w, "Read the archive before you send it: the scrub knows only common forms of secrets.")
 	return nil
 }
 

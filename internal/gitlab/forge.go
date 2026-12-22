@@ -110,7 +110,8 @@ type Forge struct {
 	// lock (one controller process).
 	Lock Locker
 	// Unprotected makes new runners with access_level not_protected
-	// (Terraform gitlab.unprotected_runners). Default: ref_protected.
+	// (Terraform gitlab.unprotected_runners). Default: ref_protected, and
+	// a runner that exists gets it too (protect).
 	Unprotected bool
 	// Now is the clock of the signature check. Nil: time.Now.
 	Now func() time.Time
@@ -127,6 +128,9 @@ type Forge struct {
 	// request, or "" (Config.EarlierRunnerOf; review 2026-11-28
 	// afternoon, finding 9). Nil: no earlier name.
 	Earlier func(name string, tags []string) string
+
+	protMu    sync.Mutex
+	protected map[int64]bool // the runners that protect checked
 
 	keys keyLocks // one runner create or reset at a time for each store key
 	mem  MemTokens
@@ -291,11 +295,58 @@ const (
 func (f *Forge) RunnerCredential(ctx context.Context, r provider.CredentialRequest) (*provider.RunnerCredential, error) {
 	if f.Earlier != nil {
 		if c := f.earlierCredential(ctx, r, f.Earlier(r.Name, r.Labels)); c != nil {
+			if err := f.protect(ctx, c.RunnerID); err != nil {
+				return nil, err
+			}
 			return c, nil
 		}
 	}
 	c, _, err := f.ensure(ctx, r, modeGet)
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	if err := f.protect(ctx, c.RunnerID); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// protect makes sure that the runner id is protected, unless Unprotected
+// is on. A runner from a time with Unprotected on stays not_protected in
+// GitLab, and it takes the jobs of fork merge requests. protect reads each
+// runner once in a process. An error gives no credential (fail closed). A
+// runner that GitLab does not have takes no job: no error.
+func (f *Forge) protect(ctx context.Context, id int64) error {
+	if f.Unprotected {
+		return nil
+	}
+	f.protMu.Lock()
+	ok := f.protected[id]
+	f.protMu.Unlock()
+	if ok {
+		return nil
+	}
+	d, err := f.Client.Runner(ctx, id)
+	if IsNotFound(err) {
+		return nil
+	}
+	if err == nil && d.AccessLevel != accessProtected {
+		err = f.Client.ProtectRunner(ctx, id)
+	}
+	if err != nil {
+		return fmt.Errorf("gitlab: the protection of runner %d is not known: %w", id, err)
+	}
+	f.setProtected(id)
+	return nil
+}
+
+func (f *Forge) setProtected(id int64) {
+	f.protMu.Lock()
+	defer f.protMu.Unlock()
+	if f.protected == nil {
+		f.protected = map[int64]bool{}
+	}
+	f.protected[id] = true
 }
 
 // earlierCredential returns the stored credential of the earlier runner
@@ -332,8 +383,7 @@ const (
 // RunnerCreated or RunnerReset. A stored token of a runner that GitLab
 // does not have any more is replaced.
 func (f *Forge) EnsureRunner(ctx context.Context, r provider.CredentialRequest) (string, error) {
-	_, act, err := f.ensure(ctx, r, modeVerify)
-	return act, err
+	return f.ensureProtected(ctx, r, modeVerify)
 }
 
 // RotateToken gives the runner of r a new token (POST
@@ -342,18 +392,27 @@ func (f *Forge) EnsureRunner(ctx context.Context, r provider.CredentialRequest) 
 // rotation schedule). With no runner in GitLab, it makes the runner. It
 // returns RunnerReset or RunnerCreated.
 //
-// GitLab replaces the token at once: we read
-// app/services/ci/runners/reset_authentication_token_service.rb (main
-// branch, 2026-11-28) and found no time in which the old token stays
-// valid. A VM keeps the token that it got at the launch until it ends.
-// A runner that waits for a job with the old token gets no job, and the
-// VM powers off after the wait. A job that runs goes on: GitLab checks
-// the job token, not the runner token, for the job updates and the job
-// log (lib/api/ci/helpers/runner.rb, authenticate_job!). UNCONFIRMED with
-// a real GitLab and gitlab-runner.
+// GitLab replaces the token at once
+// (app/services/ci/runners/reset_authentication_token_service.rb at
+// v19.7.0-ee). A VM keeps the token that it got at the launch until it
+// ends. A runner that waits for a job with the old token gets 403 and no
+// job. After one 403, gitlab-runner sleeps 5 minutes before it looks at
+// its wait time again (commands/single.go at v19.5.3), so the VM powers
+// off up to 5 minutes late. A job that runs goes on: GitLab checks the
+// job token, not the runner token, for the job updates and the job log
+// (lib/api/ci/helpers/runner.rb, authenticate_job!).
 func (f *Forge) RotateToken(ctx context.Context, r provider.CredentialRequest) (string, error) {
-	_, act, err := f.ensure(ctx, r, modeRotate)
-	return act, err
+	return f.ensureProtected(ctx, r, modeRotate)
+}
+
+// ensureProtected is ensure and protect. After an error of protect, the
+// token store already has the new token.
+func (f *Forge) ensureProtected(ctx context.Context, r provider.CredentialRequest, mode int) (string, error) {
+	c, act, err := f.ensure(ctx, r, mode)
+	if err != nil {
+		return "", err
+	}
+	return act, f.protect(ctx, c.RunnerID)
 }
 
 // indexPut records a token write in the index (best effort).
@@ -487,6 +546,9 @@ func (f *Forge) ensure(ctx context.Context, r provider.CredentialRequest, mode i
 			return nil, "", err
 		}
 		id, tok = nr.ID, nr.Token
+		if !f.Unprotected {
+			f.setProtected(id) // CreateRunner made it with ref_protected
+		}
 	}
 	// A late write of a lost lease must not replace the token of the new
 	// holder.

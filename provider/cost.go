@@ -97,11 +97,10 @@ type CostQuery struct {
 	// (project.dataset.view, Terraform billing_export_table). Empty: no
 	// real cost per job.
 	BillingView string
-	// EventOrigin and EventOriginSince select the log lines that the
-	// controller wrote (docs/events.md, "Origin of an event"). Empty: all
-	// lines.
-	EventOrigin      string
-	EventOriginSince time.Time
+	// EventOrigin is the part of the log filter that selects the lines
+	// that the controller wrote (docs/events.md, "Origin of an event").
+	// Empty: all lines.
+	EventOrigin string
 }
 
 // CostSource reads the cost data of one install.

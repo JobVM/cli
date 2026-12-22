@@ -62,6 +62,22 @@ type Report struct {
 	// (HealthKeys).
 	HealthJobs int          `json:"health_jobs"`
 	Health     []HealthStat `json:"health,omitempty"`
+	// StepsCutJobs is the count of the health reports that do not have
+	// all steps of the job (steps_cut).
+	StepsCutJobs int `json:"steps_cut_jobs,omitempty"`
+	// StepsCut has the newest of these jobs, at most MaxStepsCutList.
+	StepsCut []StepsCutJob `json:"steps_cut,omitempty"`
+}
+
+// MaxStepsCutList limits the list Report.StepsCut.
+const MaxStepsCutList = 10
+
+// StepsCutJob is a job whose health report does not have all steps.
+type StepsCutJob struct {
+	JobID string `json:"job_id"`
+	// StepsDropped is the count of the missing steps. 0: not known (a
+	// runner image with a plugin of 1.2.0 or older).
+	StepsDropped int `json:"steps_dropped,omitempty"`
 }
 
 // Quantile returns the q quantile (0 to 1) of sorted values, with the
@@ -100,7 +116,8 @@ func PhasesOf(r events.Record) map[string]int64 {
 	return out
 }
 
-// Summarize makes the report from job.timeline and job.failure records.
+// Summarize makes the report from job.timeline and job.failure records,
+// newest first.
 // Records of other events, and job.timeline of a skipped job, are
 // ignored.
 func Summarize(rs []events.Record) Report {
@@ -123,6 +140,12 @@ func Summarize(rs []events.Record) Report {
 			}
 			if h, ok := HealthOf(r); ok {
 				rep.HealthJobs++
+				if h.StepsCut {
+					rep.StepsCutJobs++
+					if len(rep.StepsCut) < MaxStepsCutList {
+						rep.StepsCut = append(rep.StepsCut, StepsCutJob{JobID: r.JobID, StepsDropped: h.StepsDropped})
+					}
+				}
 				for k, v := range h.Flat() {
 					hvals[k] = append(hvals[k], v)
 				}

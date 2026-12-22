@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/jobend"
+	"github.com/jobvm/cli/internal/textcut"
 )
 
 var timelineUsage = docsurl.Links(`usage: jobvm timeline --project P [--name jobvm] [--since 24h] [--json]
@@ -92,6 +94,23 @@ func printHealthStats(out io.Writer, rep timelineReport) {
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Pressure and network health (eBPF plugin): %d of %d jobs. The value of a job is its p95 or rate.\n", rep.HealthJobs, rep.Jobs)
+	if rep.StepsCutJobs > 0 {
+		fmt.Fprintf(out, "Note: The report of %d jobs does not have all steps (size limit). See %s\n", rep.StepsCutJobs, docsurl.URL("docs/ebpf.md#job-facts"))
+		var jobs []string
+		for _, j := range rep.StepsCut {
+			s := textcut.Printable(j.JobID)
+			if j.StepsDropped > 0 {
+				s += fmt.Sprintf(" (%d steps missing)", j.StepsDropped)
+			}
+			jobs = append(jobs, s)
+		}
+		if n := rep.StepsCutJobs - len(jobs); n > 0 && len(jobs) > 0 {
+			jobs = append(jobs, fmt.Sprintf("and %d more", n))
+		}
+		if len(jobs) > 0 {
+			fmt.Fprintf(out, "The jobs: %s\n", strings.Join(jobs, ", "))
+		}
+	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "VALUE\tJOBS\tP50\tP95")
 	for _, h := range rep.Health {

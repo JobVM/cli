@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,7 +90,7 @@ func (c *Checker) gitlabIdentity(context.Context) provider.Result {
 func (c *Checker) gitlabImage(ctx context.Context) provider.Result {
 	refs := []struct{ arch, env string }{{"x64", "JOBVM_IMAGE_X64"}, {"arm64", "JOBVM_IMAGE_ARM64"}}
 	r := pass("the runner images have gitlab-runner (image label %s=yes)", GitLabRunnerLabel)
-	seen := 0
+	seen, denied := 0, 0
 	tagsUnknown := false
 	for _, x := range refs {
 		ref := c.F.Get(x.env, "")
@@ -102,6 +103,10 @@ func (c *Checker) gitlabImage(ctx context.Context) provider.Result {
 		var im image
 		if err := c.API.Get(ctx, computeAPI+imagePath(ref), &im); err != nil {
 			st, line = provider.Warn, fmt.Sprintf("%s: %s: cannot read the image (gcp.images has the error)", x.arch, lastPart(ref))
+			if IsDenied(err) {
+				denied++
+				st, line = provider.Skip, fmt.Sprintf("%s: %s: not checked, no permission to read the image", x.arch, lastPart(ref))
+			}
 		} else {
 			seen++
 			v, ok := im.Labels[GitLabRunnerLabel]
@@ -144,6 +149,8 @@ func (c *Checker) gitlabImage(ctx context.Context) provider.Result {
 	case r.Status == provider.Warn:
 		r.Reason = "the doctor cannot tell if a runner image has gitlab-runner"
 		r.Fix = "rebuild the lite image of this version with JOBVM_GITLAB_RUNNER=1 (it sets the image label gitlab-runner=yes)"
+	case r.Status == provider.Skip:
+		r.Reason = fmt.Sprintf("%d runner images not checked: no permission to read them", denied)
 	case seen == 0:
 		r = skip("no runner image is set (JOBVM_IMAGE_X64, JOBVM_IMAGE_ARM64)")
 	}
@@ -215,6 +222,14 @@ func imagePath(ref string) string {
 	return ref
 }
 
+// selfDenied tells that Google refused a read of the controller account
+// itself (the console). For an image this is a fault: the controller
+// reads the image at each launch, and a refused read fails the launch
+// (gcp.imageCache). The API also answers 403 for a rate limit.
+func (c *Checker) selfDenied(err error) bool {
+	return c.Self && IsDenied(err) && strings.Contains(strings.ToLower(err.Error()), "permission")
+}
+
 func (c *Checker) images(ctx context.Context) provider.Result {
 	refs := []struct{ arch, env, ref, want string }{
 		{"x64", "JOBVM_IMAGE_X64", c.F.Get("JOBVM_IMAGE_X64", ""), "X86_64"},
@@ -222,6 +237,7 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 	}
 	maxAge := time.Duration(c.F.IntParam("image-max-days", 30)) * 24 * time.Hour
 	r := pass("x64 and arm64 images are ready")
+	unread, project := 0, ""
 	for _, x := range refs {
 		if x.ref == "" {
 			r.Status = core.Worse(r.Status, provider.Skip)
@@ -230,6 +246,17 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 		}
 		var im image
 		err := c.API.Get(ctx, computeAPI+imagePath(x.ref), &im)
+		if c.selfDenied(err) {
+			r.Status, project = provider.Fail, strings.TrimPrefix(imageProject(x.ref, c.F.Project), "projects/")
+			r.Details = append(r.Details, fmt.Sprintf("%s: %s: the controller has no permission to read the image (%v)", x.arch, lastPart(x.ref), err))
+			continue
+		}
+		if IsDenied(err) {
+			unread++
+			r.Status = core.Worse(r.Status, provider.Skip)
+			r.Details = append(r.Details, fmt.Sprintf("%s: %s: not checked, no permission to read the image (%v)", x.arch, lastPart(x.ref), err))
+			continue
+		}
 		if err != nil {
 			r.Status = provider.Fail
 			r.Details = append(r.Details, fmt.Sprintf("%s: %s: %v", x.arch, lastPart(x.ref), err))
@@ -260,11 +287,18 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 	case provider.Fail:
 		r.Reason = "an image is missing, not ready or has the wrong arch"
 		r.Fix = "build the image (images/) or fix image_x64 / image_arm64"
+		if project != "" {
+			r.Reason = "the controller cannot read an image: each launch with it fails"
+			r.Fix = "grant roles/compute.imageUser on project " + project + " to " + c.F.ControllerSA()
+		}
 	case provider.Warn:
 		r.Reason = "an image is old or not fully described"
 		r.Fix = "rebuild the images with Packer (security updates, runner version)"
 	case provider.Skip:
 		r.Reason = "image settings unknown"
+		if unread > 0 {
+			r.Reason = fmt.Sprintf("%d images not checked: no permission to read them", unread)
+		}
 	}
 	return r
 }
@@ -728,6 +762,7 @@ func rpcCode(c int) string {
 
 // LogEntry is one Cloud Logging entry.
 type LogEntry struct {
+	InsertID    string         `json:"insertId"`
 	Timestamp   time.Time      `json:"timestamp"`
 	Severity    string         `json:"severity"`
 	TextPayload string         `json:"textPayload"`
@@ -736,7 +771,15 @@ type LogEntry struct {
 		Status     int    `json:"status"`
 		RequestURL string `json:"requestUrl"`
 	} `json:"httpRequest"`
-	LogName string `json:"logName"`
+	LogName  string `json:"logName"`
+	Resource struct {
+		Labels struct {
+			ServiceName string `json:"service_name"` // the Cloud Run service
+		} `json:"labels"`
+	} `json:"resource"`
+	// ReceiveTime is the time of Cloud Logging; the writer cannot set it.
+	ReceiveTime time.Time `json:"receiveTimestamp"`
+	origin      string    // events.OriginField, which ReadLogs removes from JSONPayload
 }
 
 // Text returns the message of an entry.
@@ -761,6 +804,13 @@ func (e LogEntry) Text() string {
 	return ""
 }
 
+// logKey identifies an entry: Cloud Logging takes two entries with the
+// same log name, time and insert ID as one entry.
+type logKey struct {
+	log, id string
+	at      int64
+}
+
 // ReadLogs lists entries that match filter, newest first (at most max).
 func ReadLogs(ctx context.Context, api API, project, filter string, max int) ([]LogEntry, error) {
 	var all []LogEntry
@@ -778,15 +828,26 @@ func ReadLogs(ctx context.Context, api API, project, filter string, max int) ([]
 // max), one page of at most pageSize entries at a time (1 to 1000). It
 // calls fn for each page and keeps no page: the memory holds one page.
 // An error of fn stops the read.
+//
+// Cloud Logging gives the last entry of a full page again as the first
+// entry of the next page (measured on 2026-12-22, for each page size and
+// both orders). fn gets each entry one time: else each report counts one
+// more line for each page, also the cost total. So a page after the first
+// one asks for one entry more.
 func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, pageSize int, fn func([]LogEntry) error) error {
 	pageSize = min(max(pageSize, 1), 1000)
 	tok := ""
+	var before map[logKey]bool // the entries of the page before
 	for n := 0; n < limit; {
+		size := min(pageSize, limit-n)
+		if tok != "" {
+			size = min(size+1, 1000)
+		}
 		body := map[string]any{
 			"resourceNames": []string{"projects/" + project},
 			"filter":        filter,
 			"orderBy":       "timestamp desc",
-			"pageSize":      min(pageSize, limit-n),
+			"pageSize":      size,
 		}
 		if tok != "" {
 			body["pageToken"] = tok
@@ -798,10 +859,18 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 		if err := api.Post(ctx, loggingAPI+"entries:list", body, &out); err != nil {
 			return err
 		}
+		page := make(map[logKey]bool, len(out.Entries))
+		out.Entries = slices.DeleteFunc(out.Entries, func(e LogEntry) bool {
+			k := logKey{log: e.LogName, id: e.InsertID, at: e.Timestamp.UnixNano()}
+			page[k] = true
+			return e.InsertID != "" && before[k]
+		})
+		before = page
 		if len(out.Entries) > limit-n {
 			out.Entries = out.Entries[:limit-n]
 		}
-		for _, e := range out.Entries {
+		for i, e := range out.Entries {
+			out.Entries[i].origin, _ = e.JSONPayload[events.OriginField].(string)
 			delete(e.JSONPayload, events.OriginField) // no report or archive shows it
 		}
 		n += len(out.Entries)
@@ -981,6 +1050,13 @@ func SerialOutput(ctx context.Context, api API, project, zone, name string) (str
 	}
 	err := api.Get(ctx, fmt.Sprintf("%sprojects/%s/zones/%s/instances/%s/serialPort?port=1", computeAPI, project, zone, name), &out)
 	return out.Contents, err
+}
+
+// IsNotReady tells if err is the answer of Compute Engine for a VM that it
+// still makes: such a VM is in the list, and it has no serial console.
+func IsNotReady(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Code == 400 && strings.Contains(he.Msg, "is not ready")
 }
 
 // FindVM returns the zone of a VM in the region, or "" when it is gone.

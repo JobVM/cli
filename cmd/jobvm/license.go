@@ -148,7 +148,7 @@ func licenseCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		enc.SetIndent("", "  ")
 		return 0, enc.Encode(s)
 	}
-	writeLicense(out, s)
+	writeLicense(out, c, s)
 	return 0, nil
 }
 
@@ -159,8 +159,8 @@ func orNone(s string) string {
 	return s
 }
 
-func writeLicense(out io.Writer, s license.Status) {
-	fmt.Fprintf(out, "jobvm license: %s\n", s.Summary())
+func writeLicense(out io.Writer, c common, s license.Status) {
+	fmt.Fprintf(out, "jobvm license: %s\n", c.cmd(s.Summary()))
 	fmt.Fprintf(out, "install_id: %s\n", orNone(s.InstallID))
 	if l := s.Lease; l != nil {
 		fmt.Fprintf(out, "lease: %s (prev %s), license %s, tier %s, job limit %d\n", l.LeaseID, orNone(l.Prev), license.MaskID(l.LicenseID), l.Tier, l.JobLimit)

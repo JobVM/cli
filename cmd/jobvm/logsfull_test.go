@@ -51,12 +51,17 @@ func TestParseTarget(t *testing.T) {
 // the filter of the controller entries must match job_id too.
 func TestControllerFilterJobID(t *testing.T) {
 	tgt, _ := parseTarget("jobvm", "137044816870")
-	f := controllerFilter(tgt, "2026-11-28T00:00:00Z")
+	f := controllerFilter("jobvm", tgt, "2026-11-28T00:00:00Z")
 	if !strings.Contains(f, `jsonPayload.job_id="137044816870"`) || !strings.Contains(f, "jsonPayload.job=137044816870") {
 		t.Errorf("filter %s", f)
 	}
+	// Only the services of the install, with the scale set listener.
+	const services = `AND resource.labels.service_name=("ci-two-controller" OR "ci-two-tasks" OR "ci-two-console" OR "ci-two-listener") AND`
+	if f := controllerFilter("ci-two", tgt, "2026-11-28T00:00:00Z"); !strings.Contains(f, services) {
+		t.Errorf("no %s in %s", services, f)
+	}
 	pool, _ := parseTarget("jobvm", "jobvm-p-small-a1b2c3")
-	if f := controllerFilter(pool, "2026-11-28T00:00:00Z"); strings.Contains(f, "job_id") {
+	if f := controllerFilter("jobvm", pool, "2026-11-28T00:00:00Z"); strings.Contains(f, "job_id") {
 		t.Errorf("pool VM filter %s", f)
 	}
 	for id, want := range map[string]string{"555": ` OR jsonPayload.job_id="555"`, "": "", "p-small": "", "0": ""} {

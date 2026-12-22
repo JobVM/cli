@@ -36,7 +36,8 @@ Steps (in this order):
 3. Update the Terraform root and apply it:
    in the module block: source ...?ref=v0.2.0, controller_image = "us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0", jobvm_version = "0.2.0"
    terraform -chdir=DIR init -upgrade && terraform -chdir=DIR plan -out tfplan
-   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths). Then:
+   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths), and the changes that the upgrade notes name.
+   With alerts on, expect also a replacement of time_sleep.alert_metrics[0]. It is only a timer (60 s): no alert and no data goes. Then:
    terraform -chdir=DIR apply tfplan
 4. Verify:
    jobvm doctor --project p1 --region us-central1 --stage deployed --only gcp.versions,gcp.cache,gcp.run

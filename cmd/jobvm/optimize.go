@@ -156,6 +156,7 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 		if _, err := envelopeData(env, &d); err != nil {
 			return 1, err
 		}
+		d.Record.Change.Text = c.cmd(d.Record.Change.Text)
 		if *asJSON {
 			return 0, writeIndented(out, d)
 		}
@@ -211,6 +212,9 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 		return 1, err
 	}
 	rep.Total, rep.Findings = l.Total, l.Findings
+	for i := range rep.Findings {
+		rep.Findings[i].Change.Text = c.cmd(rep.Findings[i].Change.Text)
+	}
 	var fr struct {
 		Freshness *optimizewire.Freshness `json:"freshness"`
 	}
@@ -220,7 +224,7 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	if *asJSON {
 		return 0, writeIndented(out, rep)
 	}
-	printOptimize(out, rep)
+	printOptimize(out, c, rep)
 	return 0, nil
 }
 
@@ -242,7 +246,7 @@ func changeText(ch optimizewire.Change) string {
 	return ch.Kind
 }
 
-func printOptimize(out io.Writer, rep optimizeReport) {
+func printOptimize(out io.Writer, c common, rep optimizeReport) {
 	fmt.Fprintf(out, "Optimizer findings of install %s (the controller runs the rules and keeps the findings)\n", rep.Install)
 	if f := rep.Freshness; f != nil {
 		switch {
@@ -284,7 +288,7 @@ func printOptimize(out io.Writer, rep optimizeReport) {
 	}
 	tw.Flush()
 	fmt.Fprintln(out)
-	fmt.Fprintf(out, "%d open findings: about %.2f USD and %.0f minutes per 30 days. \"jobvm optimize show ID\" prints the evidence and the change.\n", open, usd, min)
+	fmt.Fprintf(out, "%d open findings: about %.2f USD and %.0f minutes per 30 days. %s prints the evidence and the change.\n", open, usd, min, c.cmd("\"jobvm optimize show ID\""))
 }
 
 func printFinding(out io.Writer, r *optimizewire.Record, ps []optimizewire.Proposal) {

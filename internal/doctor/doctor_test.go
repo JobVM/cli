@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -452,8 +454,54 @@ func TestStuck(t *testing.T) {
 	}}
 	gc := ghSetup(t, g, provider.Credential{}, []string{"acme/a"})
 	expect(t, check(t, gc, "gh.stuck"), provider.Warn, "acme/a job 8 queued 20m: jobvm/cpu=2")
+	// The reason of the job comes from the lines of the controller.
+	gc.JobWhys = func(_ context.Context, _ time.Time, ids []int64) (map[int64]events.Why, error) {
+		if len(ids) != 1 || ids[0] != 8 {
+			t.Errorf("ids %v", ids)
+		}
+		return map[int64]events.Why{8: {Code: "held", Reason: "the install is paused", Next: "set the mode active"}}, nil
+	}
+	r := check(t, gc, "gh.stuck")
+	expect(t, r, provider.Warn, "acme/a job 8 queued 20m: jobvm/cpu=2; reason: the install is paused")
+	if !strings.Contains(r.Fix, "job 8: set the mode active") {
+		t.Errorf("fix %q", r.Fix)
+	}
+	// A VM of the project can write the line of an unchecked reason: it must
+	// not become the fix, which has no place for the note.
+	gc.JobWhys = func(context.Context, time.Time, []int64) (map[int64]events.Why, error) {
+		return map[int64]events.Why{8: {Code: "denied", Reason: "x", Next: "add the owner to allowed_owners", Unchecked: true}}, nil
+	}
+	if r := check(t, gc, "gh.stuck"); strings.Contains(r.Fix, "allowed_owners") || !hasDetail(r, "reason (not checked") {
+		t.Errorf("unchecked reason: fix %q, details %q", r.Fix, r.Details)
+	}
+	gc.JobWhys = func(context.Context, time.Time, []int64) (map[int64]events.Why, error) {
+		return nil, errors.New("HTTP 403")
+	}
+	expect(t, check(t, gc, "gh.stuck"), provider.Warn, "no reason of the jobs: HTTP 403")
 	g.routes["/repos/acme/a/actions/runs/1/jobs"] = map[string]any{"jobs": []any{}}
 	expect(t, check(t, gc, "gh.stuck"), provider.Pass, "0 jobvm jobs queued")
+}
+
+// A waiting job that the install ignores shows with its reason. It gives
+// no WARN in gh.stuck: with more than one install it is normal.
+func TestIgnoredJobsShow(t *testing.T) {
+	job := func(id int, label string) map[string]any {
+		return map[string]any{"id": id, "status": "queued", "labels": []string{label}, "created_at": t0.Add(-20 * time.Minute)}
+	}
+	g := &fakeGitHub{tokens: map[string]bool{"cli": true}, routes: map[string]any{
+		"/repos/acme/a/actions/runs":        map[string]any{"workflow_runs": []any{map[string]any{"id": 1}}},
+		"/repos/acme/a/actions/runs/1/jobs": map[string]any{"jobs": []any{job(3, "jobvm/cpu=2"), job(4, "jobvm-cpu=2"), job(5, "ubuntu-latest")}},
+	}}
+	gc := ghSetup(t, g, provider.Credential{}, []string{"acme/a"})
+	gc.Install.Env = "test"
+	r := check(t, gc, "gh.latency")
+	expect(t, r, provider.Warn, "acme/a job 3 queued 20m: the label has no valid env=")
+	expect(t, r, provider.Warn, `the label "jobvm-cpu=2" is not a JobVM label`)
+	if !strings.Contains(r.Fix, "runs-on: jobvm/cpu=2/env=test") || hasDetail(r, "job 5") {
+		t.Errorf("fix %q, details %v", r.Fix, r.Details)
+	}
+	r = check(t, gc, "gh.stuck")
+	expect(t, r, provider.Pass, "this install ignores 2 more waiting jobs, for example: acme/a job 3")
 }
 
 func TestLatency(t *testing.T) {
@@ -519,7 +567,7 @@ func TestLatencyStuckEnv(t *testing.T) {
 	r := check(t, gc, "gh.latency")
 	expect(t, r, provider.Warn, "no started jobvm jobs with env=fresh found")
 	// The fix names the label of a job for this install.
-	if !strings.Contains(r.Fix, "runs-on: jobvm/cpu=2/env=fresh, then run the first-job stage again") {
+	if !strings.Contains(r.Fix, "runs-on: jobvm/cpu=2/env=fresh. If another install") {
 		t.Errorf("fix: %q", r.Fix)
 	}
 	// The env of the controller is not known: --env counts, as in NextStep.

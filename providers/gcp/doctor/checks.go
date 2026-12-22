@@ -463,6 +463,40 @@ func ListTasks(ctx context.Context, api API, queue string) ([]Task, error) {
 	return all, nil
 }
 
+// canEnqueue tells if the controller can add a task to the queue q.
+// unread is not empty when the check cannot tell: it has the refused
+// read. A refused read is no proof that the right is missing: the console
+// runs the check as the controller account, which cannot read the IAM
+// policies. There the check asks Cloud Tasks for the permissions of the
+// caller (testIamPermissions). That call needs no role.
+func (c *Checker) canEnqueue(ctx context.Context, q string) (can bool, unread string) {
+	if c.Self {
+		const perm = "cloudtasks.tasks.create"
+		var out struct {
+			Permissions []string `json:"permissions"`
+		}
+		if err := c.API.Post(ctx, tasksAPI+q+":testIamPermissions", map[string]any{"permissions": []string{perm}}, &out); err == nil {
+			return slices.Contains(out.Permissions, perm), ""
+		}
+	}
+	sa := "serviceAccount:" + c.F.ControllerSA()
+	pp, perr := c.projectPolicy(ctx)
+	if perr == nil && hasRole(pp.roles(sa), "roles/cloudtasks.enqueuer") {
+		return true, ""
+	}
+	var qp policy
+	qerr := c.API.Post(ctx, tasksAPI+q+":getIamPolicy", map[string]any{}, &qp)
+	switch {
+	case qerr == nil && hasRole(qp.roles(sa), "roles/cloudtasks.enqueuer"):
+		return true, ""
+	case perr != nil:
+		return false, "cannot read the project IAM policy (" + core.Trunc(perr.Error(), 100) + ")"
+	case qerr != nil:
+		return false, "cannot read the IAM policy of the queue (" + core.Trunc(qerr.Error(), 100) + ")"
+	}
+	return false, ""
+}
+
 func (c *Checker) tasks(ctx context.Context) provider.Result {
 	q := c.F.Queue()
 	var queue struct {
@@ -479,18 +513,13 @@ func (c *Checker) tasks(ctx context.Context) provider.Result {
 		r = fail("gcloud tasks queues resume "+lastPart(q), "queue %s is %s", lastPart(q), queue.State)
 	}
 	// Enqueue right: project roles or queue roles of the controller.
-	sa := "serviceAccount:" + c.F.ControllerSA()
-	can := false
-	if p, err := c.projectPolicy(ctx); err == nil && hasRole(p.roles(sa), "roles/cloudtasks.enqueuer") {
-		can = true
-	}
-	if !can {
-		var qp policy
-		if err := c.API.Post(ctx, tasksAPI+q+":getIamPolicy", map[string]any{}, &qp); err == nil && hasRole(qp.roles(sa), "roles/cloudtasks.enqueuer") {
-			can = true
-		}
-	}
-	if !can {
+	can, unread := c.canEnqueue(ctx, q)
+	switch {
+	case can:
+	case unread != "":
+		r.Status = core.Worse(r.Status, provider.Skip)
+		r.Reason = fmt.Sprintf("queue %s is %s; the enqueue right of the controller is not checked: %s", lastPart(q), queue.State, unread)
+	default:
 		r.Status = provider.Fail
 		r.Reason = "controller cannot enqueue to " + lastPart(q)
 		r.Fix = "grant roles/cloudtasks.enqueuer to " + c.F.ControllerSA()

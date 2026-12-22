@@ -1175,6 +1175,46 @@ func IsJobVM(jobLabels []string) bool {
 	})
 }
 
+// EnvOf returns the env= value of the job labels, or "" when the job has
+// none. Other parts of the label can be wrong: the install of that env then
+// takes the job and tells the label error.
+func EnvOf(jobLabels []string) string {
+	parts, _, _, err := collect(jobLabels)
+	if err != nil {
+		// collect gives no parts, for example for a RunsOn label with a bad
+		// part. Read the env= of each label.
+		parts = nil
+		for _, l := range jobLabels {
+			parts = append(parts, strings.Split(l, "/")...)
+		}
+	}
+	env := ""
+	for _, p := range parts {
+		k, v, _ := strings.Cut(p, "=")
+		if strings.ToLower(strings.TrimSpace(k)) != "env" {
+			continue
+		}
+		if e, err := parseName("env", v, 32); err == nil {
+			env = e // the last one wins, as in Parse
+		}
+	}
+	return env
+}
+
+// NearMiss returns the first label that has the text "jobvm" when the job
+// has no JobVM label, for example "jobvm-cpu=2". Else it returns "".
+func NearMiss(jobLabels []string) string {
+	if IsJobVM(jobLabels) {
+		return ""
+	}
+	for _, l := range jobLabels {
+		if strings.Contains(strings.ToLower(l), Prefix) {
+			return l
+		}
+	}
+	return ""
+}
+
 // --- Catalog support (internal/catalog). Keep this block together. ---
 
 // catalogName is the syntax of preset and fleet names.

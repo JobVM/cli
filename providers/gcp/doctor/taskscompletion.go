@@ -11,7 +11,8 @@ package doctor
 // (a study). All calls are read-only.
 //
 // PASS: each queue exists, is RUNNING, and the controller can enqueue to
-// it. WARN: JOBVM_TASKS_COMPLETION_QUEUE is not set (an older Terraform
+// it. SKIP: the queues are RUNNING, but the account cannot read the
+// enqueue right. WARN: JOBVM_TASKS_COMPLETION_QUEUE is not set (an older Terraform
 // module): the completion tasks use the launch queues. FAIL: a queue is
 // missing or not RUNNING, or the controller cannot enqueue to it.
 
@@ -42,11 +43,6 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 		return warn("terraform apply the current module (it makes the completion queues and sets JOBVM_TASKS_COMPLETION_QUEUE)",
 			"no completion queues: the cleanup, swap, sticky, rerun, cancelstop, freestop and prestart-expire tasks use the launch queues, and the error back-off of launch tasks can delay them")
 	}
-	sa := "serviceAccount:" + c.F.ControllerSA()
-	projectRight := false
-	if p, err := c.projectPolicy(ctx); err == nil && hasRole(p.roles(sa), "roles/cloudtasks.enqueuer") {
-		projectRight = true
-	}
 	r := pass("%d completion queues RUNNING, controller can enqueue", len(qs))
 	for _, q := range qs {
 		var queue struct {
@@ -61,11 +57,13 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 		if queue.State != "RUNNING" {
 			return fail("gcloud tasks queues resume "+lastPart(q), "completion queue %s is %s", lastPart(q), queue.State)
 		}
-		if !projectRight {
-			var qp policy
-			if err := c.API.Post(ctx, tasksAPI+q+":getIamPolicy", map[string]any{}, &qp); err != nil || !hasRole(qp.roles(sa), "roles/cloudtasks.enqueuer") {
-				return fail("grant roles/cloudtasks.enqueuer to "+c.F.ControllerSA(), "controller cannot enqueue to %s", lastPart(q))
-			}
+		switch can, unread := c.canEnqueue(ctx, q); {
+		case can:
+		case unread != "":
+			r.Status = core.Worse(r.Status, provider.Skip)
+			r.Reason = fmt.Sprintf("%d completion queues RUNNING; the enqueue right of the controller is not checked: %s", len(qs), unread)
+		default:
+			return fail("grant roles/cloudtasks.enqueuer to "+c.F.ControllerSA(), "controller cannot enqueue to %s", lastPart(q))
 		}
 		tasks, err := ListTasks(ctx, c.API, q)
 		if err != nil {

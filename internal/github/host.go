@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // HostKind is the type of GitHub that an install uses.
@@ -60,7 +61,7 @@ func ParseHost(s string) (Host, error) {
 		s, scheme = rest, "http"
 	}
 	s = strings.TrimRight(s, "/")
-	if s == "" || strings.ContainsAny(s, "/?#@ \t") {
+	if s == "" || strings.ContainsAny(s, "/?#@%") || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) {
 		return Host{}, fmt.Errorf("github_host %q: want a host name such as ghe.example.com, without a path", s)
 	}
 	u, err := url.Parse(scheme + "://" + s)

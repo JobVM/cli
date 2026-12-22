@@ -95,6 +95,44 @@ func TestGuestHealth(t *testing.T) {
 	}
 }
 
+// The marks of a cut report. A plugin of 1.2.0 or older sends steps_cut
+// with no count. The parser also counts the steps over its own limit.
+func TestParseHealthStepsCut(t *testing.T) {
+	steps := func(n int) string {
+		return `"steps":[` + strings.TrimSuffix(strings.Repeat(`{"step":"s","wall_ms":5},`, n), ",") + `]`
+	}
+	for _, c := range []struct {
+		name, in                string
+		cut                     bool
+		kept, dropped, noSample int
+	}{
+		{"full", `{"v":1,` + steps(3) + `}`, false, 3, 0, 0},
+		{"old plugin", `{"v":1,"steps_cut":true,` + steps(3) + `}`, true, 3, 0, 0},
+		{"new plugin", `{"v":1,"steps_cut":true,"steps_dropped":4,"samples_dropped":2,` + steps(3) + `}`, true, 3, 4, 2},
+		{"bad counts", `{"v":1,"steps_dropped":-4,"samples_dropped":99,` + steps(3) + `}`, false, 3, 0, 3},
+		{"count with no mark", `{"v":1,"steps_dropped":4,` + steps(3) + `}`, true, 3, 4, 0},
+		{"over the limit of the parser", `{"v":1,"steps_cut":true,"steps_dropped":4,` + steps(maxHealthSteps+5) + `}`, true, maxHealthSteps, 9, 0},
+		{"no samples, over the limit of the parser", `{"v":1,"samples_dropped":65,` + steps(maxHealthSteps+5) + `}`, true, maxHealthSteps, 5, maxHealthSteps},
+	} {
+		h, ok := ParseHealth(c.in, nil)
+		if !ok || h.StepsCut != c.cut || len(h.Steps) != c.kept || h.StepsDropped != c.dropped || h.SamplesDropped != c.noSample {
+			t.Errorf("%s: ok %v cut %v steps %d dropped %d samples %d, want %+v", c.name, ok, h.StepsCut, len(h.Steps), h.StepsDropped, h.SamplesDropped, c)
+		}
+	}
+}
+
+func TestSummarizeStepsCut(t *testing.T) {
+	var rs []events.Record
+	for _, d := range []map[string]any{
+		{"v": 1.0}, {"v": 1.0, "steps_cut": true}, {"v": 1.0, "steps_cut": true, "steps_dropped": 7.0},
+	} {
+		rs = append(rs, events.Record{Event: string(events.JobTimeline), Reason: "complete", Details: map[string]any{DetailHealth: d}})
+	}
+	if rep := Summarize(rs); rep.HealthJobs != 3 || rep.StepsCutJobs != 2 {
+		t.Errorf("health jobs %d, steps cut jobs %d", rep.HealthJobs, rep.StepsCutJobs)
+	}
+}
+
 func TestSummarizeHealth(t *testing.T) {
 	var rs []events.Record
 	for i := range 10 {

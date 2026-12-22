@@ -60,6 +60,20 @@ func TestCostNoData(t *testing.T) {
 	}
 }
 
+// TestCostOrigin: jobvm cost gives the origin filter of the install to the
+// reader. Without it, a false cost line of a job is in the total.
+func TestCostOrigin(t *testing.T) {
+	f := &fakeCost{}
+	withFakeCost(t, f)
+	costOrigin = func(context.Context, common) gcpdoctor.Origin { return gcpdoctor.Origin{Token: "v"} }
+	if code, err := run(t.Context(), []string{"cost", "--project", "proj-p1"}, &bytes.Buffer{}); err != nil || code != 0 {
+		t.Fatalf("code %d err %v", code, err)
+	}
+	if want := ` AND jsonPayload.jobvm_origin="v"`; f.q.EventOrigin != want {
+		t.Errorf("origin filter %q, want %q", f.q.EventOrigin, want)
+	}
+}
+
 func TestCostReportJSON(t *testing.T) {
 	now := time.Now()
 	f := &fakeCost{

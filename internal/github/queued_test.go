@@ -6,9 +6,11 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestQueuedJobs(t *testing.T) {
@@ -47,16 +49,63 @@ func TestQueuedJobs(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, Tokens: StaticToken("tok")}
-	jobs, calls, err := c.QueuedJobs(context.Background(), Target{Owner: "acme", Repo: "web", InstallationID: 7}, 2)
+	res, err := c.QueuedJobs(context.Background(), Target{Owner: "acme", Repo: "web", InstallationID: 7}, QueuedQuery{MaxRuns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
+	jobs, calls := res.Jobs, res.Calls
 	// Run 14 is not read: maxRuns of each status.
 	if calls != 5 || len(paths) != 5 {
 		t.Fatalf("calls %d, paths %v", calls, paths)
 	}
 	if len(jobs) != 2 || jobs[0].ID != 1 || jobs[1].ID != 3 || jobs[0].Labels[0] != "jobvm/cpu=2" || jobs[0].CreatedAt.IsZero() {
 		t.Fatalf("jobs %+v", jobs)
+	}
+}
+
+// TestQueuedJobsPages: the read goes through the pages of the run lists,
+// skips a young run, and reads the other job pages of a long run in its
+// limit.
+func TestQueuedJobsPages(t *testing.T) {
+	old, young := "2026-11-22T21:00:00Z", "2026-11-22T21:58:00Z"
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path+"#"+r.URL.Query().Get("page"))
+		q := r.URL.Query()
+		run := func(id int, at string) map[string]any { return map[string]any{"id": id, "run_started_at": at} }
+		switch {
+		case r.URL.Path == "/repos/acme/web/actions/runs" && q.Get("status") == "queued":
+			runs := map[string][]map[string]any{"1": {run(1, young), run(2, old)}, "2": {run(3, old)}}[q.Get("page")]
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 3, "workflow_runs": runs})
+		case r.URL.Path == "/repos/acme/web/actions/runs":
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "workflow_runs": []any{}})
+		case r.URL.Path == "/repos/acme/web/actions/runs/2/jobs":
+			var id int64
+			fmt.Sscan(q.Get("page"), &id)
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 450, "jobs": []map[string]any{{"id": id, "status": "queued"}}})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{{"id": 30, "status": "queued"}}})
+		}
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: StaticToken("tok")}
+	before, _ := time.Parse(time.RFC3339, "2026-11-22T21:55:00Z")
+	q := QueuedQuery{MaxRuns: 2, StartedBefore: before, ExtraPages: 3}
+	res, err := c.QueuedJobs(context.Background(), Target{Owner: "acme", Repo: "web"}, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two lists, page 1 of run 2 and 3 of its 4 other pages. Not run 1.
+	if res.Calls != 6 || len(paths) != 6 || len(res.Jobs) != 4 || res.Calls > q.MaxCalls() {
+		t.Fatalf("calls %d, jobs %d, paths %v", res.Calls, len(res.Jobs), paths)
+	}
+	if res.NextQueued != 2 || res.NextRunning != 1 {
+		t.Fatalf("next pages %d and %d, want 2 and 1", res.NextQueued, res.NextRunning)
+	}
+	q.QueuedPage, q.RunningPage = res.NextQueued, res.NextRunning
+	res, err = c.QueuedJobs(context.Background(), Target{Owner: "acme", Repo: "web"}, q)
+	if err != nil || len(res.Jobs) != 1 || res.Jobs[0].ID != 30 || res.NextQueued != 1 {
+		t.Fatalf("second page: %+v %v", res, err)
 	}
 }
 

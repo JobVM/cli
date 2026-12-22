@@ -42,6 +42,12 @@ type CoverageDay struct {
 	Day                                           string
 	Webhook, Timeline, VM                         int
 	Usage, Health, Cost, RealCost, Steps, Profile int
+	// StepsCut is the count of the health reports without all steps.
+	StepsCut int
+	// OldView: the row is from a view older than 1.2.1. Its profile count
+	// is the count of health.top, which a large report does not have. It
+	// is not the count of the profiles, so the check does not use it.
+	OldView bool
 }
 
 // coverageSignal is one record of a VM job, with its count in a day.
@@ -60,15 +66,18 @@ var coverageSignals = []coverageSignal{
 }
 
 // CoverageSQL is the query of the check. tables adds the last day of
-// job_facts_table (insights_tables) to each row.
+// job_facts_table (insights_tables) to each row. steps_cut_jobs is NULL
+// for a view older than 1.2.1: a read through TO_JSON does not fail when
+// the column does not exist.
 func CoverageSQL(dataset string, tables bool) string {
 	last := "CAST(NULL AS DATE)"
 	if tables {
 		last = fmt.Sprintf("(SELECT MAX(day) FROM `%s.job_facts_table`)", dataset)
 	}
 	return fmt.Sprintf(`SELECT CAST(day AS STRING), webhook_jobs, timeline_jobs, vm_jobs, usage_jobs, health_jobs,
-  cost_jobs, real_cost_jobs, steps_jobs, profile_jobs, CAST(%s AS STRING) AS table_last
-FROM `+"`%s.coverage_daily`"+`
+  cost_jobs, real_cost_jobs, steps_jobs, profile_jobs, CAST(%s AS STRING) AS table_last,
+  LAX_INT64(TO_JSON(c).steps_cut_jobs) AS steps_cut_jobs
+FROM `+"`%s.coverage_daily`"+` AS c
 WHERE day >= DATE(@since) AND day < CURRENT_DATE()
 ORDER BY day`, last, dataset)
 }
@@ -101,12 +110,12 @@ func (c *Checker) insightsCoverage(ctx context.Context) provider.Result {
 	var days []CoverageDay
 	tableLast := ""
 	for _, f := range rows {
-		if len(f) < 11 {
+		if len(f) < 12 {
 			continue
 		}
 		n := func(i int) int { v, _ := strconv.Atoi(str(f[i])); return v }
 		days = append(days, CoverageDay{Day: str(f[0]), Webhook: n(1), Timeline: n(2), VM: n(3), Usage: n(4), Health: n(5),
-			Cost: n(6), RealCost: n(7), Steps: n(8), Profile: n(9)})
+			Cost: n(6), RealCost: n(7), Steps: n(8), Profile: n(9), StepsCut: n(11), OldView: str(f[11]) == ""})
 		tableLast = str(f[10])
 	}
 	return CoverageResult(days, tables, tableLast, now)
@@ -117,6 +126,16 @@ func share(n, of int) float64 {
 		return 0
 	}
 	return 100 * float64(n) / float64(of)
+}
+
+// jobsText is the job count of a day and the share of the timelines. With
+// more timelines than completed webhooks it gives the two counts: a share
+// above 100% tells nothing.
+func (d CoverageDay) jobsText() string {
+	if d.Timeline > d.Webhook {
+		return fmt.Sprintf("%d jobs with a completed webhook, %d with a timeline", d.Webhook, d.Timeline)
+	}
+	return fmt.Sprintf("%d jobs, timeline %.0f%%", d.Webhook, share(d.Timeline, d.Webhook))
 }
 
 func median(v []float64) float64 {
@@ -172,6 +191,9 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 	}
 	var never []string
 	for _, s := range coverageSignals {
+		if s.name == "profile" && last.OldView {
+			continue
+		}
 		var before []float64
 		seen := s.count(*last) > 0
 		for i := range days {
@@ -204,17 +226,34 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 	if len(problems) > 0 {
 		res = warn(fix, "%s", strings.Join(problems, "; "))
 	} else {
-		res = pass("%s: %d jobs, timeline %.0f%%, usage %.0f%%, cost %.0f%% of the VM jobs", last.Day, last.Webhook, tl,
+		res = pass("%s: %s, usage %.0f%%, cost %.0f%% of the VM jobs", last.Day, last.jobsText(),
 			share(last.Usage, last.VM), share(last.Cost, last.VM))
+		if last.OldView {
+			// The text output of a PASS shows no details.
+			res.Reason += "; profile not checked: the view coverage_daily is older than 1.2.1 (run terraform apply with the module 1.2.1 or newer)"
+		}
 	}
 	if len(never) > 0 {
 		res.Details = append(res.Details, fmt.Sprintf("no record in %d days: %s (a source that is off: eBPF plugin, billing export in the insights location)",
 			CoverageDays, strings.Join(never, ", ")))
 	}
+	if last.OldView {
+		res.Details = append(res.Details, "profile: not checked. The view coverage_daily is older than 1.2.1 and does not count the job profiles. Set the module version to 1.2.1 or newer and run terraform apply")
+	}
+	if last.Timeline > last.Webhook {
+		res.Details = append(res.Details, last.Day+": more timelines than completed webhooks. A job can end near midnight UTC: then its two records are on two days. Or a completed webhook did not arrive (check gh.deliveries)")
+	}
 	for _, d := range days {
-		res.Details = append(res.Details, fmt.Sprintf("%s: %d jobs (completed webhook), timeline %.0f%%; of %d VM jobs: usage %.0f%%, health %.0f%%, cost %.0f%%, real cost %.0f%%, steps %.0f%%, profile %.0f%%",
-			d.Day, d.Webhook, share(d.Timeline, d.Webhook), d.VM, share(d.Usage, d.VM), share(d.Health, d.VM), share(d.Cost, d.VM),
-			share(d.RealCost, d.VM), share(d.Steps, d.VM), share(d.Profile, d.VM)))
+		line := fmt.Sprintf("%s: %s; of %d VM jobs: usage %.0f%%, health %.0f%%, cost %.0f%%, real cost %.0f%%, steps %.0f%%",
+			d.Day, d.jobsText(), d.VM, share(d.Usage, d.VM), share(d.Health, d.VM), share(d.Cost, d.VM),
+			share(d.RealCost, d.VM), share(d.Steps, d.VM))
+		if !d.OldView {
+			line += fmt.Sprintf(", profile %.0f%%", share(d.Profile, d.VM))
+		}
+		res.Details = append(res.Details, line)
+	}
+	if last.StepsCut > 0 {
+		res.Details = append(res.Details, fmt.Sprintf("%s: %d health reports do not have all steps (size limit)", last.Day, last.StepsCut))
 	}
 	if tables && tableLast != "" {
 		res.Details = append(res.Details, "job_facts_table: last day "+tableLast)

@@ -5,10 +5,13 @@ package doctor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/textcut"
 	"io"
 	"net/http"
 	"net/url"
@@ -136,6 +139,9 @@ type GitHubChecks struct {
 	// CLIHost is the GitHub Enterprise Server host of the CLI calls.
 	// Empty for github.com.
 	CLIHost string
+	// JobWhys reads the reason of jobs that wait, from the lines of the
+	// controller (gcpdoctor.JobWhys). Nil: gh.stuck gives no reason.
+	JobWhys func(ctx context.Context, since time.Time, ids []int64) (map[int64]events.Why, error)
 }
 
 func (g *GitHubChecks) now() time.Time {
@@ -957,6 +963,12 @@ func RecentJobs(ctx context.Context, gh *GH, token, repo, status string, n int) 
 // recentJobs is RecentJobs with a filter: keep (nil: all) selects the
 // JobVM jobs that count.
 func recentJobs(ctx context.Context, gh *GH, token, repo, status string, n int, keep func(Job) bool) ([]Job, error) {
+	return recentJobsSeen(ctx, gh, token, repo, status, n, keep, nil)
+}
+
+// recentJobsSeen is recentJobs that also gives each other job to skipped
+// (nil: none): a job with no JobVM label, or one that keep refuses.
+func recentJobsSeen(ctx context.Context, gh *GH, token, repo, status string, n int, keep func(Job) bool, skipped func(Job)) ([]Job, error) {
 	q := "?per_page=30"
 	if status != "" {
 		q += "&status=" + url.QueryEscape(status)
@@ -980,6 +992,8 @@ func recentJobs(ctx context.Context, gh *GH, token, repo, status string, n int, 
 		for _, j := range js.Jobs {
 			if j.IsJobVM() && (keep == nil || keep(j)) {
 				out = append(out, j)
+			} else if skipped != nil {
+				skipped(j)
 			}
 		}
 		if len(out) >= n {
@@ -1017,11 +1031,52 @@ func JobOfEnv(j Job, env string) bool {
 	if env == "" {
 		env = "production"
 	}
-	je := "production"
-	if s, err := labels.Parse(j.Labels); err == nil && s.Env != "" {
-		je = s.Env
+	return jobEnv(j) == env
+}
+
+// jobEnv is the env that the labels of a job ask for.
+func jobEnv(j Job) string {
+	return cmp.Or(labels.EnvOf(j.Labels), "production")
+}
+
+// Ignored tells why an install with env ignores the job, from the labels
+// of the job. ok is false when the install takes the job, and for a job
+// with labels for other runners only.
+func Ignored(j Job, env string) (events.Why, bool) {
+	if !j.IsJobVM() {
+		if l := labels.NearMiss(j.Labels); l != "" {
+			return events.WhyLabel(l), true
+		}
+		return events.Why{}, false
 	}
-	return je == env
+	if JobOfEnv(j, env) {
+		return events.Why{}, false
+	}
+	return events.WhyEnv(jobEnv(j), env), true
+}
+
+// ignoredJobs collects the waiting jobs that the install ignores.
+type ignoredJobs struct {
+	n     int
+	lines []string
+	first events.Why
+}
+
+func (l *ignoredJobs) add(repo string, j Job, env string, minAge time.Duration, now time.Time) {
+	age := now.Sub(j.CreatedAt)
+	if j.Status != "queued" || age < minAge {
+		return
+	}
+	w, ok := Ignored(j, env)
+	if !ok {
+		return
+	}
+	if l.n++; l.n == 1 {
+		l.first = w
+	}
+	if l.n <= 5 {
+		l.lines = append(l.lines, fmt.Sprintf("%s job %d queued %s: %s", repo, j.ID, Short(age), w.Reason))
+	}
 }
 
 // envNote names the env in a result when it is not the default env.
@@ -1052,8 +1107,11 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 	var vals []time.Duration
 	var details []string
 	queued := 0
+	var ignored ignoredJobs
 	for _, repo := range g.Repos {
-		jobs, err := recentJobs(ctx, g.GH, g.CLIToken, repo, "", n, g.ownJob)
+		jobs, err := recentJobsSeen(ctx, g.GH, g.CLIToken, repo, "", n, g.ownJob, func(j Job) {
+			ignored.add(repo, j, g.installEnv(), 0, g.now())
+		})
 		if err != nil {
 			details = append(details, repo+": "+Trunc(err.Error(), 70))
 			continue
@@ -1077,8 +1135,14 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 		vals = append(vals, rv...)
 	}
 	if len(vals) == 0 {
-		return provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details,
-			Fix: "run a workflow job with runs-on: " + g.firstLabel() + ", then run the first-job stage again"}
+		fix := "run a workflow job with runs-on: " + g.firstLabel() + ", then run the first-job stage again"
+		if ignored.n > 0 {
+			// The usual first job that waits with no reason: its label
+			// selects another install or none.
+			details = append(details, ignored.lines...)
+			fix = ignored.first.Next + ". Then run the first-job stage again"
+		}
+		return provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details, Fix: fix}
 	}
 	p50, p90 := Percentile(vals, 50), Percentile(vals, 90)
 	r := provider.Result{Status: provider.Pass, Details: details,
@@ -1102,8 +1166,13 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 	}
 	r := provider.Result{Status: provider.Pass}
 	total, old := 0, 0
+	var ignored ignoredJobs
+	var ids []int64
+	lines := map[int64]int{} // job ID: its line in r.Details
 	for _, repo := range g.Repos {
-		jobs, err := recentJobs(ctx, g.GH, g.CLIToken, repo, "queued", 50, g.ownJob)
+		jobs, err := recentJobsSeen(ctx, g.GH, g.CLIToken, repo, "queued", 50, g.ownJob, func(j Job) {
+			ignored.add(repo, j, g.installEnv(), stuckAge, g.now())
+		})
 		if err != nil {
 			r.Details = append(r.Details, repo+": "+Trunc(err.Error(), 70))
 			continue
@@ -1114,9 +1183,10 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 			}
 			total++
 			age := g.now().Sub(j.CreatedAt)
-			if age > 10*time.Minute {
+			if age > stuckAge {
 				old++
-				r.Details = append(r.Details, fmt.Sprintf("%s job %d queued %s: %s", repo, j.ID, Short(age), strings.Join(j.Labels, " ")))
+				ids, lines[j.ID] = append(ids, j.ID), len(r.Details)
+				r.Details = append(r.Details, fmt.Sprintf("%s job %d queued %s: %s", repo, j.ID, Short(age), textcut.Printable(strings.Join(j.Labels, " "))))
 			}
 		}
 	}
@@ -1125,8 +1195,44 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d of %d queued jobvm jobs wait more than 10m", old, total)
 		r.Fix = docsurl.Links("read the lines of one job: jobvm logs --project PROJECT JOB_ID; check gcp.errors (quota, capacity) and gh.deliveries; see docs/troubleshooting.md")
+		g.addWhys(ctx, &r, ids, lines)
+	}
+	if ignored.n > 0 {
+		// Normal with more than one install: no WARN.
+		r.Reason += fmt.Sprintf("; this install ignores %d more waiting jobs, for example: %s. %s", ignored.n, ignored.lines[0], ignored.first.Next)
+		r.Details = append(r.Details, ignored.lines...)
 	}
 	return r
+}
+
+// stuckAge is the age of a queued job that gh.stuck reports.
+const stuckAge = 10 * time.Minute
+
+// addWhys adds the reason of each waiting job to its line, and makes the
+// next step of the first one the fix.
+func (g *GitHubChecks) addWhys(ctx context.Context, r *provider.Result, ids []int64, lines map[int64]int) {
+	if g.JobWhys == nil {
+		return
+	}
+	whys, err := g.JobWhys(ctx, g.now().Add(-24*time.Hour), ids)
+	if err != nil {
+		r.Details = append(r.Details, "no reason of the jobs: "+Trunc(err.Error(), 120))
+		return
+	}
+	first := true
+	for _, id := range ids {
+		w, ok := whys[id]
+		if !ok {
+			continue
+		}
+		r.Details[lines[id]] += "; " + w.Line()
+		// A VM of the project can write the lines of an Unchecked reason:
+		// it stays a detail with its note, and it is not the fix.
+		if first && !w.Unchecked {
+			first = false
+			r.Fix = fmt.Sprintf("job %d: %s. For another job: jobvm logs --project PROJECT JOB_ID", id, w.Next)
+		}
+	}
 }
 
 func rank(s provider.Status) int {

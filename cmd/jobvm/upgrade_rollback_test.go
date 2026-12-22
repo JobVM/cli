@@ -48,12 +48,12 @@ func TestUpgradeRollbackLine(t *testing.T) {
 		public                bool   // no controller_image line
 	}{
 		{name: "tag", old: repo + ":0.1.0", new: repo + ":0.3.0"},
-		{name: "tag with v", old: repo + ":v0.1.0", new: repo + ":0.3.0"},
+		{name: "tag with v", old: repo + ":v0.1.0", new: repo + ":v0.3.0"},
 		{name: "tag with v, both", old: repo + ":v0.1.0", flag: repo + ":v0.3.0", new: repo + ":v0.3.0"},
 		{name: "digest", old: repo + dig1, flag: repo + dig2, new: repo + dig2},
 		{name: "tag and digest", old: repo + ":v0.1.0" + dig1, flag: repo + ":v0.3.0" + dig2, new: repo + ":v0.3.0" + dig2},
 		{name: "public", old: "ghcr.io/jobvm/controller" + dig1, new: "ghcr.io/jobvm/controller" + dig2, public: true},
-		{name: "name and folder", install: "ci-test", folder: "it's a ~folder $x", old: repo + ":v0.1.0", new: repo + ":0.3.0"},
+		{name: "name and folder", install: "ci-test", folder: "it's a ~folder $x", old: repo + ":v0.1.0", new: repo + ":v0.3.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			install := tc.install

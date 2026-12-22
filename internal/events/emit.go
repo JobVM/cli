@@ -46,6 +46,10 @@ type Event struct {
 	// Details holds a few fields for this event only. Use names and small
 	// values: strings, numbers and booleans. Never put a secret, a token,
 	// the log text of a job or the value of an environment variable here.
+	// A field has one type in all events: the BigQuery sink has one table
+	// (TestDetailFieldHasOneType). Each key of a map is a column there, and a
+	// table has at most 10,000 columns: no key comes from a job, a workflow
+	// file or a repository. Use a list of objects with a name.
 	Details map[string]any
 }
 

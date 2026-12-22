@@ -59,3 +59,9 @@ func TestRunes(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintable(t *testing.T) {
+	if got := Printable("aé€ \x1b[2J\n\u202eb\u009b"); got != "aé€  [2J  b " {
+		t.Errorf("%q", got)
+	}
+}

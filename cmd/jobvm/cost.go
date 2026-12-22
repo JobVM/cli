@@ -97,8 +97,7 @@ func costCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		}
 	}
 	if c.provider == "gcp" {
-		o := costOrigin(ctx, c)
-		q.EventOrigin, q.EventOriginSince = o.Token, o.Since
+		q.EventOrigin = costOrigin(ctx, c).Clause()
 	}
 	src, err := newCostSource(ctx, c.provider, c.project)
 	if err != nil {

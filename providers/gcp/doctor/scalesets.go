@@ -55,7 +55,7 @@ func (c *Checker) scaleSets(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-scaleSetWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	es, err := ReadLogs(ctx, c.API, c.F.Project, scaleSetFilter(c.F.Origin(), install, since), scaleSetMaxLines)
+	es, err := ReadLogs(ctx, c.API, c.F.Project, scaleSetFilter(c.origin(ctx), install, since), scaleSetMaxLines)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}

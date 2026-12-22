@@ -416,7 +416,7 @@ func (m *Manager) send(ctx context.Context) {
 	m.finish(ctx, day, result, code, body)
 	d := map[string]any{"day": day, "bytes": len(body)}
 	if status != 0 {
-		d["status"] = status
+		d["http_status"] = status
 	}
 	if serr != nil {
 		d["code"] = code

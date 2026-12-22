@@ -14,14 +14,20 @@ import (
 )
 
 // The diagnostic archive (jobvm logs --full) must never hold a secret.
-// Two layers protect it:
+// Three layers protect it:
 //
 //  1. VM metadata: an allow list of keys. Each other key is dropped, and
 //     only its name stays in the archive.
-//  2. All text: scrub replaces values that look like secrets (GitHub
-//     tokens, private keys, bearer tokens, JWTs, signed URL parts,
+//  2. All text: scrub replaces values that look like secrets (tokens
+//     with a known form, private keys, bearer tokens, JWTs, signed URL parts,
 //     passwords in URLs, long base64 blobs, key=value pairs whose key
-//     names a secret).
+//     names a secret). It scrubs each string before the JSON encoding.
+//  3. The check (leak) of each file before the write. It has its own rules
+//     and its own decoder, so it can find what scrub misses. The command
+//     removes the text that it finds (archive.removeLeaks).
+//
+// A secret with another form can still stay. The user must read the
+// archive before the send.
 
 // metadataAllow are the VM metadata keys whose values go into the
 // archive. They hold settings, names and paths, never secrets. A key
@@ -104,5 +110,5 @@ const redacted = scrubpkg.Redacted
 // scrub replaces values that look like secrets (internal/scrub).
 func scrub(s string) string { return scrubpkg.Text(s) }
 
-// leak returns the first strong secret shape in s, or "".
+// leak returns the name of the first secret form in s, or "".
 func leak(s string) string { return scrubpkg.Leak(s) }

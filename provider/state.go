@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -162,6 +163,20 @@ func conflictWait(ctx context.Context, n int) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// StateMap decodes a state value that is a JSON object. It keeps the
+// entries that it can read. The map is never nil: JSON null makes a map
+// nil, and a write to a nil map panics.
+func StateMap[V any](b []byte) map[string]V {
+	m := map[string]V{}
+	if len(b) > 0 {
+		_ = json.Unmarshal(b, &m) // a bad value starts again
+	}
+	if m == nil {
+		m = map[string]V{}
+	}
+	return m
 }
 
 // Version returns a version string for a value (a SHA-256 prefix). Stores

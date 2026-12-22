@@ -65,6 +65,12 @@ func TestParseGuestAndApplyStepNames(t *testing.T) {
 		AttrHealth:    healthJSON,
 		AttrStepNames: `{"v":1,"steps":{"__run":"Build","__run_2":"Test"}}`,
 	})
+	// A newer agent names a repeated ID (the post step).
+	post := ParseGuest(map[string]string{AttrHealth: healthJSON, AttrStepNames: `{"v":1,"steps":{"__actions_checkout#6":"Post Run actions/checkout@v7"}}`})
+	post.Health.ApplyStepNames(post.StepNames)
+	if post.Health.Steps[0].Name != "" || post.Health.Steps[2].Name != "Post Run actions/checkout@v7" {
+		t.Errorf("a repeated ID: %+v", post.Health.Steps)
+	}
 	if g.Health == nil {
 		t.Fatal("nil health")
 	}

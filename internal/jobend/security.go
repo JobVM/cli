@@ -126,11 +126,10 @@ func ParseSecurity(v string) (Security, bool) {
 		if e.S == "warn" {
 			sev = "warn"
 		}
-		ev := SecurityEvent{Kind: e.K, Severity: sev, Pid: max(0, min(e.Pid, 1<<22)),
+		// ms drops a bad time. JSON has no form for a year above 9999: one
+		// such time removed the details of all events of the job.
+		ev := SecurityEvent{Time: ms(e.T), Kind: e.K, Severity: sev, Pid: max(0, min(e.Pid, 1<<22)),
 			Exe: printable(e.Exe, maxSecExe), Step: printable(e.Step, maxSecStep), Detail: printable(e.D, maxSecDetail)}
-		if e.T > 0 {
-			ev.Time = time.UnixMilli(e.T).UTC()
-		}
 		s.Events = append(s.Events, ev)
 		if s.Counts[e.K] == 0 {
 			s.Counts[e.K] = 1 // the count of a report with a bad N

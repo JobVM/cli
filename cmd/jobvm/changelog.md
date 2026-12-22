@@ -9,6 +9,369 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.2.1] - 2026-12-22
+
+### Upgrade notes
+
+- `events_bigquery = true`: some fields of `details` in the controller
+  events have a new name, because one field had two JSON types. BigQuery
+  refused the rows with the second type. When your table has a wrong
+  column type from an older version, make the table again one time. The
+  steps and the list of the names are in
+  [docs/events.md](https://jobvm.dev/docs/events#one-type-for-each-field).
+  Change your own queries, log filters and alerts that read an old name.
+  The events that BigQuery refused before are not in the table.
+- `insights = true` (the default), also with no BigQuery event table:
+  run `terraform apply` with the new module version. A new controller
+  image alone is not sufficient. The plan changes the views
+  `step_facts`, `build_facts`, `run_paths` and `coverage_daily`, and the
+  scheduled query `NAME-insights-tables`. With alerts on, it also
+  replaces `time_sleep.alert_metrics[0]`, which is only a timer. It
+  deletes no data. Three objects of the events are now lists:
+  `step_name_list`, `reason_counts` and `ext_counts`. The new insights
+  views read both forms. The old views do not read the new lists: they
+  show no build reasons and no file extensions for the new jobs. They
+  also keep the faults of the views that are in Fixed. The older days of
+  `insights_tables = true` can need one more step
+  ([docs/events.md](https://jobvm.dev/docs/events#wrong-step-names-of-older-days)).
+- eBPF plugin: the fix of the health report (see Fixed) is in the runner
+  image. An image family gives you the new image without an action. When
+  you use a fixed image name or your own image, change to a new image or
+  build it again. An old image works with 1.2.1, but a job with many
+  short steps still loses its last steps in the report.
+- The scan of the queued jobs reads all known repositories now. It can
+  make more GitHub calls than in 1.2.0 (the limit stays 720 in one
+  hour). `JOBVM_QUEUED_SCAN_REPOS` is now the number of repositories
+  that the scan reads first. Before, it was the number of all
+  repositories that the scan read. To limit the calls, set
+  `JOBVM_QUEUED_SCAN_CALLS`. The value -1 of `JOBVM_QUEUED_SCAN_REPOS`
+  turns the scan off, as before. Put these settings in the Terraform
+  variable `controller_extra_env`, for example `controller_extra_env = {
+  JOBVM_QUEUED_SCAN_CALLS = "360" }`.
+- A rollback to 1.2.0 or older: the old names of the event fields come
+  back. See [docs/upgrade.md](https://jobvm.dev/docs/upgrade#rollback)
+  for the effect on the insights and on the BigQuery event table.
+- Two installs that use `env=`: upgrade both. Until then, a job with a
+  wrong label part can wait, or both installs can fail it.
+- GitLab CI (preview) with `gitlab.unprotected_runners = true`: before
+  the upgrade, turn off fork pipelines and merged results pipelines in
+  each project of `gitlab.projects`. A project with one of the two
+  settings on gets no VM. A project that is only in a group of
+  `gitlab.groups` also gets no VM.
+
+### Known issues
+
+- Do not copy the folder of an install to make a second install. The
+  copy still belongs to the first install, through the Terraform state
+  or the `backend` block in it. When you then change `name`, `region` or
+  `project_id` in `main.tf`, the plan deletes the first install, with
+  its caches, and makes a new one. `jobvm install` and `terraform apply`
+  do this after you approve the plan. Version 1.2.0 and older have this
+  fault too. For a second install, use a new, empty folder, a new name
+  and a new `env`
+  ([docs/cli.md](https://jobvm.dev/docs/cli#the-first-settings-and-a-second-install)).
+  Read its first plan: it must only add resources. When it shows a
+  change or a destroy, stop and do not approve it.
+
+### Security
+
+- Pre-start VMs (`prestart = "on"`) with organization runners: the VM
+  now gets the same settings for organization runners as the VM of a
+  normal launch. An install with `prestart = "off"` (the default) or
+  with repository runners has no change.
+- The `jobvm` command no longer prints a terminal control character that
+  is in a job name, a label or a log line. Before, a text of a job could
+  change the terminal of the operator. Install the `jobvm` command of
+  this version on each computer that you use it on: an upgrade of the
+  controller does not change the command.
+- `jobvm logs --full`: the archive has only file names inside of its own
+  folder. Before, a text of a job could change a file name in the
+  archive. Look at the names of an archive of an older version before
+  you extract it (`tar -tzf FILE`), and extract it in a new, empty
+  folder. Do not extract it when a name starts with `/` or has `..`.
+- The scrub also removes the value of a key with `passphrase`. In JSON,
+  and in a log line that has JSON, it also removes each string and
+  number of a list whose key names a secret.
+- `jobvm logs --full`, `jobvm doctor --json`, `jobvm install --json` and
+  the optimizer API now also remove these secret values: a value in
+  single quotes (`password='VALUE'`), a value in quotes with spaces, a
+  value in JSON that is inside a string, an `X-Api-Key` header, a URL
+  with a password and no user (`redis://:VALUE@host`), and a GitHub
+  installation token of the form `ghs_ID_JWT`. They also remove a token
+  with a known form when no key name is before it: GitHub, GitLab,
+  Google, AWS, Slack, Stripe and npm. An archive of an older version can
+  contain such a value: read it before you share it.
+- `jobvm logs --full`, `jobvm doctor --json`, `jobvm install --json` and
+  the optimizer API now also remove a secret with an encoded character
+  or a terminal color before it or inside it. Before, a token directly
+  after a color stayed in the VM log entries of the archive. The scrub
+  now reads JSON in JSON, URL and HTML escapes. It also knows all GitLab
+  token prefixes (for example `gldt-`, `glptt-` and `glcbt-`), Docker
+  Hub tokens and the registry login in a Docker or npm config file.
+- `jobvm logs --full`: the last check before the write has its own rules
+  now, so it can find a token that the scrub misses. The command then
+  removes the line, and a note names the file, the line and the form in
+  the summary. Before, it wrote no archive. The scrub knows only common
+  forms of secrets: read the archive before you send it.
+- `jobvm logs --full`, `jobvm doctor --json`, `jobvm install --json` and
+  the optimizer API now also remove a PGP or an SSH2 private key, the
+  value of an option such as `--password VALUE`, a value with a quote
+  inside of it in a shell (`'\''`), and the first line of a YAML text
+  block. The scrub also reads a large log faster.
+- GitLab CI (preview): with `gitlab.unprotected_runners = true`, JobVM
+  launches a VM only for a project of `gitlab.projects` that has
+  `ci_allow_fork_pipelines_to_run_in_parent_project = false` and no
+  merged results pipelines. Before, the runner of another job could take
+  the job of a fork merge request. After a change of
+  `gitlab.unprotected_runners` to `false`, the controller also protects
+  the runners that exist. `jobvm doctor` (`gitlab.protected`) fails when
+  the setting is not right.
+
+### Fixed
+
+- Worker pools with Incus: a restart of the Incus daemon no longer ends
+  the running jobs. Before, the worker deleted the VM of a job when one
+  status call to Incus failed.
+- Docker layer cache: a repository with a name such as `.github`, `app-`
+  or `a--b` gets a new cache path. Its first build after the upgrade has
+  no layer cache. With the gate, a VM that started before the upgrade
+  can still use its old path. See
+  [docs/docker-cache.md](https://jobvm.dev/docs/docker-cache#env-vars-of-the-job).
+- eBPF plugin: the redaction of process arguments knows more forms:
+  `curl -u`, `docker login -p`, `redis-cli -a`, `gpg --passphrase`,
+  `openssl -pass`, a URL with a password and no user, more token
+  headers, and a value in quotes with spaces. It no longer hides the
+  `-p` of a command that follows, for example `mkdir -p`. The fix is in
+  the runner image: an install with a fixed image name or its own image
+  needs a new image to get it.
+- Linux runner images: a VM starts its runner when the metadata server
+  of Google Cloud answers late. Before, the startup unit stopped after
+  20 to 30 s without an answer and did not start again. The janitor then
+  replaced the VM after 5 to 15 minutes, and the job waited. The fix is
+  in the runner image: a fixed image name or your own image needs a new
+  image.
+- Job summary: "Top steps by time" and "Top steps by memory" could show
+  the name of a skipped step for the time of another step. The name now
+  comes from the step ID. When the name is not sure, the summary shows
+  the step ID. The times were correct. Versions 0.1.2 to 1.2.0 have this
+  error. See
+  [docs/job-summary.md](https://jobvm.dev/docs/job-summary#step-names).
+- Job summary: a step name with `##[error]` or a different old workflow
+  command ran that command when the summary printed the name. The log
+  now shows `# #[error]`.
+- Insights: the BigQuery views `step_facts`, `step_daily` and
+  `baselines` could have the GitHub name of a different step
+  (`gh_step_name`, `gh_step_number`, `step_name`, `step_key`). This
+  occurred when the number of eBPF steps was equal to the number of
+  GitHub steps by chance. A job with such a mismatch now has no GitHub
+  names. `step` and all measured values were correct. With
+  `insights_tables = true`, the daily query corrects only the last
+  `insights_refresh_days` days. Older days keep the wrong names. To
+  correct them, see
+  [docs/events.md](https://jobvm.dev/docs/events#wrong-step-names-of-older-days).
+- Insights with `insights_step_names = true`: the end process of JobVM
+  no longer gets the name of the last step when the job skips that step.
+  A pre step and a post step now have their own names.
+- BigQuery sink: BigQuery refused some controller events, because a
+  field of `details` was a number in one event and a text in another.
+  Each field now has one type in all events. See Upgrade notes.
+- BigQuery sink: a job or a repository could add columns to the table of
+  the events without a limit, with the names of steps, build reasons or
+  file extensions. A table has at most 10,000 columns, and at the limit
+  it refuses events with a new name. These names are now values in
+  lists.
+- `jobvm upgrade`: with the public image in `controller_image`, the
+  command wrote a tag with no `v` (`:1.2.0`). The registry has no such
+  tag. It now writes `:v1.2.0`. The tag of your own image keeps its
+  form.
+- A job that JobVM ignores is no longer silent. A queued job for another
+  `env=`, or with a label such as `jobvm-cpu=2`, writes an `INFO` event
+  `webhook.received` with the reason `env_mismatch` or `label_mismatch`.
+  The number of these events has a limit. See
+  [docs/events.md](https://jobvm.dev/docs/events#jobs-that-the-install-ignores).
+- `jobvm logs JOB_URL` ends with the reason of a job that waits and the
+  next step. When JobVM has no line of the job, the command reads the
+  labels of the job from GitHub with your token.
+- `jobvm doctor --stage first-job` names the reason of each job that
+  waits more than 10 minutes, and shows the waiting jobs that the
+  install ignores. The console job page shows the reason too.
+- A job with a wrong label part and an `env=`, for example
+  `jobvm/cpus=4/env=test`, now fails with the label error in the install
+  `test`. Before, only the install `production` took such a job. With no
+  such install, the job waited with no message.
+- `jobvm logs` prints no control character of a log line or a label.
+  `jobvm status` and the tables of the reports print none of a job name
+  or a workflow name.
+- `jobvm status` with a wrong `--region` or `--name` names the two
+  flags. Before, it showed `VMs: 0` and "not a valid location".
+- Home lab: a damaged line in the queue journal no longer stops the
+  controller at each start.
+- A state object with a `null` value (for example, after an edit by
+  hand) no longer stops the check of the queued jobs, the prediction of
+  the warm pool, or the launches. The controller drops the value and
+  goes on.
+- `job.security`: an event with a time after the year 9999 no longer
+  removes the details of all events of the job.
+- `github_host` refuses a percent escape, each kind of space, and each
+  character that does not print, for example a no-break space from a web
+  page. The controller accepted such a name before.
+- GitLab CI (preview): the behavior now follows the source of GitLab
+  v19.7 and gitlab-runner v19.5.3. Before, each GitLab job failed with
+  "prepare environment: exit status 1", because of the `.bash_logout`
+  file of the runner user. A job of a later stage (`created`) gets no VM
+  before it can run. The agent finds the job in the log of the real
+  `gitlab-runner`, so the timeline, the usage count and the spot retry
+  work. A merge request pipeline of two protected branches gets a VM. A
+  job in `canceling` after a spot loss is retried. With a group and its
+  subgroup in `gitlab.groups`, each one has its own runner. Not tested
+  on a real GitLab.
+- Doctor check `gcp.insights-coverage`: a false WARN for the profile
+  record is gone. The insights view `coverage_daily` counted another
+  part of the health report, which a job with many steps does not have.
+  It now counts the jobs with a job profile. Run `terraform apply` with
+  the new module version to get the new view. The view is also correct
+  for the days before. With the old view, the check does not use the
+  profile count and says so.
+- Health report of the eBPF plugin: a job with many short steps lost its
+  last steps, because the report has a limit of 8 KiB. In our CI, 24% of
+  the jobs of one day had this fault. The report now first drops the
+  pressure and disk values of the shortest steps, so the steps stay.
+  When a job has too many steps, `steps_dropped` counts the missing
+  ones. `jobvm timeline` and the doctor check `gcp.insights-coverage`
+  print the count of such jobs. This fix needs a new runner image. Old
+  and new images work with old and new controllers.
+- A job with a lost `queued` webhook could wait until GitHub cancelled
+  it after 24 h: the scan of queued jobs read only the 10 repositories
+  with the newest webhooks, and the 5 newest runs of each status. Now it
+  reads all known repositories and all their runs in turn. The longest
+  wait is 10 min with 10 repositories (before: more than 15 min), and 53
+  min with 200 idle repositories. The scan makes at most 720 GitHub
+  calls in one hour, as before (`JOBVM_QUEUED_SCAN_CALLS`). It stops
+  when less than 20% of the GitHub calls of an owner are left, as the
+  optional steps do. See
+  [docs/architecture.md](https://jobvm.dev/docs/architecture#longest-wait-after-a-lost-webhook).
+- A `queued` webhook that came after the scan launched its job started a
+  second launch task. Now it starts none.
+- The janitor could drop the index entry of a new queued job between the
+  two state writes of its record. When the launch of that job then
+  failed, the job got no relaunch. Now a new entry stays for at least 1
+  min.
+- The repository notes of the scan no longer share one state object.
+  That object got HTTP 429 answers with many controller instances.
+- Console: the checks `gcp.tasks` and `gcp.tasks-completion` showed a
+  false FAIL ("controller cannot enqueue"). The controller cannot read
+  the IAM policy of the project, and the checks took this as a missing
+  right. The console now asks Cloud Tasks for the permissions of the
+  controller. The controller gets no new role.
+- `jobvm doctor` and the console: a refused read (HTTP 403) is no longer
+  a FAIL. The checks `gcp.tasks`, `gcp.tasks-completion`, `gcp.images`,
+  `gcp.image-aliases`, `gcp.overflow-regions` and `gcp.egress-nat` had
+  this fault. They now say "not checked" and name the read. One case
+  stays a FAIL: in the console, Google refuses the controller the read
+  of a runner image. Then each launch with that image fails.
+- The job page of the console shows why JobVM stopped a job before its
+  first step, for example an unknown label key such as `jobvm/cpus=4`,
+  and the next step. Before, the page showed only "No error signature".
+  The event `job.dead` has the cause in the field `detail`.
+- The overview page of the console shows the operator mode. When the
+  install is paused or draining, a line at the top says that new jobs
+  stay queued, with the reason and the next step.
+- The commands that `jobvm` and the console print as next steps have
+  `--project`, and `--region` and `--name` when they are not the default
+  or when you gave them. Before, a copied command from a second install
+  acted on the install `jobvm`.
+- `jobvm logs` shows only the controller lines of the install of
+  `--name`, with the lines of its scale set listener. `jobvm logs
+  --full` does the same for the archive. Before, it mixed in the lines
+  of another install in the project. When only another install has lines
+  of the job, the command says so. It also does not say "is gone" for a
+  job that never had a VM. The reasons of the doctor stage `first-job`
+  use the lines of one install too.
+- The doctor check `gcp.insights-coverage` says in the text of a PASS
+  when it did not check the job profiles. Before, only `--json` and `-v`
+  showed it. The check no longer shows a timeline share above 100%: it
+  gives the two counts.
+- `jobvm upgrade` does not show the HTML comments of the changelog in
+  the release notes.
+- The steps for a BigQuery event table that is older than 1.2.1
+  ([events.md](https://jobvm.dev/docs/events#a-table-that-is-older-than-121))
+  have the commands to look for old revisions and to compare the rows.
+  They say that the copy expires, and they work for each dataset name.
+- False events and cost lines after a new origin value: in 1.2.0, a
+  rollback to 1.1.0 with a later upgrade, or a new value with
+  `-replace`, made old false lines visible again in `jobvm events`,
+  `jobvm cost` and the console. Now these readers also get the earlier
+  values from the revisions of the Cloud Run service, and they ignore
+  such lines. The true old lines stay in the reports. The reason of a
+  waiting job follows the same rule: `jobvm logs`, `jobvm doctor --stage
+  first-job` and the console mark an old line with no value as `not
+  checked`. This needs no new right and no change in Terraform
+  ([docs/events.md](https://jobvm.dev/docs/events#origin-of-an-event)).
+- Doctor check `gcp.event-origin`: it now also counts false cost lines.
+  Before, a job that wrote only false cost lines gave no WARN. It also
+  works in the first hour of a new value.
+- Event and cost reports: Cloud Logging gives the last line of a full
+  page again on the next page, and JobVM counted it two times. Thus
+  `jobvm events`, `jobvm cost`, the console and the optimizer could
+  count 1 line too many for each 1,000 lines (500 for `job.timeline`).
+  The insights tables are not affected. Now each line counts one time.
+- A VM that does not start (it stays in `PROVISIONING` or `STAGING`) no
+  longer uses a place of `max_vms` until its maximum age. The janitor
+  deletes it after 15 minutes (or `idle_limit`, when it is longer) and
+  starts its queued job again. A VM with an online runner stays. This
+  rule is not for the VM of a scale set and not for a GitLab VM.
+- Slow VM starts at Google: a job that took the runner of another job
+  can leave a VM that a third job waits for. When the start of that VM
+  failed, the controller deleted the VM, and the third job waited for
+  the next check. The controller now makes a new VM for that job at
+  once. When the VM runs, it stays for that job.
+- Slow VM starts at Google: a VM that does not run 4 minutes after its
+  creation no longer counts as a free runner for a waiting job. Before,
+  the job could wait for more than 15 minutes.
+- Cleanup of a failed job on a spot VM: when the operation list of
+  Google Cloud was slow, the cleanup task failed after about 99 s with
+  `context deadline exceeded` (one ERROR line and HTTP 500). The VM was
+  gone before that, and the next try completed the task. Now the wait
+  for the preemption record counts the time of its checks, so the first
+  try passes. A check that hangs or fails still gives the ERROR line.
+- Two launch tasks of one job at the same time: the second task could
+  fail with `HTTP 409: Already exists` (one ERROR line and HTTP 500),
+  because the first task had made the runner registration again. The
+  next try completed the task. Now this is a wait, with a WARN line and
+  HTTP 429.
+- Two tasks of one job that write the same record at the same time: the
+  second task now waits with an INFO line and HTTP 429. Before, it wrote
+  an ERROR line and gave HTTP 500. When the record stays busy for more
+  than 5 tries, or when the task has another error too, the ERROR line
+  stays.
+- Cancel of a queued job: when the controller had made a second VM for
+  the job (`-a2` in the VM name), that idle VM stayed until its idle
+  limit. The cleanup of the job now looks at the VMs of the 10 newest
+  attempts. It does not do this when the GitHub budget is low.
+- `max_vms` and `max_vcpus`: a free place could stay empty for up to 5
+  minutes while jobs waited. This occurred when a VM went during its
+  start, for example after the cancel of its job. The controller started
+  the waiting jobs before the place was free. Now it starts them again
+  when the place is free, some seconds after the end of the VM start.
+  The number of VMs does not go over the limit.
+- Insights view `run_paths`: the column `exts` had the file extension in
+  quote characters (`".js"`) and `NULL` in place of the count of files.
+  Version 1.2.0 and older have this fault for each extension. The new
+  view is also correct for the older days. Run `terraform apply` with
+  the new module version to get it.
+- `jobvm logs` of a job that waits after a swap: the VM with the name of
+  the job can run another job. The command printed the log of that VM.
+  Now it names the other job, and it prints the controller lines, the
+  reason and the next step of your job. When your job runs on another
+  VM, the command names that VM.
+- `jobvm logs` of a job that did not start yet also prints the reason
+  and the next step when the VM of the job exists.
+- `jobvm logs` no longer stops with `HTTP 400: The resource ... is not
+  ready` while Google Cloud makes the VM. It says so in clear words.
+- `jobvm timeline` names the jobs whose report does not have all steps
+  (the 10 newest), with the count of the missing steps when the report
+  has it. `--json` has them in `steps_cut`.
+
 ## [1.2.0] - 2026-12-22
 
 ### Upgrade notes
@@ -5693,6 +6056,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.2.1]: https://github.com/jobvm/cli/releases/tag/v1.2.1
 [1.2.0]: https://github.com/jobvm/cli/releases/tag/v1.2.0
 [1.1.0]: https://github.com/jobvm/cli/releases/tag/v1.1.0
 [1.0.0]: https://github.com/jobvm/cli/releases/tag/v1.0.0

@@ -131,8 +131,12 @@ func (c *Checker) aliasPath(ctx context.Context, arch, path string, minDisk int,
 		switch {
 		case IsNotFound(err):
 			return provider.Fail, p + ": not found", "build the image or fix the path in images"
+		case c.selfDenied(err):
+			return provider.Fail, p + ": the controller has no permission to read the image", "grant roles/compute.imageUser on project " + project + " to " + c.F.ControllerSA()
 		case IsDenied(err):
-			return provider.Fail, p + ": no right to read the image", "grant roles/compute.imageUser on project " + project + " to " + c.F.ControllerSA()
+			// The refused read is of the account that runs the check. It
+			// does not prove that the controller cannot use the image.
+			return provider.Warn, p + ": not checked, no permission to read the image", "check that " + c.F.ControllerSA() + " has roles/compute.imageUser on project " + project
 		}
 		return provider.Fail, fmt.Sprintf("%s: %v", p, err), ""
 	}

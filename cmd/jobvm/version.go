@@ -55,10 +55,16 @@ func versionCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 // default region us-central1.
 func noService(f *gcpdoctor.Facts, c common) error {
 	hint := ""
-	if gcpdoctor.IsNotFound(f.ServiceErr) {
+	if noInstall(f) {
 		hint = fmt.Sprintf(". Check --region (now %s) and --name (now %s); main.tf has the values", c.region, c.name)
 	}
 	return fmt.Errorf("read the Cloud Run service %s: %w%s", f.ServiceName(), f.ServiceErr, hint)
+}
+
+// noInstall tells if the region has no install of this name, or if the
+// region does not exist: Google answers 404, 400 or 403 for a wrong region.
+func noInstall(f *gcpdoctor.Facts) bool {
+	return f.Service == nil && (gcpdoctor.IsNotFound(f.ServiceErr) || gcpdoctor.IsNoLocation(f.ServiceErr))
 }
 
 func printVersions(ctx context.Context, api gcpdoctor.API, hc *http.Client, c common, asJSON bool, out io.Writer) (int, error) {
@@ -91,7 +97,7 @@ func printVersions(ctx context.Context, api gcpdoctor.API, hc *http.Client, c co
 		return 1, nil
 	}
 	if len(mis) > 0 {
-		fmt.Fprintf(out, "mismatch: release %s; %v (jobvm doctor --only gcp.versions)\n", v.Release(), mis)
+		fmt.Fprintf(out, "mismatch: release %s; %v (%s)\n", v.Release(), mis, c.cmd("jobvm doctor --only gcp.versions"))
 		return 1, nil
 	}
 	return 0, nil

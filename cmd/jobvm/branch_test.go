@@ -254,6 +254,7 @@ func TestDispatchDoctorStatusAndLogs(t *testing.T) {
 	}
 
 	f := newFakeAPI()
+	f.get["https://run.googleapis.com/v2/projects/test-proj/locations/us-central1/services/jobvm-controller"] = map[string]any{"name": "jobvm-controller"}
 	f.get["https://compute.googleapis.com/compute/v1/projects/test-proj/aggregated/instances"] = map[string]any{
 		"items": map[string]any{
 			"zones/us-central1-a": map[string]any{"instances": []any{
@@ -579,7 +580,7 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 	now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 	for _, enf := range []*bool{&fFalse, &fTrue} {
 		out.Reset()
-		writeLicense(&out, license.Status{
+		writeLicense(&out, common{}, license.Status{
 			InstallID:   "inst-1",
 			Lease:       &license.Lease{LeaseID: "l1", LicenseID: "lic-12345678", Tier: "team", JobLimit: 5000, IssuedAt: now, ExpiresAt: now.Add(24 * time.Hour)},
 			LastRefresh: now,
@@ -738,7 +739,7 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 		s.Limits.DailyUSD, s.Limits.MonthlyUSD, s.Limits.StopRatio = 50, 500, 1.0
 		s.Limits.Owners = map[string]float64{"other": 100}
 		s.Caps.MaxVMs, s.Caps.MaxVCPUs = 10, 40
-		writeSpendStatus(&out, s, !active)
+		writeSpendStatus(&out, common{}, s, !active)
 		if active && !strings.Contains(out.String(), "ACTIVE") {
 			t.Errorf("writeSpendStatus(active) =\n%s", out.String())
 		}

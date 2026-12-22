@@ -6,7 +6,8 @@
 // list, reset and delete, the version, the user of the token (GET
 // /user), the webhooks, the protected flag of a branch or tag, and merge
 // requests. It checks the
-// PRIVATE-TOKEN header. It is not a model of all GitLab rules.
+// PRIVATE-TOKEN header. contract.go adds the webhook deliveries, the
+// runner API and the rate limits. It is not a model of all GitLab rules.
 package gitlabtest
 
 import (
@@ -48,10 +49,19 @@ type Job struct {
 	Retried bool
 	// RunnerID is the runner that took the job. 0: no runner (null).
 	RunnerID int64
-	// User is the user name of the job. A retry of the fake gives the new
-	// job the user of the API token (Fake.TokenUser). This is the model
-	// of the fake: UNCONFIRMED with a real GitLab (TM-8).
+	// User is the user name of the job. A retry gives the new job the user
+	// of the API token (Fake.TokenUser), as GitLab does
+	// (app/services/ci/clone_job_service.rb).
 	User string
+	// PipelineID and StageIdx: see Fake.Pipeline. 0: the pipeline 1.
+	PipelineID int64
+	StageIdx   int
+	// Script is the job script for a real gitlab-runner. Trace is the job
+	// log that the runner sent.
+	Script []string
+	Trace  string
+
+	token string // the job token
 }
 
 // Request is one request to the fake.
@@ -63,7 +73,8 @@ type Request struct {
 
 // MR is one merge request of the fake.
 type MR struct {
-	Source, Target int64 // the project IDs
+	Source, Target             int64 // the project IDs
+	SourceBranch, TargetBranch string
 }
 
 // Runner is one runner of the fake.
@@ -123,9 +134,26 @@ type Fake struct {
 	// Calls) with this status.
 	FailRoute map[string]int
 	// CancelTo is the status of a running job after a cancel. Empty:
-	// "canceled". "canceling" is the status of a GitLab that waits for the
-	// runner (UNCONFIRMED for a runner that is gone).
+	// "canceling": GitLab waits for a runner that supports the graceful
+	// cancel, and gitlab-runner reports that (network/gitlab.go,
+	// CancelGracefully; app/models/concerns/ci/has_status.rb). When the
+	// runner is gone, a GitLab cron job ends the job after 30 minutes
+	// (app/services/ci/stuck_builds/drop_canceling_service.rb).
 	CancelTo string
+	// NoRetryCanceling models a GitLab that refuses the retry of a job in
+	// the status canceling.
+	NoRetryCanceling bool
+	// ProjectFields adds fields to the answer of GET /projects/:id, by
+	// project ID, for example the fields that only a Maintainer sees.
+	ProjectFields map[int64]map[string]any
+	// Limits has the calls that are left for a route ("METHOD path" as in
+	// Calls). At 0, the fake answers 429 with Retry-After.
+	Limits map[string]int
+
+	hookSecret []byte
+	hookAt     func() time.Time
+	outbox     []Delivery
+	nextHook   int64
 
 	next int64
 	srv  *httptest.Server
@@ -283,6 +311,9 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, map[string]string{"message": "fake failure"})
 		return
 	}
+	if f.limited(w, r.Method+" "+routeKey(parts)) || f.runnerAPI(w, r, parts) {
+		return
+	}
 	if f.Token != "" && r.Header.Get("PRIVATE-TOKEN") != f.Token {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "401 Unauthorized"})
 		return
@@ -366,7 +397,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			kind = "tag"
 		}
 		key := fmt.Sprintf("%d %s %s", pid, kind, name)
-		if !ok || f.Unknown[key] {
+		// The ref of a merge request pipeline is not a branch.
+		if !ok || f.Unknown[key] || strings.HasPrefix(name, "refs/") {
 			notFound(w, strings.ToUpper(kind[:1])+kind[1:])
 			return
 		}
@@ -379,7 +411,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound(w, "Merge Request")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"iid": iid, "source_project_id": m.Source, "target_project_id": m.Target})
+		writeJSON(w, 200, map[string]any{"iid": iid, "source_project_id": m.Source, "target_project_id": m.Target,
+			"source_branch": m.SourceBranch, "target_branch": m.TargetBranch})
 	case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "hooks":
 		m := f.Projects
 		if parts[0] == "groups" {
@@ -408,7 +441,11 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var list []map[string]any
 		for _, rid := range slices.Sorted(maps.Keys(f.Runners)) {
 			rn := f.Runners[rid]
-			if rn.Type != typ || rn.OwnerID != id || (q.Get("type") != "" && q.Get("type") != rn.Type) {
+			// The group list has the runners of the ancestor groups too
+			// (app/models/ci/runner.rb, group_or_instance_wide).
+			own := rn.OwnerID == id || (typ == "group_type" &&
+				strings.HasPrefix(strings.ToLower(pathOf(f.Groups, id)), strings.ToLower(pathOf(f.Groups, rn.OwnerID))+"/"))
+			if rn.Type != typ || !own || (q.Get("type") != "" && q.Get("type") != rn.Type) {
 				continue
 			}
 			list = append(list, map[string]any{"id": rn.ID, "description": rn.Description, "runner_type": rn.Type})
@@ -475,6 +512,23 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"id": rn.ID, "description": rn.Description, "runner_type": rn.Type,
 			"tag_list": rn.Tags, "projects": projects, "groups": groups, "access_level": rn.AccessLevel})
+	case r.Method == http.MethodPut && len(parts) == 2 && parts[0] == "runners":
+		// lib/api/ci/runners.rb, "Update a runner"
+		id, _ := strconv.ParseInt(parts[1], 10, 64)
+		rn := f.Runners[id]
+		if rn == nil {
+			notFound(w, "Runner")
+			return
+		}
+		var in struct {
+			AccessLevel string `json:"access_level"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || (in.AccessLevel != "ref_protected" && in.AccessLevel != "not_protected") {
+			writeJSON(w, 400, map[string]string{"error": "access_level does not have a valid value"})
+			return
+		}
+		rn.AccessLevel = in.AccessLevel
+		writeJSON(w, 200, map[string]any{"id": rn.ID, "description": rn.Description, "runner_type": rn.Type, "access_level": rn.AccessLevel})
 	case r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "projects" && parts[2] == "jobs" && (parts[4] == "cancel" || parts[4] == "retry"):
 		pid, ok := ref(f.Projects, parts[1])
 		jid, _ := strconv.ParseInt(parts[3], 10, 64)
@@ -485,28 +539,32 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if parts[4] == "cancel" {
 			switch j.Status {
-			case "created", "pending", "running":
-				j.Status = "canceled"
-				if f.CancelTo != "" && j.Status == "canceled" {
-					j.Status = f.CancelTo
-				}
-				if j.Status == "canceled" {
-					j.Finished = time.Now()
+			case "created", "pending":
+				f.end(j, "canceled")
+			case "running":
+				if f.CancelTo == "canceled" {
+					f.end(j, "canceled")
+				} else {
+					j.Status = "canceling"
+					f.hook(j)
 				}
 			}
 			writeJSON(w, 201, f.jobJSON(j))
 			return
 		}
-		if (j.Status != "failed" && j.Status != "canceled") || j.Retried {
+		// app/models/ci/processable.rb, retryable?
+		if !slices.Contains([]string{"success", "failed", "canceled", "canceling"}, j.Status) || j.Retried ||
+			(j.Status == "canceling" && f.NoRetryCanceling) {
 			writeJSON(w, 403, map[string]string{"message": "403 Forbidden - Job is not retryable"})
 			return
 		}
 		f.next++
 		nj := *j
 		nj.ID, nj.Status, nj.Started, nj.Finished, nj.RetryOf, nj.Retried, nj.CreatedAt = f.next, "pending", time.Time{}, time.Time{}, j.ID, false, time.Now()
-		nj.RunnerID, nj.User = 0, f.TokenUser
+		nj.RunnerID, nj.User, nj.token, nj.Trace = 0, f.TokenUser, "", ""
 		j.Retried = true
 		f.Jobs[nj.ID] = &nj
+		f.hook(&nj)
 		writeJSON(w, 201, f.jobJSON(&nj))
 	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "runners":
 		id, _ := strconv.ParseInt(parts[1], 10, 64)
@@ -523,7 +581,9 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) projectJSON(id int64) map[string]any {
 	p := pathOf(f.Projects, id)
-	return map[string]any{"id": id, "path_with_namespace": p, "web_url": f.URL() + "/" + p, "default_branch": "main"}
+	m := map[string]any{"id": id, "path_with_namespace": p, "web_url": f.URL() + "/" + p, "default_branch": "main"}
+	maps.Copy(m, f.ProjectFields[id])
+	return m
 }
 
 func (f *Fake) jobJSON(j *Job) map[string]any {
@@ -532,10 +592,7 @@ func (f *Fake) jobJSON(j *Job) map[string]any {
 	if tags == nil {
 		tags = []string{}
 	}
-	refName, source := j.Ref, j.Source
-	if refName == "" {
-		refName = "main"
-	}
+	source := j.Source
 	if source == "" {
 		source = "push"
 	}
@@ -556,11 +613,11 @@ func (f *Fake) jobJSON(j *Job) map[string]any {
 	if j.User != "" {
 		user = map[string]any{"id": f.userID(j.User), "username": j.User}
 	}
-	return map[string]any{"id": j.ID, "name": j.Name, "status": j.Status, "stage": "test", "ref": refName, "tag": j.RefIsTag,
-		"source": source, "tag_list": tags, "runner": runner, "user": user,
+	return map[string]any{"id": j.ID, "name": j.Name, "status": j.Status, "stage": "test", "ref": j.ref(), "tag": j.RefIsTag,
+		"tag_list": tags, "runner": runner, "user": user,
 		"web_url": fmt.Sprintf("%s/%s/-/jobs/%d", f.URL(), p, j.ID), "created_at": j.CreatedAt.UTC().Format(time.RFC3339Nano),
 		"started_at": ts(j.Started), "finished_at": ts(j.Finished),
-		"pipeline": map[string]any{"id": 1, "project_id": j.ProjectID}}
+		"pipeline": map[string]any{"id": j.pipeline(), "project_id": j.ProjectID, "source": source}}
 }
 
 // userID returns the ID of a user name. Hold Mu.
@@ -584,6 +641,8 @@ func routeKey(parts []string) string {
 		switch {
 		case i == 1 && (parts[0] == "projects" || parts[0] == "groups" || parts[0] == "runners"):
 			out[i] = ":id"
+		case i == 1 && parts[0] == "jobs" && p != "request":
+			out[i] = ":job_id"
 		case i == 3 && parts[0] == "projects" && parts[2] == "jobs":
 			out[i] = ":job_id"
 		case i == 3 && parts[0] == "projects" && parts[2] == "merge_requests":

@@ -188,19 +188,21 @@ const (
 	ActionWaiting    = "waiting"
 )
 
-// Action maps a GitLab job status to the neutral action. created and
-// pending wait for a runner ("queued"). The design does not know if
-// GitLab sends a job event for pending (section 2, UNCONFIRMED), so
-// both count.
+// Action maps a GitLab job status to the neutral action. Only pending
+// waits for a runner ("queued"). created is not in the queue: each job
+// of a pipeline starts with it, and a job of a later stage keeps it until
+// the stages before it end. GitLab sends a job event for both
+// (app/models/ci/build.rb at v19.7.0-ee: after_create, and the
+// transition to pending).
 func Action(status string) string {
 	switch status {
-	case "created", "pending":
+	case "pending":
 		return ActionQueued
 	case "preparing", "running":
 		return ActionInProgress
 	case "success", "failed", "canceled", "canceling", "skipped":
 		return ActionCompleted
-	case "manual", "scheduled", "waiting_for_resource", "waiting_for_callback":
+	case "created", "manual", "scheduled", "waiting_for_resource", "waiting_for_callback":
 		return ActionWaiting
 	}
 	return status

@@ -123,7 +123,7 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 		}
 	}
 	healthy := 0
-	stale := 0
+	stale, unread := 0, 0
 	var details []string
 	for _, p := range all {
 		if p.HealthState == "HEALTHY" {
@@ -133,7 +133,9 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 		if zone, name, ok := zoneAndName(p.Instance); ok {
 			ext, st := c.proxyVM(ctx, zone, name)
 			line += fmt.Sprintf(", egress IP %s, self test %s", ext, st)
-			if !strings.HasPrefix(st, "ok") {
+			if strings.HasPrefix(st, "unknown") {
+				unread++
+			} else if !strings.HasPrefix(st, "ok") {
 				stale++
 			}
 		}
@@ -151,6 +153,8 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 	case stale > 0:
 		r = warn("run gcloud compute instances get-serial-port-output VM --zone ZONE --project PROJECT; the self test writes guest attribute jobvm/egress",
 			"%d proxy VMs healthy, but %d self tests are not ok or older than %s", healthy, stale, selfTestMaxAge)
+	case unread > 0:
+		r = skip("%d proxy VMs healthy, but %d self tests are not checked: no permission to read the guest attributes", healthy, unread)
 	default:
 		r = pass("%d proxy VMs healthy in load balancer %s; self tests ok", healthy, c.proxyName())
 	}

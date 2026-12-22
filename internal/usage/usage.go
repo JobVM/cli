@@ -540,10 +540,7 @@ func (c *Counter) WarnOnce(ctx context.Context, key string, now time.Time) (bool
 	first := false
 	err := provider.UpdateState(ctx, c.Store, c.warnKey(month), func(b []byte) ([]byte, error) {
 		first = false // the store can call fn again after a conflict
-		m := map[string]time.Time{}
-		if len(b) > 0 {
-			_ = json.Unmarshal(b, &m)
-		}
+		m := provider.StateMap[time.Time](b)
 		if _, ok := m[key]; ok {
 			return b, nil
 		}

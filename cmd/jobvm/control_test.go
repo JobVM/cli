@@ -50,7 +50,22 @@ func TestControlStatusAndSetMode(t *testing.T) {
 		t.Errorf("bad command: %d", code)
 	}
 
-	code, out, err = runOut("control", "set-mode", "draining", "--reason", "image upgrade", "--by", "ops", "--project", "proj-p1")
+	// The flags come first: an error tells the order.
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"put the command before the flags", []string{"control", "--project", "proj-p1", "set-mode", "draining", "--reason", "x"}},
+		{"set-mode needs a mode", []string{"control", "set-mode", "--project", "proj-p1", "--reason", "x"}},
+		{`unknown argument "now"`, []string{"control", "set-mode", "draining", "--project", "proj-p1", "--reason", "x", "now"}},
+	} {
+		if code, _, err := runOut(c.args...); code != 2 || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %d %v, want %q", c.args, code, err, c.want)
+		}
+	}
+
+	// The mode can come after the flags.
+	code, out, err = runOut("control", "set-mode", "--project", "proj-p1", "--by", "ops", "draining", "--reason", "image upgrade")
 	if err != nil || code != 0 || !strings.Contains(out, "The operator mode is draining (it was active).") || !strings.Contains(out, "within about 30s") ||
 		!strings.Contains(out, "To go back: jobvm control set-mode active") {
 		t.Fatalf("set-mode: %d %v\n%s", code, err, out)

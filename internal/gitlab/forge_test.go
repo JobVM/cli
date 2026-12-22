@@ -50,7 +50,7 @@ func TestForgeContract(t *testing.T) {
 	fake.Projects["acme/web"] = 380
 
 	secret := []byte(signingToken)
-	job := jobBody(1977, "created")
+	job := jobBody(1977, "pending")
 	ping := []byte(`{"object_kind":"push","ref":"refs/heads/main","project_id":380}`)
 	tags := []string{"jobvm/cpu=4"}
 	forgetest.Run(t, forgetest.Harness{
@@ -274,4 +274,100 @@ func TestRunnerName(t *testing.T) {
 	if a == b || !strings.HasPrefix(a, "jobvm-jobvm-") || len(a) != len("jobvm-jobvm-")+12 {
 		t.Errorf("names %q %q", a, b)
 	}
+}
+
+// GitLab lists the runners of the ancestor groups for a subgroup too. The
+// runner of the parent group has the same name for the same tag. A runner
+// credential of the subgroup must not reset the token of the parent.
+func TestSubgroupRunnerIsNotTheParentRunner(t *testing.T) {
+	fake := gitlabtest.New()
+	defer fake.Close()
+	fake.Groups["tools"], fake.Groups["tools/sub"] = 90, 91
+	f := &gitlab.Forge{Client: &gitlab.Client{BaseURL: fake.URL()}, Tokens: &gitlab.MemTokens{}}
+	get := func(owner string) *provider.RunnerCredential {
+		t.Helper()
+		c, err := f.RunnerCredential(context.Background(), provider.CredentialRequest{Target: provider.ForgeTarget{Owner: owner},
+			Name: "jobvm-x-1", Labels: []string{"jobvm/cpu=2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	parent, sub := get("tools"), get("tools/sub")
+	if parent.RunnerID == sub.RunnerID {
+		t.Fatalf("one runner %d for the group and its subgroup", sub.RunnerID)
+	}
+	if got := fake.Runners[parent.RunnerID].Token; got != parent.Secret {
+		t.Error("the token of the parent group runner changed")
+	}
+	if got := fake.Runners[sub.RunnerID].OwnerID; got != 91 {
+		t.Errorf("the runner of the subgroup is in group %d", got)
+	}
+	if err := f.Cleanup(context.Background(), provider.ForgeTarget{Owner: "tools/sub"}, "jobvm-x-1"); err != nil {
+		t.Fatal(err)
+	}
+	if fake.Runners[parent.RunnerID] == nil || fake.Runners[sub.RunnerID] != nil {
+		t.Error("the cleanup of the subgroup did not delete only its runner")
+	}
+}
+
+// A change of gitlab.unprotected_runners from true to false must protect
+// the runner that exists: its token is in the store, and GitLab gives it
+// the jobs of fork merge requests until its access level changes.
+func TestRunnerCredentialProtectsAnEarlierRunner(t *testing.T) {
+	ctx := context.Background()
+	req := provider.CredentialRequest{Target: provider.ForgeTarget{Owner: "acme", Repo: "web"}, Name: "jobvm-x-1", Labels: []string{"jobvm/cpu=2"}}
+	setup := func(t *testing.T) (*gitlabtest.Fake, *gitlab.MemTokens) {
+		fake := gitlabtest.New()
+		t.Cleanup(fake.Close)
+		fake.Projects["acme/web"] = 380
+		store := &gitlab.MemTokens{}
+		f := &gitlab.Forge{Client: &gitlab.Client{BaseURL: fake.URL()}, Tokens: store, Unprotected: true}
+		if _, err := f.RunnerCredential(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		return fake, store
+	}
+	calls := map[string]func(f *gitlab.Forge) error{
+		"launch": func(f *gitlab.Forge) error { _, err := f.RunnerCredential(ctx, req); return err },
+		"setup":  func(f *gitlab.Forge) error { _, err := f.EnsureRunner(ctx, req); return err },
+		"rotate": func(f *gitlab.Forge) error { _, err := f.RotateToken(ctx, req); return err },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			fake, store := setup(t)
+			f := &gitlab.Forge{Client: &gitlab.Client{BaseURL: fake.URL()}, Tokens: store}
+			for range 2 {
+				if err := call(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r := fake.Runner("jobvm-x-1"); r.AccessLevel != "ref_protected" {
+				t.Errorf("access level %q, want ref_protected", r.AccessLevel)
+			}
+			if n := fake.Count("GET /runners/:id"); n != 1 {
+				t.Errorf("%d runner reads, want 1 for each process", n)
+			}
+		})
+	}
+	t.Run("earlier name", func(t *testing.T) {
+		fake, store := setup(t)
+		f := &gitlab.Forge{Client: &gitlab.Client{BaseURL: fake.URL()}, Tokens: store, Earlier: func(string, []string) string { return "jobvm-x-1" }}
+		r := req
+		r.Name = "jobvm-x-id-1"
+		if c, err := f.RunnerCredential(ctx, r); err != nil || c.Name != "jobvm-x-1" {
+			t.Fatalf("%v %v", c, err)
+		}
+		if r := fake.Runner("jobvm-x-1"); r.AccessLevel != "ref_protected" {
+			t.Errorf("access level %q, want ref_protected", r.AccessLevel)
+		}
+	})
+	t.Run("the access level cannot be read", func(t *testing.T) {
+		fake, store := setup(t)
+		fake.Fail = 403
+		f := &gitlab.Forge{Client: &gitlab.Client{BaseURL: fake.URL()}, Tokens: store}
+		if c, err := f.RunnerCredential(ctx, req); err == nil {
+			t.Errorf("a credential of a runner with an unknown access level: %v", c)
+		}
+	})
 }

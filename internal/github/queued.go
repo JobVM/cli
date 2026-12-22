@@ -26,52 +26,121 @@ type QueuedJob struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// QueuedQuery tells QueuedJobs what to read.
+type QueuedQuery struct {
+	// MaxRuns is the most runs of each status that the read looks at.
+	// It is also the page size of the run lists. 0: 5.
+	MaxRuns int
+	// QueuedPage and RunningPage are the pages of the two run lists (0
+	// or 1: the newest runs). QueuedRead has the pages for the next read.
+	QueuedPage, RunningPage int
+	// StartedBefore: skip a run whose latest attempt started after this
+	// time. Its jobs are not older than the attempt. Zero: no filter.
+	StartedBefore time.Time
+	// ExtraPages is the most job pages after the first page of each run
+	// (a run with more than 100 jobs), for all runs together.
+	ExtraPages int
+}
+
+// MaxCalls is the most API calls of a read with the query q.
+func (q QueuedQuery) MaxCalls() int { return 2 + 2*q.maxRuns() + max(q.ExtraPages, 0) }
+
+func (q QueuedQuery) maxRuns() int {
+	if q.MaxRuns <= 0 {
+		return 5
+	}
+	return min(q.MaxRuns, 100) // the largest page
+}
+
+// QueuedRead is the result of QueuedJobs. Calls is right also with an
+// error.
+type QueuedRead struct {
+	Jobs                    []QueuedJob
+	Calls                   int
+	NextQueued, NextRunning int // the pages of the next read
+}
+
+// maxSearchRuns is the most runs that GitHub returns for a list with a
+// status filter (REST reference, "List workflow runs for a repository").
+const maxSearchRuns = 1000
+
 // QueuedJobs lists the queued jobs of the workflow runs of a repository
 // that are "queued" or "in_progress" (a run with a running job can have
-// queued jobs, for example a matrix). It reads at most maxRuns runs of
-// each status, and the latest attempt of each run. API calls: 2, plus 1
-// for each run. It returns the number of calls with the jobs.
-func (c *Client) QueuedJobs(ctx context.Context, t Target, maxRuns int) ([]QueuedJob, int, error) {
-	if maxRuns <= 0 {
-		maxRuns = 5
-	}
+// queued jobs, for example a matrix). It reads one page of the runs of
+// each status, and the latest attempt of each run. A caller that gives
+// the next pages back reads all runs in turn. API calls: 2, plus 1 for
+// each run that the filter keeps, plus the extra job pages.
+func (c *Client) QueuedJobs(ctx context.Context, t Target, q QueuedQuery) (QueuedRead, error) {
+	n := q.maxRuns()
 	repo := "/repos/" + url.PathEscape(t.Owner) + "/" + url.PathEscape(t.Repo)
-	calls := 0
+	res := QueuedRead{NextQueued: q.QueuedPage, NextRunning: q.RunningPage}
 	var runs []int64
-	for _, st := range []string{"queued", "in_progress"} {
+	for _, l := range []struct {
+		status string
+		next   *int
+	}{{"queued", &res.NextQueued}, {"in_progress", &res.NextRunning}} {
 		var out struct {
-			Runs []struct {
-				ID int64 `json:"id"`
+			Total int `json:"total_count"`
+			Runs  []struct {
+				ID        int64     `json:"id"`
+				StartedAt time.Time `json:"run_started_at"`
 			} `json:"workflow_runs"`
 		}
-		calls++
-		path := fmt.Sprintf("%s/actions/runs?status=%s&per_page=%d", repo, st, maxRuns)
+		page := max(*l.next, 1)
+		res.Calls++
+		path := fmt.Sprintf("%s/actions/runs?status=%s&per_page=%d&page=%d", repo, l.status, n, page)
 		if err := c.do(ctx, t.InstallationID, http.MethodGet, path, nil, &out); err != nil {
-			return nil, calls, err
+			return res, err
+		}
+		*l.next = 1
+		if len(out.Runs) > 0 && page*n < min(out.Total, maxSearchRuns) {
+			*l.next = page + 1
 		}
 		for i, r := range out.Runs {
-			if i < maxRuns {
+			if i < n && (q.StartedBefore.IsZero() || !r.StartedAt.After(q.StartedBefore)) {
 				runs = append(runs, r.ID)
 			}
 		}
 	}
-	var jobs []QueuedJob
-	for _, id := range runs {
+	read := func(id int64, page int) (more bool, err error) {
 		var out struct {
-			Jobs []QueuedJob `json:"jobs"`
+			Total int         `json:"total_count"`
+			Jobs  []QueuedJob `json:"jobs"`
 		}
-		calls++
-		path := fmt.Sprintf("%s/actions/runs/%d/jobs?filter=latest&per_page=100", repo, id)
+		res.Calls++
+		path := fmt.Sprintf("%s/actions/runs/%d/jobs?filter=latest&per_page=100&page=%d", repo, id, page)
 		if err := c.do(ctx, t.InstallationID, http.MethodGet, path, nil, &out); err != nil {
-			return jobs, calls, err
+			return false, err
 		}
 		for _, j := range out.Jobs {
 			if j.Status == "queued" {
-				jobs = append(jobs, j)
+				res.Jobs = append(res.Jobs, j)
+			}
+		}
+		return len(out.Jobs) > 0 && page*100 < out.Total, nil
+	}
+	// The first page of each run, then the other pages.
+	var long []int64
+	for _, id := range runs {
+		more, err := read(id, 1)
+		if err != nil {
+			return res, err
+		}
+		if more {
+			long = append(long, id)
+		}
+	}
+	extra := q.ExtraPages
+	for _, id := range long {
+		for page, more := 2, true; more && extra > 0; page++ {
+			extra--
+			var err error
+			if more, err = read(id, page); err != nil {
+				return res, err
 			}
 		}
 	}
-	return jobs, calls, nil
+	return res, nil
 }
 
 // RunJob is a job of a workflow run, with the GitHub times.

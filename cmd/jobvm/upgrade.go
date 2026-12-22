@@ -63,7 +63,7 @@ func ParseChangelog(text string) []Release {
 			out = append(out, *cur)
 		}
 	}
-	for _, l := range strings.Split(text, "\n") {
+	for _, l := range strings.Split(stripComments(text), "\n") {
 		if m := reRelease.FindStringSubmatch(l); m != nil {
 			flush()
 			cur, body = &Release{Version: m[1], Date: m[2]}, nil
@@ -78,6 +78,66 @@ func ParseChangelog(text string) []Release {
 	}
 	flush()
 	return out
+}
+
+// reFence is the start of a line that opens or closes a code block.
+var reFence = regexp.MustCompile("^(?:```+|~~~+)")
+
+// stripComments removes the HTML comments of a Markdown text: a reader on
+// a web page does not see them, and the terminal must not show them. A
+// comment in a code block or between backticks is code and stays. A
+// comment with no end stays too, so that it hides no notes and no later
+// release up to the next comment: upgrade looks for breaking changes.
+func stripComments(text string) string {
+	if !strings.Contains(text, "<!--") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	var out []string
+	fence, dropped := "", false // fence: the mark that opened the code block
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		if m := reFence.FindString(strings.TrimSpace(l)); m != "" {
+			switch {
+			case fence == "":
+				fence = m
+			case strings.HasPrefix(m, fence): // the same mark, or a longer one
+				fence = ""
+			}
+		}
+		cut, from := false, 0
+		for fence == "" {
+			n := strings.Index(l[from:], "<!--")
+			if n < 0 {
+				break
+			}
+			start := from + n
+			if strings.Count(l[:start], "`")%2 == 1 {
+				from = start + len("<!--")
+				continue
+			}
+			// The end can be on a later line.
+			before, after, ok := strings.Cut(strings.Join(append([]string{l[start:]}, lines[i+1:]...), "\n"), "-->")
+			// A second start before the end: the end is of that comment.
+			if !ok || strings.LastIndex(before, "<!--") > 0 {
+				break
+			}
+			after, _, _ = strings.Cut(after, "\n")
+			l, i, cut, from = l[:start]+after, i+strings.Count(before, "\n"), true, start
+		}
+		blank := strings.TrimSpace(l) == ""
+		if cut && blank {
+			dropped = true // a line with only a comment goes away
+			continue
+		}
+		// One of the two empty lines around that comment goes too.
+		if dropped && blank && len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+			continue
+		}
+		dropped = false
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }
 
 // internalSection tells if a section name is an internal version: a
@@ -202,18 +262,26 @@ func parseUpgrade(args []string) (upgradeOpts, error) {
 	return o, nil
 }
 
-// targetImage returns the image path with the tag to. A digest reference
-// gives "".
+// targetImage returns the image path with the tag of the version to. A
+// digest reference gives "". The public image has only tags with a "v"
+// (v1.2.0). An own image keeps the form of its tag: a "v" stays when the
+// tag of now is a version with a "v".
 func targetImage(cur, to string) string {
 	if cur == "" || strings.Contains(cur, "@") {
 		return ""
 	}
-	slash := strings.LastIndex(cur, "/")
-	if i := strings.LastIndex(cur, ":"); i > slash {
-		cur = cur[:i]
+	name, tag := cur, ""
+	if i := strings.LastIndex(cur, ":"); i > strings.LastIndex(cur, "/") {
+		name, tag = cur[:i], cur[i+1:]
 	}
-	return cur + ":" + to
+	if gcpdoctor.ClassifyImage(name).Public || reVTag.MatchString(tag) {
+		to = "v" + to
+	}
+	return name + ":" + to
 }
+
+// reVTag is an image tag that is a version with a "v".
+var reVTag = regexp.MustCompile(`^v\d+\.\d+\.\d+`)
 
 // swapFolder replaces the version folder of a bundle path.
 func swapFolder(path, prefix, to string) string {
@@ -572,10 +640,13 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 			img = "the public image v" + p.To
 		}
 		w("2. No image build: the module version pins the controller image (%s). Step 3 sets the version.", img)
+	} else if gcpdoctor.ClassifyImage(p.Image).Public {
+		w("2. No image build: %s is the public image of the release.", img)
 	} else if p.Repo != "" {
 		// docs/upgrade.md, step 3: a copy of the public image of the
 		// release (one digest, signed), or a build from the JobVM source.
-		w("2. Copy the public controller image of v%s to your registry:", p.To)
+		// The CLI does not read the registry: the image can be there.
+		w("2. Only when %s is not in your registry yet: copy the public controller image of v%s to it:", img, p.To)
 		w("   crane copy %s:v%s %s", gcpdoctor.PublicImageRepo, p.To, img)
 		w("   Or, in the JobVM source at the tag v%s, build and push it:", p.To)
 		w("   docker build --build-arg JOBVM_VERSION=%s -t %s controller/ && docker push %s", p.To, img, img)
@@ -599,7 +670,8 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		w("   in the module block: source ...?ref=v%s, controller_image = %q, jobvm_version = %q", p.To, img, p.To)
 	}
 	w("   terraform -chdir=%s init -upgrade && terraform -chdir=%s plan -out tfplan", core.ShellQuote(tfdir), core.ShellQuote(tfdir))
-	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths). Then:")
+	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths), and the changes that the upgrade notes name.")
+	w("   With alerts on, expect also a replacement of time_sleep.alert_metrics[0]. It is only a timer (60 s): no alert and no data goes. Then:")
 	w("   terraform -chdir=%s apply tfplan", core.ShellQuote(tfdir))
 	w("4. Verify:")
 	w("   jobvm doctor %s --stage deployed --only gcp.versions,gcp.cache,gcp.run", flags)

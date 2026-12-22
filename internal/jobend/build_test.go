@@ -4,6 +4,9 @@
 package jobend
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,10 +42,40 @@ func TestParseProfileBuild(t *testing.T) {
 		t.Errorf("unit %+v", u)
 	}
 	c := b.Tools[1]
-	if c.Hits != 118 || c.Misses != 58 || len(c.Reasons) != 2 || c.Reasons["called_for_link"] != 7 {
+	if c.Hits != 118 || c.Misses != 58 || !slices.Equal(c.ReasonCounts, []ProfileReason{{"called_for_link", 7}, {"unsupported_compiler_option", 2}}) {
 		t.Errorf("ccache %+v", c)
 	}
 	if gr := b.Tools[2]; gr.HitPct != 100 || gr.Top[0].Cache != "up_to_date" || !gr.Top[0].Failed {
 		t.Errorf("gradle %+v", gr)
+	}
+}
+
+// The plugin sends the reasons as an object. In the event, each key of an
+// object is a BigQuery column, and a build tool chooses the names. So the
+// event has a list. A reader gets the same value from an event of 1.2.0 or
+// older and from a new one.
+func TestBuildReasonsList(t *testing.T) {
+	keys := []string{}
+	for i := range 40 {
+		keys = append(keys, fmt.Sprintf("%q:%d", fmt.Sprintf("reason-%02d", i), i))
+	}
+	old := `{"v":1,"parts":["build"],"build":{"tools":[{"tool":"gradle","src":"task_listener","reasons":{` + strings.Join(keys, ",") + `}}]}}`
+	p, ok := ParseProfile(old)
+	if !ok {
+		t.Fatal("refused")
+	}
+	b, err := json.Marshal(p)
+	if err != nil || strings.Contains(string(b), `"reasons"`) || !strings.Contains(string(b), `"reason_counts":[{"name":"reason-39","n":39},{"name":"reason-38","n":38}`) {
+		t.Fatalf("event %s, %v", b, err)
+	}
+	again, ok := ParseProfile(string(b))
+	got := again.Build.Tools[0].ReasonCounts
+	if !ok || len(got) != maxBuildReasons || !slices.Equal(got, p.Build.Tools[0].ReasonCounts) {
+		t.Errorf("read again: %+v", got)
+	}
+	// A job can write the new form too.
+	p, _ = ParseProfile(`{"v":1,"build":{"tools":[{"tool":"go","src":"actiongraph","reason_counts":[{"name":"a","n":1},{"name":"a","n":9},{"name":"bad\u0001","n":1},{"name":"b","n":-4}]}]}}`)
+	if got := p.Build.Tools[0].ReasonCounts; !slices.Equal(got, []ProfileReason{{"a", 9}, {"b", 0}}) {
+		t.Errorf("bad list: %+v", got)
 	}
 }

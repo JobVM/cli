@@ -77,6 +77,12 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &e) && e.Status == http.StatusNotFound
 }
 
+// IsForbidden tells if err is a 403 answer of the GitLab API.
+func IsForbidden(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Status == http.StatusForbidden
+}
+
 // Web returns the web URL without a trailing slash.
 func (c *Client) Web() string {
 	if c == nil || c.BaseURL == "" {
@@ -200,10 +206,7 @@ type Job struct {
 	Stage  string `json:"stage"`
 	Ref    string `json:"ref"`
 	// Tag is true when Ref is a Git tag, not a branch.
-	Tag bool `json:"tag"`
-	// Source is the pipeline source, for example push or
-	// merge_request_event.
-	Source     string     `json:"source"`
+	Tag        bool       `json:"tag"`
 	TagList    []string   `json:"tag_list"`
 	WebURL     string     `json:"web_url"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -212,10 +215,11 @@ type Job struct {
 	Pipeline   struct {
 		ID        int64 `json:"id"`
 		ProjectID int64 `json:"project_id"`
+		// Source is the pipeline source, for example push or
+		// merge_request_event. The job itself has no such field.
+		Source string `json:"source"`
 	} `json:"pipeline"`
-	// Runner is the runner that took the job. Nil: no runner took it, or
-	// the answer has no runner (UNCONFIRMED: the field for a token of a
-	// project member; the GitLab docs of the jobs API show it).
+	// Runner is the runner that took the job. Nil: no runner took it.
 	Runner *JobRunner `json:"runner"`
 	// User is the user of the job (the user that started the pipeline,
 	// or the user of a retry). Nil: the answer has no user.
@@ -229,8 +233,8 @@ type User struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`
 	// Bot is true for the bot user of a project, group or service account
-	// access token. GET /user has the field (GitLab docs). UNCONFIRMED:
-	// the field in the user of a job answer; JobVM does not use it there.
+	// access token. GET /user and the user of a job answer have the
+	// field (lib/api/entities/user.rb at v19.7.0-ee).
 	Bot bool `json:"bot"`
 }
 
@@ -305,6 +309,17 @@ type Project struct {
 	PathWithNamespace string `json:"path_with_namespace"`
 	WebURL            string `json:"web_url"`
 	DefaultBranch     string `json:"default_branch"`
+	// ForkPipelines tells that a member can run the pipeline of a fork
+	// merge request in this project. ProtectMRPipelines tells that a merge
+	// request pipeline of protected branches can use protected runners
+	// (GitLab 18.10 or later). Nil: the token user has no Maintainer role
+	// (lib/api/entities/project.rb at v19.7.0-ee), or an older GitLab.
+	ForkPipelines      *bool `json:"ci_allow_fork_pipelines_to_run_in_parent_project"`
+	ProtectMRPipelines *bool `json:"protect_merge_request_pipelines"`
+	// MergedResults tells that the project has merged results pipelines.
+	// Nil: the plan of the project does not have them
+	// (ee/lib/ee/api/entities/project.rb at v19.7.0-ee).
+	MergedResults *bool `json:"merge_pipelines_enabled"`
 }
 
 // GroupProjects lists the projects of a group and of its subgroups (GET
@@ -389,9 +404,11 @@ func (c *Client) RefProtected(ctx context.Context, project, ref string, tag bool
 
 // MergeRequest is the part of a merge request that JobVM reads.
 type MergeRequest struct {
-	IID             int64 `json:"iid"`
-	SourceProjectID int64 `json:"source_project_id"`
-	TargetProjectID int64 `json:"target_project_id"`
+	IID             int64  `json:"iid"`
+	SourceProjectID int64  `json:"source_project_id"`
+	TargetProjectID int64  `json:"target_project_id"`
+	SourceBranch    string `json:"source_branch"`
+	TargetBranch    string `json:"target_branch"`
 }
 
 // MergeRequest reads one merge request by its IID (GET
@@ -504,6 +521,10 @@ type Runner struct {
 	Token string `json:"token"`
 }
 
+// accessProtected is the access level of a runner that takes only the jobs
+// of protected branches and tags.
+const accessProtected = "ref_protected"
+
 // CreateRunner makes a runner and returns its authentication token
 // (glrt-). The token needs the scope create_runner. The runner takes
 // tagged jobs only (run_untagged false) and is locked to its project.
@@ -514,7 +535,7 @@ func (c *Client) CreateRunner(ctx context.Context, s RunnerSpec) (*Runner, error
 		"tag_list":     strings.Join(s.Tags, ","),
 		"run_untagged": false,
 		"locked":       true,
-		"access_level": "ref_protected",
+		"access_level": accessProtected,
 	}
 	if s.Unprotected {
 		in["access_level"] = "not_protected"
@@ -564,8 +585,47 @@ const maxRunnerPages = 10
 
 // Runners lists the project runners (Type ProjectRunner, ref is the
 // project) or the group runners (Type GroupRunner, ref is the group) of
-// this type only.
+// this type only. GitLab adds the runners of the ancestor groups to the
+// list of a group (lib/api/ci/runners.rb at v19.7.0-ee,
+// group_or_instance_wide). For a subgroup, Runners removes them: it reads
+// each runner with a JobVM name (GET /runners/:id) and keeps those of the
+// group. So a list of a subgroup has only runners with a JobVM name.
 func (c *Client) Runners(ctx context.Context, t RunnerType, ref string) ([]RunnerInfo, error) {
+	list, err := c.listRunners(ctx, t, ref)
+	if err != nil || t != GroupRunner || !strings.Contains(ref, "/") {
+		return list, err
+	}
+	var out []RunnerInfo
+	var group int64
+	for _, r := range list {
+		if !strings.HasPrefix(r.Description, "jobvm-") {
+			continue
+		}
+		if group == 0 {
+			g, err := c.Group(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			group = g.ID
+		}
+		d, err := c.Runner(ctx, r.ID)
+		if IsNotFound(err) || IsForbidden(err) {
+			continue // gone, or a runner of an ancestor that the token user cannot read
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range d.Groups {
+			if g.ID == group {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) listRunners(ctx context.Context, t RunnerType, ref string) ([]RunnerInfo, error) {
 	base := "/projects/"
 	if t == GroupRunner {
 		base = "/groups/"
@@ -603,6 +663,7 @@ type RunnerDetail struct {
 	ID          int64    `json:"id"`
 	Description string   `json:"description"`
 	RunnerType  string   `json:"runner_type"`
+	AccessLevel string   `json:"access_level"` // ref_protected or not_protected
 	TagList     []string `json:"tag_list"`
 	Projects    []struct {
 		ID                int64  `json:"id"`
@@ -615,8 +676,9 @@ type RunnerDetail struct {
 }
 
 // Runner reads one runner (GET /runners/:id). The answer has no token.
-// UNCONFIRMED: the field groups of a group runner; the GitLab API page
-// that we read shows projects and tag_list, not groups.
+// The field groups of a group runner has the groups that the token user
+// can see (lib/api/entities/ci/runner_details.rb at v19.7.0-ee; the
+// GitLab API page does not show it).
 func (c *Client) Runner(ctx context.Context, id int64) (*RunnerDetail, error) {
 	var r RunnerDetail
 	if _, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/runners/%d", id), nil, nil, &r); err != nil {
@@ -625,12 +687,26 @@ func (c *Client) Runner(ctx context.Context, id int64) (*RunnerDetail, error) {
 	return &r, nil
 }
 
+// ProtectRunner sets the access level ref_protected of a runner (PUT
+// /runners/:id). The token needs the scope manage_runner.
+func (c *Client) ProtectRunner(ctx context.Context, id int64) error {
+	var r RunnerDetail
+	if _, err := c.do(ctx, http.MethodPut, fmt.Sprintf("/runners/%d", id), nil, map[string]any{"access_level": accessProtected}, &r); err != nil {
+		return err
+	}
+	if r.AccessLevel != accessProtected {
+		return fmt.Errorf("gitlab: runner %d: access level %q after the update, want %s", id, r.AccessLevel, accessProtected)
+	}
+	return nil
+}
+
 // OwnRunners lists the runners of this type that the token user can see
 // (GET /runners?type=TYPE), at most maxRunnerPages pages. The list items
 // have no tags; read them with Runner. more is true when the page limit
-// cut the list. UNCONFIRMED: that the list of a group or project access
-// token (a bot user) has the runners of each place where the bot user
-// has the Maintainer or the Owner role.
+// cut the list. The list has the project runners of the projects where
+// the token user has the Maintainer role, and the group runners of the
+// groups where it has the Owner role (app/models/user.rb at v19.7.0-ee,
+// ci_available_runners).
 func (c *Client) OwnRunners(ctx context.Context, t RunnerType) (out []RunnerInfo, more bool, err error) {
 	page := "1"
 	for range maxRunnerPages {
@@ -660,8 +736,9 @@ func (c *Client) CancelJob(ctx context.Context, project string, jobID int64) (*J
 
 // RetryJob retries a job (POST /projects/:id/jobs/:job_id/retry). GitLab
 // makes a new job with a new ID in the same pipeline, and the answer is
-// the new job. The token needs the scope api. GitLab retries a job that
-// ended (failed or canceled), not a job that runs.
+// the new job. The token needs the scope api. GitLab retries a job with
+// the status success, failed, canceled or canceling, not a job that runs
+// (app/models/ci/processable.rb at v19.7.0-ee, retryable?).
 func (c *Client) RetryJob(ctx context.Context, project string, jobID int64) (*Job, error) {
 	var j Job
 	if _, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/projects/%s/jobs/%d/retry", ProjectRef(project), jobID), nil, nil, &j); err != nil {

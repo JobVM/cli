@@ -86,6 +86,7 @@ func ReadJobEvents(ctx context.Context, api API, o Origin, project, install stri
 	out := make([]events.Record, 0, len(es))
 	for _, e := range es {
 		if r, ok := events.FromFields(e.Timestamp, e.JSONPayload); ok {
+			r.Unchecked = !o.Proved(e) // no value: an older controller, or a VM
 			out = append(out, r)
 		}
 	}

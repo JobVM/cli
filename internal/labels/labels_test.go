@@ -246,3 +246,68 @@ func TestCPUAuto(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvOf(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"jobvm/cpu=2/env=Test"}, "test"},
+		{[]string{"jobvm", "env=test"}, "test"},
+		{[]string{"jobvm/cpus=4/env=test"}, "test"}, // another part is wrong
+		{[]string{"jobvm/nokey/env=test"}, "test"},
+		{[]string{"jobvm/cpu=2"}, ""},
+		{[]string{"jobvm/env=te$t"}, ""},
+		{[]string{"jobvm/env=a/env=b"}, "b"},
+		{[]string{"ubuntu-latest", "env=test"}, ""},
+	} {
+		if got := EnvOf(c.in); got != c.want {
+			t.Errorf("EnvOf(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestNearMiss(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"self-hosted", "JobVM-cpu=2"}, "JobVM-cpu=2"},
+		{[]string{"jobvm:cpu=2"}, "jobvm:cpu=2"},
+		{[]string{"jobvm/cpu=2", "jobvm-x"}, ""},
+		{[]string{"ubuntu-latest"}, ""},
+	} {
+		if got := NearMiss(c.in); got != c.want {
+			t.Errorf("NearMiss(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// EnvOf agrees with Parse on each label set that Parse takes. An error of
+// another part does not hide the env=.
+func TestEnvOfAgreesWithParse(t *testing.T) {
+	for _, l := range [][]string{
+		{"jobvm"}, {"jobvm/env=a"}, {"jobvm/ENV = B "}, {"jobvm", "env=c"}, {"JobVM/cpu=2/Env=d", "env=e"},
+		{"runs-on=1/cpu=2/env=f"}, {"runs-on=1", "env=g"}, {"runs-on=1/pool=x/env=h"}, {"jobvm/env=a/env=b"}, {"jobvm", "envs=x"},
+	} {
+		s, err := Parse(l)
+		if err != nil {
+			if !strings.Contains(strings.Join(l, " "), "envs=") {
+				t.Errorf("Parse(%q): %v", l, err)
+			}
+			continue
+		}
+		if got := EnvOf(l); got != s.Env {
+			t.Errorf("EnvOf(%q) = %q, Parse gives %q", l, got, s.Env)
+		}
+	}
+	for _, l := range [][]string{
+		{"runs-on=1/nokey/env=test"},          // the RunsOn reader stops at the bad part
+		{"jobvm/env=test", "runs-on=1/cpu=2"}, // two kinds of labels
+		{"jobvm/cpu=x/env=test"}, {"jobvm/=/env=test"},
+	} {
+		if got := EnvOf(l); got != "test" {
+			t.Errorf("EnvOf(%q) = %q, want test", l, got)
+		}
+	}
+}

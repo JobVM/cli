@@ -50,6 +50,9 @@ type execRunner struct{}
 func (execRunner) Run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	if t, ok := stdout.(termWriter); ok {
+		stdout = t.w // Terraform writes its own colors to the terminal
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Env = append(append(os.Environ(), "TF_IN_AUTOMATION=1"), env...)
 	err := cmd.Run()

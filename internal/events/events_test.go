@@ -397,3 +397,6 @@ func needSourceRepo(t *testing.T) {
 		t.Skip("not in the JobVM source repository (the CLI mirror has no Terraform module and docs)")
 	}
 }
+
+// NeedSourceRepo is needSourceRepo for the package events_test.
+func NeedSourceRepo(t *testing.T) { t.Helper(); needSourceRepo(t) }

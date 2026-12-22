@@ -66,6 +66,7 @@ func (d *Doctor) Discover(ctx context.Context, o provider.DoctorOptions) (*provi
 			return f.Credential(ctx, api)
 		},
 	}
+	inst.Labels = f.Labels()
 	inst.GitLab = f.GitLab(api)
 	return inst, c.Checks(), nil
 }
@@ -80,6 +81,11 @@ type Checker struct {
 	// GitLab (gcp.gitlab-image). Nil: read them with the GitLab API token
 	// of the controller (gitlabRunnerTags). Tests set it.
 	GitLabTags func(ctx context.Context) ([]string, error)
+
+	// Self tells that the API calls run as the controller account (the
+	// console, InsideChecks). Then a permission test of the caller tells
+	// the right of the controller.
+	Self bool
 
 	memos map[string]*memoEntry
 }

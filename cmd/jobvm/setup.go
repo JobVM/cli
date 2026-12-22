@@ -11,6 +11,7 @@ package main
 // (POST /tasks/gitlab-setup, server/gitlab_setup.go).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,7 +63,7 @@ func setupCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if inst.GitLab == nil {
 		return 2, errors.New("GitLab is off for this install (Terraform gitlab = null); see docs/gitlab.md")
 	}
-	o := setupOptions{Tags: tags, MaxProjects: *maxProjects, Scan: !*noScan, Yes: *yes, Rotate: *rotate, Wait: *wait, Poll: 5 * time.Second, JSON: *asJSON}
+	o := setupOptions{Tags: tags, MaxProjects: *maxProjects, Scan: !*noScan, Yes: *yes, Rotate: *rotate, Wait: *wait, Poll: 5 * time.Second, JSON: *asJSON, Doctor: c.cmd("jobvm doctor")}
 	return setupGitLab(ctx, inst.GitLab, o, out)
 }
 
@@ -87,6 +88,7 @@ type setupOptions struct {
 	Yes         bool
 	Rotate      bool // all items of the plan get a new token
 	Wait, Poll  time.Duration
+	Doctor      string // the doctor command of the install
 	JSON        bool
 	HTTP        *http.Client // tests; nil: the default client
 }
@@ -198,7 +200,7 @@ func setupGitLab(ctx context.Context, gl *provider.GitLabInstall, o setupOptions
 			// secret state: no wait for it (it never ends).
 			if n := countAction(plan, gitlab.PlanCheck); n > 0 {
 				_ = finishSetup(out, o, rep, "")
-				return 1, fmt.Errorf("the controller got the setup, but the CLI cannot confirm %d runners (action check, see the note of each item); read the controller log lines \"gitlab setup:\" or run jobvm doctor", n)
+				return 1, fmt.Errorf("the controller got the setup, but the CLI cannot confirm %d runners (action check, see the note of each item); read the controller log lines \"gitlab setup:\" or run %s", n, cmp.Or(o.Doctor, "jobvm doctor"))
 			}
 			rep.Done = true
 			return 0, finishSetup(out, o, rep, "Done: each runner exists and has its token secret.")

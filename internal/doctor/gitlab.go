@@ -94,17 +94,46 @@ func (g *GitLabChecks) retryUser(ctx context.Context) provider.Result {
 }
 
 // protected is the check gitlab.protected (design section 9.1, rule 2).
-func (g *GitLabChecks) protected(context.Context) provider.Result {
+// With unprotected runners, a launch needs a project runner and a project
+// that does not run fork pipelines (server/gitlab_launch.go,
+// gitlabRules).
+func (g *GitLabChecks) protected(ctx context.Context) provider.Result {
 	s := g.setting()
 	if s == nil {
 		return provider.Result{Status: provider.Skip, Reason: errGitLabOff.Error()}
 	}
 	if !s.Unprotected {
-		return provider.Result{Status: provider.Pass, Reason: "new runners are protected (access_level ref_protected): jobs of protected branches and tags only"}
+		return provider.Result{Status: provider.Pass, Reason: "the controller protects each runner before it uses it (access_level ref_protected): jobs of protected branches and tags only"}
 	}
-	return provider.Result{Status: provider.Warn,
-		Reason: "gitlab.unprotected_runners is true: JobVM runners take jobs of each branch and of merge requests, and a member can run the code of a fork merge request in the parent project on them",
-		Fix:    "set gitlab.unprotected_runners = false, or set ci_allow_fork_pipelines_to_run_in_parent_project = false on each public project (docs/gitlab.md)"}
+	const fix = "set gitlab.unprotected_runners = false, or use gitlab.projects only and set ci_allow_fork_pipelines_to_run_in_parent_project = false and merge_pipelines_enabled = false on each project (docs/gitlab.md)"
+	if len(s.Groups) > 0 {
+		return provider.Result{Status: provider.Fail, Fix: fix,
+			Reason: "gitlab.unprotected_runners is true with gitlab.groups: a group runner takes the jobs of each project of the group, also of a fork merge request, so JobVM launches no VM for these jobs"}
+	}
+	c, res := g.client(ctx)
+	if res != nil {
+		return *res
+	}
+	var open []string
+	for _, ref := range s.Projects {
+		p, err := c.Project(ctx, ref)
+		switch {
+		case err != nil:
+			open = append(open, "project "+ref+": "+short(err))
+		case p.ForkPipelines == nil:
+			open = append(open, "project "+ref+": the API token cannot see the setting (it needs the Maintainer role)")
+		case *p.ForkPipelines:
+			open = append(open, "project "+ref+": fork pipelines can run in the project")
+		case p.MergedResults != nil && *p.MergedResults:
+			open = append(open, "project "+ref+": merged results pipelines are on (merge_pipelines_enabled); GitLab does not use the fork setting for them")
+		}
+	}
+	if len(open) > 0 {
+		return provider.Result{Status: provider.Fail, Fix: fix, Details: open,
+			Reason: fmt.Sprintf("gitlab.unprotected_runners is true, and %d of %d projects can run the pipeline of a fork merge request: JobVM launches no VM for the jobs of these projects", len(open), len(s.Projects))}
+	}
+	return provider.Result{Status: provider.Warn, Fix: "set gitlab.unprotected_runners = false when protected branches are enough",
+		Reason: "gitlab.unprotected_runners is true: JobVM runners take the jobs of each branch of the projects; fork pipelines are off in each project"}
 }
 
 // tokens is the check gitlab.tokens: each JobVM runner of the install in

@@ -193,9 +193,13 @@ const (
 	Duplicate    Reason = "duplicate"
 	Ignored      Reason = "ignored"
 	BadSignature Reason = "bad_signature"
-	Denied       Reason = "denied"
-	BadRequest   Reason = "bad_request"
-	Error        Reason = "error"
+	// EnvMismatch, LabelMismatch: a queued job that this install ignores
+	// (server/ignored.go; with a limit on the number).
+	EnvMismatch   Reason = "env_mismatch"
+	LabelMismatch Reason = "label_mismatch"
+	Denied        Reason = "denied"
+	BadRequest    Reason = "bad_request"
+	Error         Reason = "error"
 
 	// GitHub job states
 	Queued     Reason = "queued"
@@ -575,7 +579,7 @@ var runtimes = []Reason{RuntimeVM, RuntimePool, RuntimeServerless, RuntimeWorker
 // Catalog is the fixed list of events and their reasons, in the order of
 // docs/events.md. The reason "other" is valid for each event.
 var Catalog = []Spec{
-	{WebhookReceived, []Reason{Queued, InProgress, Completed, Duplicate, Ignored, BadSignature, Denied, BadRequest, Error}},
+	{WebhookReceived, []Reason{Queued, InProgress, Completed, Duplicate, Ignored, EnvMismatch, LabelMismatch, BadSignature, Denied, BadRequest, Error}},
 	{JobCheck, []Reason{Queued, InProgress, Completed, KnownGone, Unknown404, Unknown404Wait, GitHubErrorOpen, GitHubErrorWait, FreshSkip, QuotaFullSkip, WebhookTrust}},
 	{LaunchStart, runtimes},
 	{LaunchDone, runtimes},

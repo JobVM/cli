@@ -95,3 +95,24 @@ func TestReadOriginOnce(t *testing.T) {
 		t.Errorf("%d reads of the service, want 1", api.gets)
 	}
 }
+
+// serviceOnly can read the Cloud Run service, but not its revisions.
+type serviceOnly struct{ noRunViewer }
+
+func (s *serviceOnly) Get(ctx context.Context, url string, out any) error {
+	if strings.Contains(url, "/revisions") {
+		return s.noRunViewer.Get(ctx, url, out)
+	}
+	return json.Unmarshal([]byte(`{"template":{"containers":[{"env":[
+		{"name":"JOBVM_EVENT_ORIGIN_TOKEN","value":"v"},
+		{"name":"JOBVM_EVENT_ORIGIN_SINCE","value":"2026-12-22T02:00:00Z"}]}]}}`), out)
+}
+
+// TestReadOriginNoRevisions: with no right to list the revisions, the
+// reader still asks for the present value.
+func TestReadOriginNoRevisions(t *testing.T) {
+	o := readOrigin(t.Context(), &serviceOnly{}, common{project: "p", region: "r", name: "no-revisions"})
+	if want := ` AND (jsonPayload.jobvm_origin="v" OR receiveTimestamp<"2026-12-22T02:00:00Z")`; o.Clause() != want {
+		t.Errorf("clause %q, want %q", o.Clause(), want)
+	}
+}

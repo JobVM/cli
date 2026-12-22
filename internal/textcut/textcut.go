@@ -6,7 +6,11 @@
 // gives one rule for all packages.
 package textcut
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Bytes returns s cut to at most n bytes. The cut moves back to the
 // start of the rune at byte n (3 bytes at most). Bytes before the cut
@@ -37,4 +41,16 @@ func Runes(s string, n int, suffix string) string {
 		i += size
 	}
 	return s[:i] + suffix
+}
+
+// Printable returns s as one line that is safe for a terminal: a space
+// takes the place of each character that is not printable (control
+// characters, escape codes, the marks that change the text direction).
+func Printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }

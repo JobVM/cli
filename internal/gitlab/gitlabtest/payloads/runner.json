@@ -1,0 +1,36 @@
+{
+  "active": true,
+  "paused": false,
+  "architecture": null,
+  "description": "test-1-20150125",
+  "id": 6,
+  "uuid": "0199d6a2-3c41-7e8b-9f2a-6b5c4d3e2f06",
+  "ip_address": "",
+  "is_shared": false,
+  "runner_type": "project_type",
+  "contacted_at": "2016-01-25T16:39:48.066Z",
+  "maintenance_note": null,
+  "name": null,
+  "online": true,
+  "status": "online",
+  "job_execution_status": "idle",
+  "platform": null,
+  "projects": [
+    {
+      "id": 1,
+      "name": "GitLab Community Edition",
+      "name_with_namespace": "GitLab.org / GitLab Community Edition",
+      "path": "gitlab-foss",
+      "path_with_namespace": "gitlab-org/gitlab-foss"
+    }
+  ],
+  "revision": null,
+  "tag_list": [
+    "ruby",
+    "mysql"
+  ],
+  "version": null,
+  "access_level": "ref_protected",
+  "maximum_timeout": 3600,
+  "token_expires_at": "2025-01-01T00:00:00.000Z"
+}

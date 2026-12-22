@@ -39,7 +39,7 @@ func (c *Checker) githubBudget(ctx context.Context) provider.Result {
 	now := c.now()
 	since := now.Add(-budgetWindow)
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
-	es, err := ReadLogs(ctx, c.API, c.F.Project, budgetFilter(c.F.Origin(), install, since), budgetMaxLines)
+	es, err := ReadLogs(ctx, c.API, c.F.Project, budgetFilter(c.origin(ctx), install, since), budgetMaxLines)
 	if err != nil {
 		return apiErr("read events from Cloud Logging", err)
 	}

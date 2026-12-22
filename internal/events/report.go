@@ -31,6 +31,8 @@ type Record struct {
 	Duration int64          `json:"duration_ms,omitempty"`
 	TraceID  string         `json:"trace_id,omitempty"`
 	Details  map[string]any `json:"details,omitempty"`
+	// Unchecked: the reader did not check who wrote the line (Why.Unchecked).
+	Unchecked bool `json:"-"`
 }
 
 // FromFields reads a Record from the JSON fields of a log line. ok is

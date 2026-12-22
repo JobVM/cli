@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +64,9 @@ type controlStatus struct {
 func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprint(out, controlUsage)
+		if len(args) > 0 && !slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+			return 2, errors.New("put the command before the flags: jobvm control status --project P, or jobvm control set-mode MODE --reason TEXT --project P")
+		}
 		return 2, nil
 	}
 	sub, rest := args[0], args[1:]
@@ -71,16 +75,8 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		return 2, fmt.Errorf("unknown control command %q", sub)
 	}
 	mode := ""
-	if sub == "set-mode" {
-		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
-			fmt.Fprint(out, controlUsage)
-			return 2, errors.New("set-mode needs a mode: active, draining or paused")
-		}
-		m, err := control.ParseMode(rest[0])
-		if err != nil {
-			return 2, err
-		}
-		mode, rest = m, rest[1:]
+	if sub == "set-mode" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		mode, rest = rest[0], rest[1:]
 	}
 	fs := flag.NewFlagSet("control "+sub, flag.ContinueOnError)
 	var c common
@@ -90,6 +86,27 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	by := fs.String("by", "", "set-mode: the operator name in the state (default: $USER); a claim that nothing checks")
 	if err := fs.Parse(rest); err != nil {
 		return 2, err
+	}
+	if sub == "set-mode" {
+		// The mode can also come after the flags.
+		if left := fs.Args(); mode == "" && len(left) > 0 {
+			mode = left[0]
+			if err := fs.Parse(left[1:]); err != nil {
+				return 2, err
+			}
+		}
+		if mode == "" {
+			fmt.Fprint(out, controlUsage)
+			return 2, errors.New("set-mode needs a mode: active, draining or paused")
+		}
+		m, err := control.ParseMode(mode)
+		if err != nil {
+			return 2, err
+		}
+		mode = m
+	}
+	if fs.NArg() > 0 {
+		return 2, fmt.Errorf("unknown argument %q", fs.Arg(0))
 	}
 	if sub == "set-mode" && strings.TrimSpace(*reason) == "" {
 		return 2, errors.New("set-mode needs --reason TEXT")
@@ -131,7 +148,7 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 			fmt.Fprintln(out, "Running jobs finish. New jobs stay queued. No free runner goes to a waiting job, and the warm pools shrink to zero.")
 		}
 		if after.Effective() != control.Active {
-			fmt.Fprintln(out, "To go back: jobvm control set-mode active --reason TEXT")
+			fmt.Fprintln(out, c.cmd("To go back: jobvm control set-mode active --reason TEXT"))
 		}
 		return 0, nil
 	}
@@ -151,11 +168,11 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		enc.SetIndent("", "  ")
 		return 0, enc.Encode(s)
 	}
-	writeControlStatus(out, s)
+	writeControlStatus(out, c, s)
 	return 0, nil
 }
 
-func writeControlStatus(out io.Writer, s controlStatus) {
+func writeControlStatus(out io.Writer, c common, s controlStatus) {
 	fmt.Fprintf(out, "jobvm control: %s\n", s.Mode)
 	if s.State.Seq > 0 {
 		fmt.Fprintf(out, "  set %s by %s (claimed): %q\n", s.State.At.UTC().Format(time.RFC3339), quoteOrDash(s.State.By), s.State.Reason)
@@ -169,7 +186,7 @@ func writeControlStatus(out io.Writer, s controlStatus) {
 		fmt.Fprintln(out, "  running jobs finish; new jobs stay queued; no free runner hand-out; the warm pools shrink to zero")
 	}
 	if s.BudgetStop {
-		fmt.Fprintf(out, "budget stop: ACTIVE until %s; it also holds new jobs (jobvm spend status)\n", s.Budget.Until.UTC().Format(time.RFC3339))
+		fmt.Fprintf(out, "budget stop: ACTIVE until %s; it also holds new jobs (%s)\n", s.Budget.Until.UTC().Format(time.RFC3339), c.cmd("jobvm spend status"))
 	}
 	if s.HoldsNew {
 		fmt.Fprintln(out, "new jobs: held")
@@ -177,7 +194,7 @@ func writeControlStatus(out io.Writer, s controlStatus) {
 		fmt.Fprintln(out, "new jobs: allowed")
 	}
 	if s.Mode != control.Active {
-		fmt.Fprintln(out, "  run \"jobvm control set-mode active --reason TEXT\" to allow new jobs")
+		fmt.Fprintln(out, c.cmd("  run \"jobvm control set-mode active --reason TEXT\" to allow new jobs"))
 	}
 	if len(s.History) > 0 {
 		fmt.Fprintln(out, "earlier changes:")

@@ -59,7 +59,7 @@ func InsideFacts(environ []string, params map[string]string) *Facts {
 	if f.Params == nil {
 		f.Params = map[string]string{}
 	}
-	f.origin = newOrigin(strings.TrimSpace(lookup(environ, OriginEnv)), env[OriginSinceEnv])
+	f.origin = &originCache{o: newOrigin(strings.TrimSpace(lookup(environ, OriginEnv)), env[OriginSinceEnv])}
 	svc := &Service{URI: env["JOBVM_SERVICE_URL"]}
 	svc.Template.ServiceAccount = env["JOBVM_TASKS_SA"]
 	f.Service = svc
@@ -75,9 +75,15 @@ func lookup(environ []string, key string) string {
 	return ""
 }
 
+// InsideChecker is the Checker of the console: its API calls run as the
+// controller account.
+func InsideChecker(api API, f *Facts) *Checker {
+	return &Checker{API: api, F: f, HTTP: &http.Client{Timeout: 10 * time.Second}, Self: true}
+}
+
 // InsideChecks returns the console checks of the GCP provider.
 func InsideChecks(api API, f *Facts) []provider.Check {
-	c := &Checker{API: api, F: f, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	c := InsideChecker(api, f)
 	keep := map[string]bool{}
 	for _, id := range InsideIDs {
 		keep[id] = true
