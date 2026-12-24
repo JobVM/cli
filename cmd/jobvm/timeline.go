@@ -20,7 +20,7 @@ import (
 	"github.com/jobvm/cli/internal/textcut"
 )
 
-var timelineUsage = docsurl.Links(`usage: jobvm timeline --project P [--name jobvm] [--since 24h] [--json]
+var timelineUsage = docsurl.Links(`usage: jobvm timeline --project P [--name jobvm] [--since 24h] [--repo owner/name] [--json]
 
   The start timeline of the jobs (docs/start-time.md): p50 and p95 of
   each phase, from the job creation on GitHub to the delete of the VM,
@@ -34,6 +34,7 @@ var timelineUsage = docsurl.Links(`usage: jobvm timeline --project P [--name job
 type timelineReport struct {
 	Install   string    `json:"install"`
 	Since     time.Time `json:"since"`
+	Repos     []string  `json:"repos,omitempty"`
 	Truncated bool      `json:"truncated"`
 	jobend.Report
 }
@@ -66,14 +67,14 @@ func timelineCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	from := time.Now().Add(-d)
-	rep := timelineReport{Install: c.name, Since: from.UTC().Truncate(time.Second)}
+	rep := timelineReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second)}
 	var all []events.Record
 	for _, name := range []events.Name{events.JobTimeline, events.JobFailure} {
-		rs, err := eventSource(ctx, c, from, string(name), *max)
+		rs, cut, err := readEvents(ctx, c, from, string(name), *max, jobend.ReportDetails...)
 		if err != nil {
 			return 1, err
 		}
-		rep.Truncated = rep.Truncated || len(rs) >= *max
+		rep.Truncated = rep.Truncated || cut
 		all = append(all, rs...)
 	}
 	rep.Report = jobend.Summarize(all)
@@ -122,10 +123,14 @@ func printHealthStats(out io.Writer, rep timelineReport) {
 func seconds(ms int64) string { return fmt.Sprintf("%.1f", float64(ms)/1000) }
 
 func printTimeline(out io.Writer, rep timelineReport) {
-	fmt.Fprintf(out, "Start timeline of install %s since %s: %d jobs (%d with all phases)\n",
-		rep.Install, rep.Since.Format(time.RFC3339), rep.Jobs, rep.Complete)
+	fmt.Fprintf(out, "Start timeline of install %s%s since %s: %d jobs (%d with all phases)\n",
+		rep.Install, ofRepos(rep.Repos), rep.Since.Format(time.RFC3339), rep.Jobs, rep.Complete)
 	if rep.Truncated {
 		fmt.Fprintln(out, "Note: the read stopped at the --max limit (the newest events). Use --max or a shorter --since.")
+	}
+	if rep.Jobs == 0 && len(rep.Repos) > 0 {
+		fmt.Fprintln(out, noDataOf("job.timeline", rep.Repos))
+		return
 	}
 	if rep.Jobs == 0 {
 		fmt.Fprintln(out, docsurl.Links("No job.timeline events. The controller writes them from the release with the start timeline (docs/start-time.md)."))

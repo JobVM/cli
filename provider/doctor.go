@@ -31,6 +31,23 @@ type Result struct {
 	Reason  string   `json:"reason"`
 	Fix     string   `json:"fix,omitempty"`
 	Details []string `json:"details,omitempty"`
+	// Brief is a shorter Reason for the text output of the doctor, when
+	// Reason is long. The JSON output has only Reason. Optional.
+	Brief string `json:"-"`
+	// ReadErrors are the lines of Details that tell about a failed read.
+	// The text output always shows them. Not in the JSON output.
+	ReadErrors ReadErrors `json:"-"`
+}
+
+// ReadErrors marks detail lines as read errors:
+//
+//	r.Details = append(r.Details, r.ReadErrors.Line("list tasks: "+err.Error()))
+type ReadErrors []string
+
+// Line marks the line and returns it.
+func (e *ReadErrors) Line(s string) string {
+	*e = append(*e, s)
+	return s
 }
 
 // Check is one named health check.

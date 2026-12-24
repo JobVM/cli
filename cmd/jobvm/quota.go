@@ -17,11 +17,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -93,7 +95,7 @@ type quotaFlags struct {
 }
 
 func (q *quotaFlags) bind(fs *flag.FlagSet, request bool) {
-	q.common.bind(fs)
+	q.common.bindInstall(fs)
 	fs.IntVar(&q.maxVMs, "max-vms", 10, "planned peak of concurrent jobs without an own fleet limit")
 	fs.IntVar(&q.vmCPUs, "vm-cpus", 2, "vCPUs of the default job")
 	fs.IntVar(&q.diskGB, "vm-disk-gb", 0, "boot disk GB of the default job (default: the label default)")
@@ -149,24 +151,35 @@ func quotaReport(ctx context.Context, api gcpdoctor.API, q quotaFlags) (*gcpdoct
 	default:
 		f.Env["JOBVM_OVERFLOW_REGIONS"] = q.overflowRegions
 	}
-	rep, err := gcpdoctor.QuotaReportOf(ctx, api, f, quotaNow, f.Service != nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	var over []regionReport
+	regions := []string{q.region} // the home region first
 	for _, r := range f.OverflowRegions() {
-		if r == q.region {
-			continue
+		if r != q.region {
+			regions = append(regions, r)
 		}
-		// The QUOTA_EXCEEDED events are for the whole project: the home
-		// report has them.
-		or, err := gcpdoctor.QuotaReportOf(ctx, api, f.ForRegion(r), quotaNow, false)
-		if err != nil {
-			return nil, nil, fmt.Errorf("overflow region %s: %w", r, err)
-		}
-		over = append(over, regionReport{Region: r, Rep: or})
 	}
-	return rep, over, nil
+	// The regions share the limit of the calls and the global quotas.
+	shared := gcpdoctor.ShareReads(api, gcpdoctor.QuotaReadParallel)
+	reps := make([]regionReport, len(regions))
+	errs := make([]error, len(regions))
+	var wg sync.WaitGroup
+	for i, r := range regions {
+		wg.Go(func() {
+			// The QUOTA_EXCEEDED events are for the whole project: the
+			// home report has them.
+			reps[i].Region = r
+			reps[i].Rep, errs[i] = gcpdoctor.QuotaReportOf(ctx, shared, f.ForRegion(r), quotaNow, i == 0 && f.Service != nil)
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil && i > 0 {
+			err = fmt.Errorf("overflow region %s: %w", regions[i], err)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return reps[0].Rep, reps[1:], nil
 }
 
 func quotaPlan(ctx context.Context, args []string, out io.Writer, request bool) (int, error) {
@@ -196,7 +209,8 @@ func quotaPlan(ctx context.Context, args []string, out io.Writer, request bool) 
 	if err != nil {
 		return 2, err
 	}
-	rep, over, err := quotaReport(ctx, api, q)
+	pctx, _ := progress.Begin(ctx, "reads the quotas", 0)
+	rep, over, err := quotaReport(pctx, api, q)
 	if err != nil {
 		return 1, err
 	}
@@ -383,7 +397,7 @@ func sendQuotaRequests(ctx context.Context, api gcpdoctor.Patcher, reqs []gcpdoc
 func quotaStatus(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("quota status", flag.ContinueOnError)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}

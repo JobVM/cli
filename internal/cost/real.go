@@ -319,5 +319,6 @@ func (r RealReport) WriteText(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(w, "error = (estimate - real) / real of the settled jobs with both; a negative error: the estimate is low")
+	fmt.Fprintln(w, "real: the cost of the resources with the job label (VM, disks, external IP, network); a boot disk without labels and the shared part of the install are not in it")
 	return nil
 }

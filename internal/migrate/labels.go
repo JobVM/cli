@@ -215,7 +215,7 @@ func matchGitHub(l string, o Options) (size, string, bool) {
 		return size{}, "macOS: Google Cloud has no macOS VMs", true
 	}
 	if strings.HasPrefix(l, "windows-") {
-		return size{}, "Windows: JobVM Windows is a prototype without the GitHub-hosted software (docs/windows.md); change it by hand to jobvm/os=windows/cpu=N", true
+		return size{}, "Windows: JobVM Windows is a prototype without the GitHub-hosted software; change it by hand to jobvm/os=windows/cpu=N", true
 	}
 	m := largerRunner.FindStringSubmatch(l)
 	if m == nil {
@@ -406,7 +406,7 @@ var rules = []rule{
 // drops them when one vendor label is next to them.
 var generic = map[string]bool{"self-hosted": true, "linux": true, "x64": true, "arm64": true}
 
-const noteRunsOn = "RunsOn: the controller also accepts this label as it is (docs/runson-compat.md); this rewrite is optional"
+var noteRunsOn = docsurl.Links("RunsOn: the controller also accepts this label as it is (docs/runson-compat.md); this rewrite is optional")
 
 // MapLabels maps the labels of one runs-on value to one JobVM label.
 func MapLabels(ls []string, o Options) Result {

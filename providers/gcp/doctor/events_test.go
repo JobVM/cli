@@ -128,3 +128,20 @@ func TestReadJobEvents(t *testing.T) {
 		t.Errorf("filter %s", f)
 	}
 }
+
+// The repositories are in the filter, so the limit counts only their events.
+func TestReadRepoEvents(t *testing.T) {
+	p := &pagedLogs{n: 3}
+	if _, err := ReadRepoEvents(t.Context(), p, Origin{}, proj, "jobvm", now, "job.usage", []string{"acme/web", `a" OR "b`}, false, 200); err != nil {
+		t.Fatal(err)
+	}
+	if f := p.filters[0]; !strings.HasSuffix(f, ` AND jsonPayload.repo=("acme/web" OR "a\" OR \"b")`) {
+		t.Errorf("filter %s", f)
+	}
+	if s := RepoClause([]string{"a/b"}, true); s != ` AND (jsonPayload.repo=("a/b") OR NOT jsonPayload.repo:*)` {
+		t.Errorf("with the events of no repository: %s", s)
+	}
+	if s := RepoClause(nil, true); s != "" {
+		t.Errorf("no repository: %q", s)
+	}
+}

@@ -21,8 +21,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// TestDocsMatchCatalog checks that the event table in docs/events.md has
-// the same events and reasons as Catalog, in the same order.
+// TestDocsMatchCatalog checks that docs/events.md has the same events and
+// reasons as Catalog, in the same order: the table and the part of each
+// event.
 func TestDocsMatchCatalog(t *testing.T) {
 	needSourceRepo(t)
 	b, err := os.ReadFile("../../../docs/events.md")
@@ -34,20 +35,37 @@ func TestDocsMatchCatalog(t *testing.T) {
 		t.Fatal("docs/events.md: no section \"Event list\"")
 	}
 	list, _, _ = strings.Cut(list, "\n## ")
+	// The table has the names. The reasons are in the part of each event.
 	var doc []Spec
-	for _, line := range strings.Split(list, "\n") {
-		if !strings.HasPrefix(line, "| `") {
+	var table []Name
+	lines := strings.Split(list, "\n")
+	for i := 0; i < len(lines); i++ {
+		if n, ok := strings.CutPrefix(lines[i], "| [`"); ok {
+			n, _, _ = strings.Cut(n, "`")
+			table = append(table, Name(n))
+		}
+		if n, ok := strings.CutPrefix(lines[i], "#### `"); ok {
+			doc = append(doc, Spec{Name: Name(strings.TrimSuffix(n, "`"))})
+		}
+		r, ok := strings.CutPrefix(lines[i], "Reasons: ")
+		if !ok || len(doc) == 0 {
 			continue
 		}
-		cells := strings.Split(line, "|")
-		if len(cells) < 4 {
-			t.Fatalf("bad row %q", line)
+		for i+1 < len(lines) && lines[i+1] != "" {
+			i++
+			r += " " + lines[i]
 		}
-		s := Spec{Name: Name(strings.Trim(strings.TrimSpace(cells[1]), "`"))}
-		for _, r := range strings.Split(cells[2], ",") {
-			s.Reasons = append(s.Reasons, Reason(strings.Trim(strings.TrimSpace(r), "`")))
+		for _, x := range strings.Split(strings.TrimSuffix(r, "."), ",") {
+			doc[len(doc)-1].Reasons = append(doc[len(doc)-1].Reasons, Reason(strings.Trim(strings.TrimSpace(x), "`")))
 		}
-		doc = append(doc, s)
+	}
+	if len(table) != len(doc) {
+		t.Fatalf("the table has %d events, the page has the parts of %d events", len(table), len(doc))
+	}
+	for i := range table {
+		if table[i] != doc[i].Name {
+			t.Errorf("row %d of the table is %s, part %d is %s", i+1, table[i], i+1, doc[i].Name)
+		}
 	}
 	if len(doc) != len(Catalog) {
 		t.Errorf("docs have %d events, the code has %d", len(doc), len(Catalog))

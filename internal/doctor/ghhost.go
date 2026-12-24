@@ -57,7 +57,7 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 	if v.Less(github.MinGHES) {
 		return provider.Result{Status: provider.Fail,
 			Reason: fmt.Sprintf("GHES %s is version %s; JobVM needs %s or later (the just-in-time runner API)", h.Name(), meta.InstalledVersion, github.MinGHES),
-			Fix:    "upgrade GitHub Enterprise Server to " + github.MinGHES.String() + " or later (docs/ghes.md)"}
+			Fix:    "upgrade GitHub Enterprise Server to " + github.MinGHES.String() + " or later"}
 	}
 	r := provider.Result{Status: provider.Pass, Reason: fmt.Sprintf("GHES %s, version %s", h.Name(), meta.InstalledVersion)}
 	rv := ""
@@ -69,10 +69,10 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 		if rv != "" && github.RunnerOlder(rv, want) {
 			r.Status = provider.Warn
 			r.Reason += fmt.Sprintf("; runner_version %s is older than %s", rv, want)
-			r.Fix = "set runner_version to " + want + " or later, and use an image with that runner (docs/ghes.md)"
+			r.Fix = "set runner_version to " + want + " or later, and use an image with that runner"
 		}
 	} else {
-		r.Details = append(r.Details, "no known minimum runner version for GHES "+v.String()+" (docs/ghes.md)")
+		r.Details = append(r.Details, "no known minimum runner version for GHES "+v.String()+"")
 	}
 	if rv != "" {
 		r.Details = append(r.Details, "runner_version "+rv)

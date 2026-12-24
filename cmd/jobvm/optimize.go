@@ -22,9 +22,12 @@ import (
 
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/plural"
+	"github.com/jobvm/cli/internal/span30"
+	"github.com/jobvm/cli/internal/textcut"
 )
 
-var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--status S] [--all] [--json] [--console-url URL]
+var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--repo owner/name] [--status S] [--all] [--json] [--console-url URL]
        jobvm optimize show ID --project P [--json]
        jobvm optimize accept|dismiss|fixed|reopen ID --project P [--reason TEXT]
        jobvm optimize pr ID --project P [--proposal PID] [--path .github/workflows/NAME.yml] [--json]
@@ -68,7 +71,8 @@ var mcpStdin io.Reader = os.Stdin
 
 // optimizeReport is the JSON output of jobvm optimize.
 type optimizeReport struct {
-	Install string `json:"install"`
+	Install string   `json:"install"`
+	Repos   []string `json:"repos,omitempty"`
 	// Total is the number of findings that match. The API returns at
 	// most optimizewire.MaxListFindings of them.
 	Total     int  `json:"total"`
@@ -129,6 +133,9 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	if *proposalID != "" && (!optimizewire.ValidID(*proposalID) || !strings.HasPrefix(*proposalID, "p-")) {
 		return 2, fmt.Errorf("--proposal: %q is not a proposal ID (p- and 12 hex characters)", *proposalID)
 	}
+	if verb != "list" && len(c.repos) > 0 {
+		return 2, fmt.Errorf("optimize %s: --repo is only for the list of the findings; remove it", verb)
+	}
 	if *status != "" && !slices.Contains(optimizewire.Statuses, *status) {
 		return 2, fmt.Errorf("--status: want one of %s", strings.Join(optimizewire.Statuses, ", "))
 	}
@@ -138,7 +145,7 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 		}
 	}
 	if *since != "" || *dry {
-		fmt.Fprintln(os.Stderr, docsurl.Links("Note: --since and --dry-run have no effect: the controller runs the rules (docs/optimize.md)."))
+		fmt.Fprintln(stderr, docsurl.Links("Note: --since and --dry-run have no effect: the controller runs the rules (docs/optimize.md)."))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -202,16 +209,47 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 		fmt.Fprintf(out, "%s: status %s.\n", r.ID, r.Status)
 		return 0, nil
 	}
-	env, err := a.Call(ctx, "list_findings", map[string]any{"status": *status, "include_inactive": *all, "limit": optimizewire.MaxListFindings})
+	list := func(repo string) (env json.RawMessage, l optimizewire.FindingList, cut bool, err error) {
+		in := map[string]any{"status": *status, "include_inactive": *all, "limit": optimizewire.MaxListFindings}
+		if repo != "" {
+			in["repo"] = repo
+		}
+		if env, err = a.Call(ctx, "list_findings", in); err == nil {
+			cut, err = envelopeData(env, &l)
+		}
+		return env, l, cut, err
+	}
+	rep := optimizeReport{Install: c.name, Repos: c.repos}
+	env, l, cut, err := list("")
 	if err != nil {
 		return 1, err
 	}
-	var l optimizewire.FindingList
-	rep := optimizeReport{Install: c.name}
-	if rep.Truncated, err = envelopeData(env, &l); err != nil {
-		return 1, err
+	rep.Truncated, rep.Total, rep.Findings = cut, l.Total, l.Findings
+	if len(c.repos) > 0 {
+		total := 0
+		if cut {
+			// The answer does not have all findings: ask for each repository.
+			rep.Truncated, l.Findings = false, nil
+			for _, r := range c.repos {
+				_, one, cut, err := list(r)
+				if err != nil {
+					return 1, err
+				}
+				l.Findings, rep.Truncated = append(l.Findings, one.Findings...), rep.Truncated || cut
+				total += one.Total
+			}
+		}
+		rep.Findings = []optimizewire.Record{}
+		for _, f := range l.Findings {
+			if c.wantsRepo(f.Scope.Repo) && !slices.ContainsFunc(rep.Findings, func(x optimizewire.Record) bool { return x.ID == f.ID }) {
+				rep.Findings = append(rep.Findings, f)
+			}
+		}
+		rep.Total = len(rep.Findings)
+		if rep.Truncated {
+			rep.Total = total
+		}
 	}
-	rep.Total, rep.Findings = l.Total, l.Findings
 	for i := range rep.Findings {
 		rep.Findings[i].Change.Text = c.cmd(rep.Findings[i].Change.Text)
 	}
@@ -247,7 +285,7 @@ func changeText(ch optimizewire.Change) string {
 }
 
 func printOptimize(out io.Writer, c common, rep optimizeReport) {
-	fmt.Fprintf(out, "Optimizer findings of install %s (the controller runs the rules and keeps the findings)\n", rep.Install)
+	fmt.Fprintf(out, "Optimizer findings of install %s%s (the controller runs the rules and keeps the findings)\n", rep.Install, ofRepos(rep.Repos))
 	if f := rep.Freshness; f != nil {
 		switch {
 		case f.Refreshing && f.AsOf == nil:
@@ -264,6 +302,10 @@ func printOptimize(out io.Writer, c common, rep optimizeReport) {
 	if rep.Truncated {
 		fmt.Fprintf(out, "Note: the API returns at most %d findings; %d match. Use --status.\n", optimizewire.MaxListFindings, rep.Total)
 	}
+	if len(rep.Findings) == 0 && len(rep.Repos) > 0 {
+		fmt.Fprintf(out, "No findings of %s.\n", c.repoNames())
+		return
+	}
 	if len(rep.Findings) == 0 {
 		fmt.Fprintln(out, "No findings. The rules need the events job.timeline, job.usage and cache.op of the window.")
 		return
@@ -271,61 +313,82 @@ func printOptimize(out io.Writer, c common, rep optimizeReport) {
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tRULE/KIND\tSCOPE\tUSD/30D\tMIN/30D\tBASIS\tCONFIDENCE\tSTATUS\tCHANGE")
-	var usd, min float64
-	open := 0
+	var usd, min, co2 float64
+	open, unknown, partly := 0, 0, false
 	for _, r := range rep.Findings {
 		st := r.Status
 		if !r.Active {
 			st += " (gone)"
 		}
-		fmt.Fprintf(tw, "%s\t%s/%s\t%s\t%.2f\t%.0f\t%s\t%s\t%s\t%s\n", r.ID, r.Rule, r.Kind, r.Scope.String(), r.Saving.USD30d, r.Saving.Minutes30d,
-			r.Saving.Basis, r.Confidence, st, changeText(r.Change))
+		fmt.Fprintf(tw, "%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Rule, r.Kind, textcut.Printable(r.Scope.String()), usd30(r.Saving), min30(r.Saving),
+			basisCell(r.Saving), r.Confidence, st, textcut.Printable(changeText(r.Change)))
 		if r.Active && (r.Status == optimizewire.StatusNew || r.Status == optimizewire.StatusAccepted) {
 			open++
+			if r.Saving.NotMeasured() {
+				unknown++
+			}
 			usd += r.Saving.USD30d
 			min += r.Saving.Minutes30d
+			co2 += r.Saving.CO2eG30d
+			partly = partly || r.Saving.AtLeast()
 		}
 	}
 	tw.Flush()
 	fmt.Fprintln(out)
-	fmt.Fprintf(out, "%d open findings: about %.2f USD and %.0f minutes per 30 days. %s prints the evidence and the change.\n", open, usd, min, c.cmd("\"jobvm optimize show ID\""))
+	// Two findings can save the same time, and an "at most" value can be in
+	// the total: only one finding alone gives a total that is "at least".
+	atLeast := partly && open == 1
+	total := optimizewire.AmountText(usd, min, co2, atLeast) + " per 30 days"
+	if !atLeast && !strings.HasPrefix(total, "under") {
+		total = "about " + total
+	}
+	if open > 0 && unknown == open {
+		total = "saving not measured"
+	}
+	if partly && !atLeast {
+		total += ". Some savings are only partly measured"
+	}
+	fmt.Fprintf(out, "%s: %s. %s prints the evidence and the change.\n", plural.N(open, "open finding", "open findings"), total, c.cmd("\"jobvm optimize show ID\""))
 }
 
 func printFinding(out io.Writer, r *optimizewire.Record, ps []optimizewire.Proposal) {
-	fmt.Fprintf(out, "%s: %s\n", r.ID, r.Title)
-	fmt.Fprintf(out, "Rule %s, kind %s, scope %s, confidence %s, status %s", r.Rule, r.Kind, r.Scope.String(), r.Confidence, r.Status)
+	fmt.Fprintf(out, "%s: %s\n", r.ID, textcut.Printable(r.Title))
+	fmt.Fprintf(out, "Rule %s, kind %s, scope %s, confidence %s, status %s", r.Rule, r.Kind, textcut.Printable(r.Scope.String()), r.Confidence, r.Status)
 	if !r.Active {
 		fmt.Fprint(out, " (not in the last run)")
 	}
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, r.Detail)
+	fmt.Fprintln(out, textcut.Printable(r.Detail))
 	fmt.Fprintln(out, "\nEvidence:")
 	for _, e := range r.Evidence {
-		fmt.Fprintf(out, "  %s: %g %s\n", e.Name, e.Value, e.Unit)
+		fmt.Fprintf(out, "  %s: %g %s\n", textcut.Printable(e.Name), e.Value, e.Unit)
 	}
 	if c := r.Commits; c != nil {
-		fmt.Fprintf(out, "  commits: last fast %s, first slow %s (%s)\n", c.Base, c.Head, c.Branch)
+		fmt.Fprintf(out, "  commits: last fast %s, first slow %s (%s)\n", c.Base, c.Head, textcut.Printable(c.Branch))
 	}
-	fmt.Fprintf(out, "\nSaving: %.2f USD and %.0f minutes per 30 days (%s): %s.\n", r.Saving.USD30d, r.Saving.Minutes30d, r.Saving.Basis, r.Saving.Method)
-	fmt.Fprintf(out, "\nSuggested change (%s): %s\n%s\n", r.Change.Kind, changeText(r.Change), r.Change.Text)
+	if r.Saving.NotMeasured() {
+		fmt.Fprintf(out, "\nSaving: not measured: %s.\n", textcut.Printable(r.Saving.Method))
+	} else {
+		fmt.Fprintf(out, "\nSaving: %s (%s): %s.\n", r.Saving.Text(), savingSource(r.Saving), textcut.Printable(r.Saving.Method))
+	}
+	fmt.Fprintf(out, "\nSuggested change (%s): %s\n%s\n", r.Change.Kind, textcut.Printable(changeText(r.Change)), textcut.Printable(r.Change.Text))
 	if o := r.Outcome; o != nil {
-		fmt.Fprintf(out, "\nOutcome: %s. %s p50 %g before (%d jobs), %g after (%d jobs); 90 %% interval of the change %g to %g.\n",
-			o.Verdict, o.Metric, o.BeforeP50, o.BeforeN, o.AfterP50, o.AfterN, o.Low, o.High)
+		fmt.Fprintf(out, "\nOutcome: %s.\n", o.Text())
 	}
 	if len(r.History) > 0 {
 		fmt.Fprintln(out, "\nHistory:")
 		for _, h := range r.History {
-			fmt.Fprintf(out, "  %s %s -> %s by %s %s\n", h.At.UTC().Format("2006-01-02 15:04"), h.From, h.To, h.By, h.Reason)
+			fmt.Fprintf(out, "  %s %s -> %s by %s %s\n", h.At.UTC().Format("2006-01-02 15:04"), h.From, h.To, textcut.Printable(h.By), textcut.Printable(h.Reason))
 		}
 	}
 	for _, p := range ps {
-		fmt.Fprintf(out, "\nProposal %s by %s (%s), %s, confidence %s, file checked %v:\n  %s\n", p.ID, p.Caller, p.Face,
-			p.CreatedAt.UTC().Format("2006-01-02 15:04"), p.Confidence, p.FileChecked, p.Explanation)
+		fmt.Fprintf(out, "\nProposal %s by %s (%s), %s, confidence %s, file checked %v:\n  %s\n", p.ID, textcut.Printable(p.Caller), p.Face,
+			p.CreatedAt.UTC().Format("2006-01-02 15:04"), p.Confidence, p.FileChecked, textcut.Printable(p.Explanation))
 		for _, e := range p.Patch.Edits {
-			fmt.Fprintf(out, "  %s %s: %q -> %q\n", p.Patch.Path, e.YAMLPath, e.Old, e.New)
+			fmt.Fprintf(out, "  %s %s: %q -> %q\n", textcut.Printable(p.Patch.Path), textcut.Printable(e.YAMLPath), e.Old, e.New)
 		}
 		if pr := p.PullRequest; pr != nil {
-			fmt.Fprintf(out, "  PR #%d (draft=%v, %s -> %s): %s\n", pr.Number, pr.Draft, pr.Branch, pr.Base, pr.URL)
+			fmt.Fprintf(out, "  PR #%d (draft=%v, %s -> %s): %s\n", pr.Number, pr.Draft, textcut.Printable(pr.Branch), textcut.Printable(pr.Base), textcut.Printable(pr.URL))
 		}
 	}
 }
@@ -468,6 +531,9 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
+	if len(c.repos) > 0 && !*extensions {
+		return 2, errors.New("jobvm mcp: --repo is only for the doctor of --extensions; to hide a repository, use --exclude")
+	}
 	if *schema {
 		return 0, writeIndented(out, map[string]any{"api_version": optimizewire.APIVersion, "mcp_versions": mcpVersions, "tools": optimizewire.Tools()})
 	}
@@ -517,4 +583,53 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		s.Ext = g.Ext
 	}
 	return 0, s.Serve(ctx, mcpStdin, out)
+}
+
+// usd30 and min30 are the cells of a table; "-": not measured, or no such
+// part of the saving.
+func usd30(s optimizewire.Saving) string {
+	switch {
+	case s.USD30d == 0 && (s.NotMeasured() || s.Minutes30d > 0 || s.CO2eG30d > 0):
+		return "-"
+	case s.USD30d > 0 && s.USD30d < 0.005:
+		return "<0.01"
+	}
+	return fmt.Sprintf("%.2f", s.USD30d)
+}
+
+func min30(s optimizewire.Saving) string {
+	switch {
+	case s.Minutes30d == 0 && (s.NotMeasured() || s.USD30d > 0 || s.CO2eG30d > 0):
+		return "-"
+	case s.AtLeast() && s.Minutes30d < 10:
+		return fmt.Sprintf("%.1f", s.Minutes30d)
+	case s.Minutes30d > 0 && s.Minutes30d < 1:
+		return "<1"
+	}
+	return fmt.Sprintf("%.0f", s.Minutes30d)
+}
+
+// basisCell is the basis in a table. It has the words of the other texts
+// for a saving that is not or only partly known.
+func basisCell(s optimizewire.Saving) string {
+	switch {
+	case s.AtLeast():
+		return "partly measured"
+	case s.Basis == "no_data":
+		return "not measured"
+	}
+	return s.Basis
+}
+
+// savingSource is the basis of a saving with its days of data. A finding
+// of an older version has no days.
+func savingSource(s optimizewire.Saving) string {
+	basis := s.Basis
+	if s.AtLeast() {
+		basis = "partly measured"
+	}
+	if d := span30.DaysText(s.DataDays, s.FewRuns); d != "" {
+		return basis + ", " + d
+	}
+	return basis
 }

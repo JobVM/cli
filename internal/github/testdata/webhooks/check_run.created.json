@@ -1,0 +1,20 @@
+{
+ "action": "created",
+ "repository": {
+  "id": 4001,
+  "name": "web",
+  "full_name": "acme/web",
+  "private": true,
+  "default_branch": "main",
+  "owner": {
+   "login": "acme",
+   "id": 501,
+   "type": "Organization"
+  }
+ },
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

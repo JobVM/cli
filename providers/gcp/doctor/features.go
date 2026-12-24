@@ -27,7 +27,7 @@ var (
 	fixDockerCacheAuto = docsurl.Links("set docker_layer_cache_backend = \"gha\" with cache_keyless = true (the defaults), or docker_layer_cache_auto = false, and terraform apply, unless each person who can run a job may change each image (docs/docker-cache.md, Isolation)")
 	// fixOBISmall: the default job shape (%d vCPU) is below
 	// labels.OBIMinCPU (%d).
-	fixOBISmall     = "the default job shape has %d vCPU: there OBI cut the requests per second of a test service by about 23 %% (e2-standard-2; 2 %% on an n2-standard-4). Set obi_default = false and use the label extras=obi with cpu=%d or more (docs/obi.md, Small machines)"
+	fixOBISmall     = "the default job shape has %d vCPU: there OBI cut the requests per second of a test service by about 23 %% (e2-standard-2; 2 %% on an n2-standard-4). Set obi_default = false and use the label extras=obi with cpu=%d or more"
 	fixAgentDirect  = docsurl.Links("set agent_delivery = \"gzip\" (the default) and terraform apply: the controller ignores direct while startup.sh is larger than 256 KiB (docs/cli.md, Feature switches)")
 	fixLegacyUpload = docsurl.Links("rebuild the runner images with the eBPF plugin of 2026-11-27 or newer, then set ebpf_profiles_legacy_upload = false and terraform apply (docs/ebpf.md)")
 )
@@ -74,7 +74,7 @@ func (c *Checker) features(ctx context.Context) provider.Result {
 
 	// Run paths. The App permissions are a check of the github stage.
 	if on, ok := c.boolEnv("JOBVM_RUN_PATHS", true); on {
-		add("insights_run_paths", "true", "one GitHub compare call for each run (events run.paths); needs the App permission Contents: read (gh.auth checks it)")
+		add("insights_run_paths", "true", "one GitHub compare call for each run (events run.paths); needs the App event workflow_run (gh.workflow-run-event checks it) and the App permission Contents: read (gh.auth checks it)")
 	} else {
 		add("insights_run_paths", c.shown("JOBVM_RUN_PATHS", "false", ok), "no compare call, no run.paths")
 	}

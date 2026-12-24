@@ -44,6 +44,8 @@ func TestExplain(t *testing.T) {
 			"permanent", `can write this log line) says: labels: unknown key "cpus"`},
 		{"label error with its cause", []Record{rec(JobDead, Permanent, "label_error", true, "detail", `labels: unknown key "cpus"`)},
 			"permanent", `a label of the job is wrong; labels: unknown key "cpus" | correct the label`},
+		{"label error with the page", []Record{rec(JobDead, Permanent, "label_error", true, "detail", `labels: unknown key "foo". See https://jobvm.dev/docs/labels#label-keys`)},
+			"permanent", `docs/labels#label-keys | correct the label and run the job again`},
 		{"worker pool", []Record{LineRecord("task: wait, will retry", "no worker"), queued}, "wait", "no worker"},
 		{"old VM", []Record{LineRecord("launch: the job waits for a worker pool; the launch task retries", ""), queued}, "worker_pool_wait", "start a worker"},
 	} {
@@ -170,5 +172,78 @@ func TestExplainStopped(t *testing.T) {
 		if w, ok := ExplainStopped(rs); ok {
 			t.Errorf("%s: %+v", name, w)
 		}
+	}
+}
+
+// jobvm logs of a job that ended: a reason only when JobVM stopped the
+// job or when the job ran out of memory.
+func TestExplainEnded(t *testing.T) {
+	failed := rec(JobTimeline, Partial, "conclusion", "failure")
+	passed := rec(JobTimeline, Partial, "conclusion", "success")
+	dead := rec(JobDead, Permanent, "label_error", true, "fail_runner", true, "detail", `labels: unknown key "cpus"`)
+	oom := rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_victim", "optimize.test", "oom_victim_step", "__run")
+	usage := rec(JobUsage, Sampled, "mem_max_mb", 6812.0, "mem_total_mb", 6926.0)
+	usage4of16 := rec(JobUsage, Sampled, "mem_max_mb", 4000.0, "mem_total_mb", 16000.0)
+	on := func(r Record, runner string) Record { r.Runner = runner; return r }
+	for _, c := range []struct {
+		name string
+		rs   []Record // newest first
+		want string   // "": no reason
+	}{
+		{"label error", []Record{failed, dead, rec(WebhookReceived, Queued)},
+			`permanent | a label of the job is wrong; labels: unknown key "cpus" | `},
+		{"another install ran the job", []Record{passed, dead}, ""},
+		{"the fail runner took the job", []Record{on(failed, "jobvm-5-1-f"), on(rec(RunnerStarted, "vm"), "jobvm-5-1-f"), dead}, "a label of the job is wrong"},
+		{"another install ran the job, and a step failed", []Record{on(failed, "other-5-1"), dead}, ""},
+		{"another runner started, no timeline", []Record{on(rec(RunnerStarted, "vm"), "other-5-1"), dead}, ""},
+		{"out of memory", []Record{oom, usage, failed}, "oom_kill | the job ran out of memory: the kernel stopped 1 process (optimize.test in the step __run). " +
+			"The highest memory use was 6812 MB, and the VM has 6926 MB | use a larger ram= in the label, for example ram=16. Then run the job again"},
+		{"out of memory, no data", []Record{rec(JobFailure, OOMKill, "oom_kills", 3.0)},
+			"oom_kill | the kernel stopped 3 processes because the VM or a container had no free memory | if a container has a memory limit, use a higher limit. Else use a larger ram= in the label"},
+		{"out of memory, large VM", []Record{oom, rec(JobUsage, Sampled, "mem_max_mb", 32000.0, "mem_total_mb", 32091.0)}, "for example ram=64"},
+		{"a victim that is not a job process", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_victim", "dockerd", "oom_victim_outside", true)},
+			"the kernel stopped 1 process (dockerd) because the VM or a container"},
+		// The real values of a job with "docker run -m 512m". Without the
+		// counts of the kernel, a limit is probable, not a fact.
+		{"probable limit", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_victim", "python", "oom_victim_step", "__run"), rec(JobUsage, Sampled, "mem_max_mb", 891.0, "mem_total_mb", 7911.0)},
+			"oom_kill | the kernel stopped 1 process (python in the step __run). Probably a memory limit was reached, for example of a container, " +
+				"but the VM memory can also fill between two samples. The highest memory use in the samples (one each 5 s) was 891 MB of 7911 MB | " +
+				"if a container has a memory limit, use a higher limit. Else use a larger ram= in the label, for example ram=16"},
+		{"below the threshold", []Record{oom, rec(JobUsage, Sampled, "mem_max_mb", 799.0, "mem_total_mb", 1000.0)}, "Probably a memory limit"},
+		{"at the threshold", []Record{oom, rec(JobUsage, Sampled, "mem_max_mb", 800.0, "mem_total_mb", 1000.0)}, "for example ram=4. Then"},
+		// The kernel stopped the OBI service at its own MemoryMax.
+		{"a JobVM service at its limit", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_victim", "obi", "oom_victim_outside", true, "oom_cause", "likely_limit"), usage4of16},
+			"oom_kill | the kernel stopped 1 process (obi). It is not a process of the job. Probably it reached its own memory limit, " +
+				"but the VM memory can also fill between two samples. The highest memory use in the samples (one each 5 s) was 4000 MB of 16000 MB | " +
+				"look for the cause in the log of the failed step. If the job needs much memory, use a larger ram="},
+		{"a JobVM service at its limit, a fact", []Record{rec(JobFailure, JobFault, "oom_kills", 1.0, "oom_victim", "obi", "oom_victim_outside", true, "oom_cause", "limit"), usage4of16},
+			""}, // an additional fact, not the cause
+		// A newer controller writes the cause: it wins over the samples.
+		{"the cause is a full VM, the samples missed it", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_cause", "vm_full"), rec(JobUsage, Sampled, "mem_max_mb", 1200.0, "mem_total_mb", 7950.0)},
+			"oom_kill | the job ran out of memory: the kernel stopped 1 process. The VM has 7950 MB | use a larger ram= in the label, for example ram=16."},
+		{"the cause is a full VM, no samples", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_cause", "vm_full")},
+			"oom_kill | the job ran out of memory: the kernel stopped 1 process | use a larger ram= in the label. Then"},
+		{"the cause is not known", []Record{rec(JobFailure, OOMKill, "oom_kills", 2.0, "oom_cause", "unknown"), usage4of16},
+			"the kernel stopped 2 processes because the VM or a container had no free memory. The highest"},
+		{"a limit has the class job", []Record{rec(JobFailure, JobFault, "oom_kills", 1.0, "oom_cause", "limit"), usage},
+			"oom_kill | a memory limit inside the job, for example of a container, was reached: the kernel stopped 1 process. The VM did not run out of memory | " +
+				"use a higher memory limit for the container or the service. A larger ram= in the label does not help"},
+		{"a bad cause", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_cause", "x"), usage4of16}, "Probably a memory limit"},
+		{"a JobVM service on a full VM", []Record{rec(JobFailure, OOMKill, "oom_kills", 1.0, "oom_victim", "obi", "oom_victim_outside", true), usage}, "for example ram=16"},
+		{"a step failed", []Record{rec(JobFailure, JobFault, "oom_kills", 0.0), usage, failed}, ""},
+		{"a job that waits", []Record{rec(LaunchSkip, CapWait)}, ""},
+		{"no record", nil, ""},
+	} {
+		w, ok := ExplainEnded(c.rs)
+		got := w.Code + " | " + w.Reason + " | " + w.Next
+		if ok != (c.want != "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q %v, want %q", c.name, got, ok, c.want)
+		}
+	}
+	// A job VM can write a record with no origin value: the note stays,
+	// and the text gives no command of the record.
+	oom.Unchecked = true
+	if w, ok := ExplainEnded([]Record{oom, usage}); !ok || !w.Unchecked {
+		t.Errorf("unchecked: %+v %v", w, ok)
 	}
 }

@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jobvm/cli/internal/docsurl"
 )
 
 // RunsOnPrefix is the label prefix of RunsOn.
@@ -115,7 +117,7 @@ func translateRunsOn(parts []string) ([]string, []Note, error) {
 		k = strings.ToLower(strings.TrimSpace(k))
 		if !ok {
 			if !runsOnFlags[k] {
-				return nil, nil, fmt.Errorf("labels: part %q has no '='", p)
+				return nil, nil, NoValueError(p)
 			}
 			v = "true"
 		}
@@ -254,7 +256,7 @@ func translateRunsOn(parts []string) ([]string, []Note, error) {
 				case "efs":
 					ignore("extra-efs", "extras=efs is ignored: JobVM has no shared network volume")
 				case "git-cache":
-					ignore("extra-git-cache", "extras=git-cache: the JobVM checkout mirror is on for each job (docs/git-cache.md); nothing to do")
+					ignore("extra-git-cache", docsurl.Links("extras=git-cache: the JobVM checkout mirror is on for each job (docs/git-cache.md); nothing to do"))
 				case "apt-cache":
 					ignore("extra-apt-cache", "extras=apt-cache is ignored: JobVM does not have it yet")
 				case "diagnostics":
@@ -278,7 +280,7 @@ func translateRunsOn(parts []string) ([]string, []Note, error) {
 			case "true", "false":
 				add("private", lv)
 			default:
-				return nil, nil, fmt.Errorf("labels: private must be true or false, got %q", v)
+				return nil, nil, fmt.Errorf("labels: private must be true or false, got %s", quoted(v))
 			}
 		case "pool":
 			add("fleet", v)
@@ -354,7 +356,7 @@ func parseVolume(v string) (int, []Note, error) {
 		case volPerf.MatchString(t):
 			notes = append(notes, Note{"volume-perf", "volume throughput and IOPS are ignored"})
 		default:
-			return 0, nil, fmt.Errorf("labels: volume part %q is not a size, a type, a throughput (125mbs) or IOPS (3000iops)", t)
+			return 0, nil, fmt.Errorf("labels: volume part %s is not a size, a type, a throughput (125mbs) or IOPS (3000iops)", quoted(t))
 		}
 	}
 	return gb, notes, nil

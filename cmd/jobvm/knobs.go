@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jobvm/cli/internal/docsurl"
 )
@@ -161,7 +162,8 @@ func ParseModule(dir string) ([]Knob, error) {
 const knobsDoc = "../../../docs/knobs.md"
 
 // renderKnobsDoc writes docs/knobs.md: the settings that most installs
-// decide (renderStartHere), then one table row for each variable.
+// decide (renderStartHere), one table row for each variable, and then the
+// descriptions that are too long for the table.
 func renderKnobsDoc(knobs []Knob) string {
 	cell := func(s string) string {
 		return strings.ReplaceAll(strings.ReplaceAll(s, "|", "\\|"), "\n", " ")
@@ -180,7 +182,13 @@ func renderKnobsDoc(knobs []Knob) string {
 	b.WriteString(renderStartHere(knobs))
 	b.WriteString("## All variables\n\n")
 	fmt.Fprintf(&b, "%d variables. \"required\" means that the variable has no default.\n\n", len(knobs))
+	b.WriteString("Select a name with a link to read its full description.\n\n")
 	b.WriteString("| Variable | Default | Description |\n| --- | --- | --- |\n")
+	own := map[string]bool{}
+	for _, s := range startHere {
+		own[s.Name] = true
+	}
+	var details strings.Builder
 	for _, k := range knobs {
 		def := "required"
 		if !k.Required() {
@@ -190,9 +198,75 @@ func renderKnobsDoc(knobs []Knob) string {
 		if k.Sensitive {
 			desc += " (sensitive)"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", k.Name, def, desc)
+		short, long := shortKnob(desc)
+		if !long {
+			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", k.Name, def, desc)
+			continue
+		}
+		anchor := k.Name
+		if own[k.Name] {
+			// Start here has a heading with this name already.
+			anchor += "-1"
+		}
+		fmt.Fprintf(&b, "| [`%s`](#%s) | %s | %s |\n", k.Name, anchor, def, short)
+		fmt.Fprintf(&details, "\n### `%s`\n", k.Name)
+		for _, p := range knobParagraphs(strings.ReplaceAll(desc, "\\|", "|")) {
+			fmt.Fprintf(&details, "\n%s\n", p)
+		}
+	}
+	if details.Len() > 0 {
+		b.WriteString("\n## Long descriptions\n" + details.String())
 	}
 	return b.String()
+}
+
+// knobCellMax is the longest description in the table of docs/knobs.md.
+// A longer one goes below the table, so a phone can show the table. It is
+// the limit of scripts/check-table-cells.py.
+const knobCellMax = 300
+
+// shortKnob returns the text of the table cell, and if the description is
+// too long for it. The short text is the first sentence. When that is too
+// long too, it is the start of it with " ...".
+func shortKnob(desc string) (string, bool) {
+	if len([]rune(desc)) <= knobCellMax {
+		return desc, false
+	}
+	s := knobSentences(desc)[0]
+	if r := []rune(s); len(r) > knobCellMax/2 {
+		s = string(r[:knobCellMax/2])
+		s = strings.TrimRight(s[:strings.LastIndex(s, " ")], " ,;:(") + " ..."
+	}
+	return s, true
+}
+
+// knobSentences splits a description at each full stop before a space and
+// a letter ("e.g." and "i.e." are no end of a sentence).
+func knobSentences(desc string) []string {
+	var out []string
+	start := 0
+	for i := 0; i+2 < len(desc); i++ {
+		if desc[i] == '.' && desc[i+1] == ' ' && unicode.IsLetter(rune(desc[i+2])) &&
+			!strings.HasSuffix(desc[:i], "e.g") && !strings.HasSuffix(desc[:i], "i.e") {
+			out = append(out, desc[start:i+1])
+			start = i + 2
+		}
+	}
+	return append(out, desc[start:])
+}
+
+// knobParagraphs joins the sentences to paragraphs of about 400
+// characters. The words do not change.
+func knobParagraphs(desc string) []string {
+	var out []string
+	for _, s := range knobSentences(desc) {
+		if n := len(out); n > 0 && len(out[n-1])+len(s) < 400 {
+			out[n-1] += " " + s
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // knobLines returns the commented knobs block for main.tf: the knobs in

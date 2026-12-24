@@ -19,7 +19,7 @@ func TestTimelineCmd(t *testing.T) {
 	var asked []string
 	old := eventSource
 	t.Cleanup(func() { eventSource = old })
-	eventSource = func(_ context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
 		asked = append(asked, event)
 		switch event {
 		case "job.timeline":

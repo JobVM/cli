@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -120,6 +121,10 @@ func LoadLocation(name string) (*time.Location, error) {
 // SizeAt returns the pool size at the time now. The last schedule entry
 // that matched in the 8 days before now sets the size. When no entry
 // matched, the size is Pool.Size.
+//
+// When the clock goes forward, the entries of the hour that does not
+// exist match at the change. When it goes back, the entries of the hour
+// that comes twice match two times.
 func (p Pool) SizeAt(now time.Time) int {
 	if len(p.Schedule) == 0 {
 		return p.Size
@@ -142,7 +147,96 @@ func (p Pool) SizeAt(now time.Time) int {
 				return p.Schedule[j].Size
 			}
 		}
-		t = t.Add(-time.Minute)
+		prev := t.Add(-time.Minute)
+		_, off := t.Zone()
+		_, before := prev.Zone()
+		if gap := (off - before) / 60; gap > 0 {
+			// The clock went forward at t: test the minutes that it skipped.
+			wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+			for range gap {
+				wall = wall.Add(-time.Minute)
+				for j := len(crons) - 1; j >= 0; j-- {
+					if crons[j].Match(wall) {
+						return p.Schedule[j].Size
+					}
+				}
+			}
+		}
+		t = prev
 	}
 	return p.Size
+}
+
+// fullMonthHours is the average month (365 x 24 / 12).
+const fullMonthHours = 730
+
+// weeksPerMonth is 365 / 7 / 12.
+const weeksPerMonth = 365.0 / 7 / 12
+
+// HoursPerMonth returns the hours of an average month in which the
+// schedule gives the pool 1 VM or more. The limit max_usd_month and the
+// cost estimate of the default hot pool use it.
+//
+// A pool without a schedule gives 730. A schedule with a day of the month
+// or a month has no fixed week: it gives 730 too (the upper bound). The
+// hours of a schedule with different sizes all count the same, so
+// hours x size is an upper bound of the VM hours. The hours are those of
+// a week without a clock change. On the day of a change, a pool can run 1
+// hour more or less (SizeAt).
+func (p Pool) HoursPerMonth() float64 {
+	if len(p.Schedule) == 0 {
+		return fullMonthHours
+	}
+	const allDays, allMonths = uint64(1<<32 - 2), uint64(1<<13 - 2) // the bits 1-31 and 1-12
+	crons := make([]*Cron, len(p.Schedule))
+	for i, s := range p.Schedule {
+		c, err := ParseCron(s.Cron)
+		if err != nil || c.dom != allDays || c.month != allMonths {
+			return fullMonthHours
+		}
+		crons[i] = c
+	}
+	// The first week finds the size at the start of the second week.
+	const week = 7 * 24 * 60
+	t := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	size, on := p.Size, 0
+	for i := range 2 * week {
+		// A later entry wins, as in SizeAt.
+		for j := len(crons) - 1; j >= 0; j-- {
+			if crons[j].Match(t) {
+				size = p.Schedule[j].Size
+				break
+			}
+		}
+		if i >= week && size > 0 {
+			on++
+		}
+		t = t.Add(time.Minute)
+	}
+	if on == week {
+		return fullMonthHours
+	}
+	return float64(on) / 60 * weeksPerMonth
+}
+
+// LimitSize returns the largest number of VMs that MaxUSDMonth allows at
+// the idle cost of one VM per hour. ok is false when there is no limit
+// (no MaxUSDMonth, an unknown cost, or a schedule that never has a VM).
+func (p Pool) LimitSize(vmHour float64) (n int, ok bool) {
+	month := vmHour * p.HoursPerMonth()
+	if p.MaxUSDMonth <= 0 || month <= 0 {
+		return 0, false
+	}
+	return int(min(p.MaxUSDMonth/month, 1e6)), true
+}
+
+// MinUSDMonth returns the smallest MaxUSDMonth, in whole cents, that
+// allows n VMs at the idle cost of one VM per hour (LimitSize).
+func (p Pool) MinUSDMonth(n int, vmHour float64) float64 {
+	month := vmHour * p.HoursPerMonth()
+	cents := math.Ceil(float64(n) * month * 100)
+	if month > 0 && int(cents/100/month) < n {
+		cents++ // the rounding error of the division
+	}
+	return cents / 100
 }

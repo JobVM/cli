@@ -22,6 +22,9 @@ type fakeRunners struct {
 	mu     sync.Mutex
 	next   int64
 	byName map[string]int64
+	fail   int // when not 0, each answer has this status
+	// failDelete is fail for the runner delete only.
+	failDelete int
 }
 
 func (f *fakeRunners) has(name string) bool {
@@ -34,6 +37,15 @@ func (f *fakeRunners) has(name string) bool {
 func (f *fakeRunners) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	fail := f.fail
+	if fail == 0 && r.Method == http.MethodDelete {
+		fail = f.failDelete
+	}
+	if fail != 0 {
+		w.WriteHeader(fail)
+		w.Write([]byte(`{"message":"fake failure"}`))
+		return
+	}
 	const base = "/repos/acme/web/actions/runners"
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == base+"/generate-jitconfig":
@@ -95,6 +107,16 @@ func TestForgeContract(t *testing.T) {
 		},
 		Scope:      provider.ScopeJob,
 		Registered: fake.has,
+		Fail: func(status int) {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			fake.fail = status
+		},
+		FailDelete: func(status int) {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			fake.failDelete = status
+		},
 	})
 }
 

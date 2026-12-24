@@ -107,7 +107,7 @@ func (rc *Repo) runnerSpec(name string) (labels.Spec, error) {
 	for _, p := range parts {
 		k, v, ok := strings.Cut(p, "=")
 		if !ok {
-			return s, fmt.Errorf("%s: runner %s: part %q has no '='", rc.source(), name, p)
+			return s, fmt.Errorf("%s: runner %s: %w", rc.source(), name, labels.NoValueError(p))
 		}
 		switch strings.ToLower(k) {
 		case "runner", "fleet", "env":

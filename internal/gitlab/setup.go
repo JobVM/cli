@@ -236,7 +236,7 @@ func (s *Setup) scanFile(b []byte) (tags, problems []string) {
 		case slices.ContainsFunc(list, func(t string) bool { return strings.Contains(t, "$") }):
 			problems = append(problems, fmt.Sprintf("job %s: a tag with a variable; the scan cannot know the value", job))
 		case why != "":
-			problems = append(problems, fmt.Sprintf("job %s: %s %v; JobVM takes no job with these tags", job, why, list))
+			problems = append(problems, fmt.Sprintf("job %s: %s %q; JobVM takes no job with these tags: %s", job, why, list, TagError(list, why)))
 		case s.EnvMatch != nil && !s.EnvMatch(jobLabels[0]):
 			// The tag of another install: not a problem.
 		default:

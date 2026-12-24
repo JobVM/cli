@@ -6,6 +6,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/jobvm/cli/internal/labels"
 )
 
 // startKnob is one setting of the part "Start here" of docs/knobs.md.
@@ -17,44 +19,47 @@ type startKnob struct {
 }
 
 // startHere are the settings that most installs decide, in the order of
-// the decisions. The defaults come from the module (moduleKnobs).
+// the decisions. A setting is here when an install or its setup decides
+// it: a flag of jobvm install, a line of --production, or a next step in
+// docs/troubleshooting.md. The defaults come from the module
+// (moduleKnobs). Take other values from the code too, not by hand.
 var startHere = []startKnob{
 	{"region", "The Google Cloud region of the controller and the runner VMs.",
-		"",
-		"Select it before the first apply, near your registries and data. For a move later, make a new install."},
+		"The flag `--region` sets it.",
+		"Select it before the first apply, near your registries and data. For a move later, make a new install. See [regions](golden-setup.md#4-regions-and-overflow-regions)."},
 	{"allowed_owners", "The GitHub organizations or users that can use the runners.",
 		"Empty means all. The flag `--owner` sets it.",
-		"Add a name when a second organization uses the install."},
+		"Add a name when a second organization uses the install. See [the refused owner](troubleshooting.md#the-owner-is-not-in-the-list)."},
+	{"allowed_public_repos", "The public repositories that can use the runners.",
+		"Empty means none.",
+		"Add `\"OWNER/REPO\"` for a public repository. Read [the risks](security.md#public-repositories-and-forks) first."},
 	{"max_vms", "The most runner VMs at the same time; more jobs wait in the queue.",
-		"This is no cap. `jobvm install` and `jobvm init` write `10` (flag `--max-vms`).",
+		fmt.Sprintf("This is no cap. `jobvm install` and `jobvm init` write `%d` (flag `--max-vms`).", defaultMaxVMs),
 		"Raise it when jobs wait and your [quotas](quotas.md) hold more VMs. Use a small number for a test install."},
+	{"spend_limit_daily_usd", "The estimated spend in USD at which new jobs stop for the rest of the UTC day.",
+		"This means no limit. `--production` writes `" + productionValue("spend_limit_daily_usd") + "`.",
+		"Set it for each install, to about 2 times the cost of a normal day. It stops a runaway workflow. See [spend controls](spend-controls.md)."},
+	{"spend_limit_monthly_usd", "The estimated spend in USD at which new jobs stop for the rest of the UTC month.",
+		"This means no limit. `--production` writes `" + productionValue("spend_limit_monthly_usd") + "`.",
+		"Set it to about 1.2 times the cost of a normal month. It must not be less than the daily limit. See [spend controls](spend-controls.md#settings)."},
 	{"egress", "How the runner VMs connect to the internet.",
 		"In a new network, each VM gets an external IP and accepts no inbound traffic (flag `--egress`).",
 		"Use `self_nat` when a firewall must know your fixed IPs. See [the egress modes](egress.md)."},
 	{"disk_default_gb", "The disk size of a job that has no `disk=` label.",
-		"This means 75 GB.",
-		"Use a smaller disk when the disk quota limits the parallel jobs. Use a larger one for large Docker images."},
-	{"spend_limit_monthly_usd", "The estimated spend in USD at which new jobs stop for the rest of the month.",
-		"This means no limit. `--production` writes `3000`.",
-		"Set it for each install: a limit stops a runaway workflow. See [spend controls](spend-controls.md)."},
-	{"allowed_public_repos", "The public repositories that can use the runners.",
-		"Empty means none.",
-		"Add `\"OWNER/REPO\"` for a public repository. Read [the risks](security.md#public-repositories-and-forks) first."},
-	{"default_isolation", "How much a job can do on its own VM.",
-		"With `standard`, a job can use sudo, Docker and the runner service account.",
-		"Use `strict` when you do not trust the code of the jobs. A strict job has no sudo and no Docker."},
-	{"overflow_regions", "More regions for jobs when the first region has no quota or no capacity.",
-		"Empty means that jobs stay in `region`.",
-		"Add one or two regions on the same continent when jobs fail to get a VM. See [multi-region](multi-region.md)."},
+		fmt.Sprintf("This means %d GB.", labels.Defaults().DiskGB),
+		"Use a smaller disk when the [disk quota](quotas.md#first-run-in-a-new-project) limits the parallel jobs. Use a larger one for large Docker images."},
+	{"alerts", "The alert policies of the install, for example for failed launches.",
+		"This means no alerts. `--production` writes `" + productionValue("alerts") + "`.",
+		"Set `{}` for a production install. It turns on all policies with their default values. See [alerts](observability.md#slos-and-alerts)."},
 	{"alert_emails", "The e-mail addresses that get the alerts of the install.",
-		"",
-		"Set it for a production install, together with `alerts = {}`, which turns the alerts on."},
+		"Empty means that no e-mail goes out.",
+		"Set it together with `alerts`. See [the alert channels](observability.md#alert-policies-terraform)."},
 	{"name", "The name of the install, which starts the name of each resource.",
 		"The flag `--name` sets it.",
-		"Give a second install in the same project another name. Do not change it after the apply."},
+		"Give a second install in the same project another name. Do not change it after the apply. See [a second install](cli.md#the-first-settings-and-a-second-install)."},
 	{"env", "The environment name that selects this install in a job label.",
 		"Empty means `production` (flag `--env`).",
-		"Give a second install another value, for example `test`. Its jobs then use `runs-on: jobvm/cpu=2/env=test`."},
+		"Give a second install another value, for example `test`. Its jobs then use `runs-on: jobvm/cpu=2/env=test`. See [a second install](cli.md#the-first-settings-and-a-second-install)."},
 }
 
 // renderStartHere writes the part "Start here". It has no table: a phone

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/catalog"
+	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/provider"
 )
@@ -94,11 +95,11 @@ func (c *Checker) scaleSets(ctx context.Context) provider.Result {
 	switch {
 	case len(mismatch) > 0:
 		res = warn("restart the listener service: it tries the update again; when the labels stay wrong, "+
-			"delete the scale set in the GitHub settings (Actions, Runners) and restart the listener service to create it again (docs/scale-sets.md#labels)",
+			docsurl.Links("delete the scale set in the GitHub settings (Actions, Runners) and restart the listener service to create it again (docs/scale-sets.md#labels)"),
 			"%d scale set label updates had no effect in 24 h: GitHub answered 200 and kept the old labels", len(mismatch))
 	case total >= reconnectWarnMin:
 		res = warn("read the listener logs (\"scaleset: message poll stuck\"); check the egress of the listener service "+
-			"(proxy, NAT, firewall) and https://www.githubstatus.com (docs/scale-sets.md#dead-connections)",
+			docsurl.Links("(proxy, NAT, firewall) and https://www.githubstatus.com (docs/scale-sets.md#dead-connections)"),
 			"%d forced reconnects of the scale set listener in 24 h: message polls had no answer before the deadline", total)
 	default:
 		res = pass("no label mismatch; %d forced reconnects of the scale set listener in 24 h", total)

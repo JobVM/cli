@@ -68,6 +68,9 @@ func TestUpgradeRollbackLine(t *testing.T) {
 			if !tc.public {
 				main += "  controller_image = \"" + tc.old + "\"\n"
 			}
+			if tc.install != "" {
+				main += "  name = \"" + tc.install + "\"\n"
+			}
 			main += "  jobvm_version = \"0.1.0\"\n}\n"
 			path := filepath.Join(dir, "main.tf")
 			if err := os.WriteFile(path, []byte(main), 0o644); err != nil {

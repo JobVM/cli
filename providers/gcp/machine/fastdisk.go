@@ -61,6 +61,51 @@ const (
 	HyperdiskMBpsMonth = 0.04  // USD per provisioned MiB/s-month
 )
 
+// The performance that Google gives a Hyperdisk Balanced disk when the
+// create call has no value: 3,000 + 6 IOPS for each GiB, and 140 + 1.5
+// MiB/s for each GiB (a volume larger than 6 GiB;
+// https://docs.cloud.google.com/compute/docs/disks/hd-types/hyperdisk-balanced,
+// "Default size, IOPS, and throughput values", read 2026-12-22). A disk
+// of 100 GB gets 3,600 IOPS and 290 MiB/s. Google bills the part above
+// the baseline.
+const (
+	hyperdiskDefaultIOPSPerGB = 6
+	hyperdiskDefaultMBpsPerGB = 1.5
+)
+
+// HyperdiskDefaultPerfGBHour is the price of the default performance
+// above the baseline in USD per GiB-hour of the disk size. The defaults
+// grow with the size, so one price per GiB is exact up to 1,506 GiB.
+// Above that size the default throughput stays at 2,400 MiB/s, and this
+// price is too high.
+const HyperdiskDefaultPerfGBHour = (hyperdiskDefaultIOPSPerGB*HyperdiskIOPSMonth +
+	hyperdiskDefaultMBpsPerGB*HyperdiskMBpsMonth) / hoursPerMonth
+
+// hyperdiskMaxIOPSPerGB is the highest provisioned IOPS for each GiB
+// ("Limits for provisioned IOPS" of the same page). GCE refuses a disk
+// with more.
+const hyperdiskMaxIOPSPerGB = 500
+
+// FitPerf returns the provisioned values that GCE accepts for a Hyperdisk
+// Balanced disk of gb GiB: at most 500 IOPS for each GiB (never below the
+// baseline) and at most IOPS / 4 MiB/s. 0 IOPS or an unknown size (0)
+// changes nothing.
+func FitPerf(gb, iops, mbps int) (int, int) {
+	if iops <= 0 || gb <= 0 {
+		return iops, mbps
+	}
+	iops = min(iops, max(gb*hyperdiskMaxIOPSPerGB, HyperdiskBaseIOPS))
+	return iops, min(mbps, iops/4)
+}
+
+// AboveBaseline tells if the provisioned values count on the quotas
+// HDB-TOTAL-IOPS and HDB-TOTAL-THROUGHPUT: "Baseline IOPS and throughput
+// don't affect the IOPS and throughput quota" (the same page, read
+// 2026-12-22).
+func AboveBaseline(iops, mbps int) bool {
+	return iops > HyperdiskBaseIOPS || mbps > HyperdiskBaseMBps
+}
+
 // HyperdiskPerfHour returns the price in USD per hour of the provisioned
 // IOPS and throughput of a Hyperdisk Balanced disk above the baseline.
 // 0 or a value at or below the baseline costs nothing.
@@ -89,6 +134,37 @@ func CheckFast(iops, mbps int) error {
 		return fmt.Errorf("machine: disk=fast throughput %d MiB/s is above IOPS / 4 (%d IOPS)", m, i)
 	}
 	return nil
+}
+
+// CheckDefault checks the provisioned values of the default Hyperdisk
+// disk (Terraform disk_default_iops and disk_default_mbps). Both 0: the
+// create call has no value, and Google selects by the disk size. When
+// only one value is 0, that value is the baseline.
+func CheckDefault(iops, mbps int) error {
+	if iops == 0 && mbps == 0 {
+		return nil
+	}
+	i, m := Sizer{DefaultIOPS: iops, DefaultMBps: mbps}.defaultPerf()
+	switch {
+	case i < HyperdiskBaseIOPS || i > hyperdiskMaxIOPS:
+		return fmt.Errorf("machine: default disk IOPS must be 0 or %d to %d, got %d", HyperdiskBaseIOPS, hyperdiskMaxIOPS, iops)
+	case m < HyperdiskBaseMBps || m > hyperdiskMaxMBps:
+		return fmt.Errorf("machine: default disk throughput must be 0 or %d to %d MiB/s, got %d", HyperdiskBaseMBps, hyperdiskMaxMBps, mbps)
+	case m*256 < i:
+		return fmt.Errorf("machine: default disk throughput %d MiB/s is below IOPS / 256 (%d IOPS)", m, i)
+	case m*4 > i:
+		return fmt.Errorf("machine: default disk throughput %d MiB/s is above IOPS / 4 (%d IOPS)", m, i)
+	}
+	return nil
+}
+
+// defaultPerf returns the provisioned IOPS and throughput of a Hyperdisk
+// boot disk without disk=fast tier 2. 0, 0: the create call has no value.
+func (z Sizer) defaultPerf() (iops, mbps int) {
+	if z.DefaultIOPS == 0 && z.DefaultMBps == 0 {
+		return 0, 0
+	}
+	return cmp.Or(z.DefaultIOPS, HyperdiskBaseIOPS), cmp.Or(z.DefaultMBps, HyperdiskBaseMBps)
 }
 
 // fastPerf returns the provisioned IOPS and throughput of the sizer.

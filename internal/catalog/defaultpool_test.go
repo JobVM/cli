@@ -89,6 +89,19 @@ func TestDefaultPoolSchedule(t *testing.T) {
 	}
 }
 
+// TestDefaultPoolAllDay: hours 0-24 keeps the VMs on each working day.
+// Before 2026-12-22 the off entry won at 00:00, so the pool had no VM
+// from the second day.
+func TestDefaultPoolAllDay(t *testing.T) {
+	p := (&DefaultPool{Size: 1, Hours: "0-24", Days: "1-5"}).Pool()
+	for at, want := range map[string]int{"2026-11-29 23:59": 0, "2026-11-30 00:00": 1, "2026-12-01 00:00": 1, "2026-12-03 12:00": 1, "2026-12-04 23:59": 1, "2026-12-05 00:00": 0} {
+		tm, _ := time.Parse("2006-01-02 15:04", at)
+		if got := p.SizeAt(tm); got != want {
+			t.Errorf("0-24 at %s: size %d, want %d", at, got, want)
+		}
+	}
+}
+
 func TestDefaultPoolCost(t *testing.T) {
 	d := &DefaultPool{Size: 1}
 	if h := d.HoursPerWeek(); h != 50 {

@@ -24,7 +24,9 @@ const kmsRole = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
 // cmek checks the key of JOBVM_KMS_KEY: it is enabled and in the region,
 // the service agents of the project can use it, and the buckets and the
 // Artifact Registry repositories use it. The check reads no key material.
-func (c *Checker) cmek(ctx context.Context) provider.Result {
+func (c *Checker) cmek(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	key := c.F.Get("JOBVM_KMS_KEY", "")
 	parts := strings.Split(key, "/")
 	if len(parts) != 8 || parts[0] != "projects" || parts[2] != "locations" || parts[4] != "keyRings" || parts[6] != "cryptoKeys" {
@@ -45,7 +47,7 @@ func (c *Checker) cmek(ctx context.Context) provider.Result {
 	case IsNotFound(err):
 		return fail(docsurl.Links("create the key or fix kms_key; see docs/cmek.md"), "key %s not found", key)
 	case IsDenied(err):
-		details = append(details, "cannot read the key (roles/cloudkms.viewer on the key shows its state)")
+		details = append(details, readErrs.Line("cannot read the key (roles/cloudkms.viewer on the key shows its state)"))
 	case err != nil:
 		return apiErr("get key", err)
 	default:
@@ -62,7 +64,7 @@ func (c *Checker) cmek(ctx context.Context) provider.Result {
 		Number string `json:"projectNumber"`
 	}
 	if err := c.API.Get(ctx, crmAPI+"projects/"+c.F.Project, &proj); err != nil || proj.Number == "" {
-		details = append(details, "project number unknown: service agent roles not checked")
+		details = append(details, readErrs.Line("project number unknown: service agent roles not checked"))
 	} else {
 		agents := map[string]string{
 			"Compute Engine": "serviceAccount:service-" + proj.Number + "@compute-system.iam.gserviceaccount.com",
@@ -74,7 +76,7 @@ func (c *Checker) cmek(ctx context.Context) provider.Result {
 		var p policy
 		switch err := c.API.Post(ctx, kmsAPI+key+":getIamPolicy", map[string]any{}, &p); {
 		case IsDenied(err):
-			details = append(details, "cannot read the IAM policy of the key: service agent roles not checked")
+			details = append(details, readErrs.Line("cannot read the IAM policy of the key: service agent roles not checked"))
 		case err != nil:
 			return apiErr("get key IAM policy", err)
 		default:
@@ -102,7 +104,7 @@ func (c *Checker) cmek(ctx context.Context) provider.Result {
 			} `json:"encryption"`
 		}
 		if err := c.API.Get(ctx, storageAPI+"b/"+b, &bk); err != nil {
-			details = append(details, "bucket "+b+": "+err.Error())
+			details = append(details, readErrs.Line("bucket "+b+": "+err.Error()))
 			continue
 		}
 		if bk.Encryption.DefaultKmsKeyName != key {
@@ -127,7 +129,7 @@ func (c *Checker) cmek(ctx context.Context) provider.Result {
 			KmsKeyName string `json:"kmsKeyName"`
 		}
 		if err := c.API.Get(ctx, artifactAPI+r, &repo); err != nil {
-			details = append(details, "repository "+lastPart(r)+": "+err.Error())
+			details = append(details, readErrs.Line("repository "+lastPart(r)+": "+err.Error()))
 			continue
 		}
 		if repo.KmsKeyName != key {

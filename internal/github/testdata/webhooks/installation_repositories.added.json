@@ -1,0 +1,25 @@
+{
+ "action": "added",
+ "installation": {
+  "id": 7,
+  "account": {
+   "login": "acme",
+   "type": "Organization"
+  },
+  "repository_selection": "selected"
+ },
+ "repositories_added": [
+  {
+   "id": 4002,
+   "name": "api",
+   "full_name": "acme/api",
+   "private": true
+  }
+ ],
+ "repositories_removed": [],
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

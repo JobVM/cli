@@ -77,6 +77,10 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 			}
 		}
 	}
+	unread := func(region, line string) {
+		worse(region, provider.Warn, line)
+		r.ReadErrors.Line(r.Details[len(r.Details)-1])
+	}
 	for _, name := range names {
 		def, ok := defs[name]
 		if !ok {
@@ -98,7 +102,7 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 			case err != nil && IsNotFound(err):
 				worse(name, provider.Fail, "subnet "+shortLink(def.Subnetwork)+" not found")
 			case err != nil:
-				worse(name, provider.Warn, "subnet: "+core.Trunc(err.Error(), 100))
+				unread(name, "subnet: "+core.Trunc(err.Error(), 100))
 			case !strings.Contains(shortLink(s.SelfLink), "/regions/"+name+"/"):
 				worse(name, provider.Fail, "subnet "+s.Name+" is not in "+name)
 			default:
@@ -130,7 +134,7 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 				if IsNotFound(err) {
 					worse(name, provider.Fail, t.arch+" template "+p+" not found")
 				} else {
-					worse(name, provider.Warn, t.arch+" template: "+core.Trunc(err.Error(), 100))
+					unread(name, t.arch+" template: "+core.Trunc(err.Error(), 100))
 				}
 				continue
 			}
@@ -141,7 +145,7 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 		if c.egressMode() == "nat" && s.Name != "" {
 			switch n, err := c.regionNAT(ctx, name, s); {
 			case err != nil:
-				worse(name, provider.Warn, "Cloud NAT not checked: "+core.Trunc(err.Error(), 100))
+				unread(name, "Cloud NAT not checked: "+core.Trunc(err.Error(), 100))
 			case n == nil:
 				worse(name, provider.Fail, "no Cloud NAT covers "+s.Name+": the VMs cannot reach GitHub")
 			default:
@@ -158,7 +162,7 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 		// whole peak moves to this region).
 		rep, err := QuotaReportOf(ctx, c.API, c.F.ForRegion(name), c.now, false)
 		if err != nil {
-			worse(name, provider.Warn, "quotas: "+core.Trunc(err.Error(), 100))
+			unread(name, "quotas: "+core.Trunc(err.Error(), 100))
 			continue
 		}
 		for _, l := range rep.Lines {
@@ -167,7 +171,11 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 				worse(name, l.Status, l.Text())
 			case provider.Skip:
 				// A limit that the Cloud Quotas API did not give.
-				r.Details = append(r.Details, "SKIP "+name+": "+l.Text())
+				line := "SKIP " + name + ": " + l.Text()
+				if rep.InfoErr != nil {
+					r.ReadErrors.Line(line)
+				}
+				r.Details = append(r.Details, line)
 			}
 		}
 		if rep.Status == provider.Pass {

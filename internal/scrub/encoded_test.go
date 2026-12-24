@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"math/rand"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,31 +37,36 @@ func (f *failures) done() {
 // check (Leak) finds each of them in the text before the scrub, without
 // the help of the scrub, and finds nothing after it.
 func TestTextEncodedTokens(t *testing.T) {
-	f := &failures{t: t}
-	defer f.done()
-	n := 0
+	// The token forms run at the same time: with -race on one CPU the table
+	// takes more than 1 minute.
+	var n atomic.Int64
+	t.Cleanup(func() { t.Logf("%d cases", n.Load()) })
 	for i, tok := range scrubtest.Tokens(rand.New(rand.NewSource(1))) {
-		for j, sep := range scrubtest.Separators {
-			for k, enc := range scrubtest.Encodings {
-				n++
-				in := enc.F("a line" + sep + tok.Text + scrubtest.Endings[(i+j+k)%len(scrubtest.Endings)])
-				if !tok.Kept(in) {
-					t.Fatalf("%s, %s: the test does not see the secret in %q", tok.Name, enc.Name, in)
-				}
-				out := Text(in)
-				if tok.Kept(out) || !strings.Contains(out, Redacted) {
-					f.add("%s after %q, %s: Text(%q) = %q", tok.Name, sep, enc.Name, in, out)
-				}
-				if checked(tok) && Leak(in) == "" {
-					f.add("%s after %q, %s: Leak does not find %q", tok.Name, sep, enc.Name, in)
-				}
-				if l := Leak(out); l != "" {
-					f.add("%s after %q, %s: Leak(%q) = %s", tok.Name, sep, enc.Name, out, l)
+		t.Run(tok.Name, func(t *testing.T) {
+			t.Parallel()
+			f := &failures{t: t}
+			defer f.done()
+			for j, sep := range scrubtest.Separators {
+				for k, enc := range scrubtest.Encodings {
+					n.Add(1)
+					in := enc.F("a line" + sep + tok.Text + scrubtest.Endings[(i+j+k)%len(scrubtest.Endings)])
+					if !tok.Kept(in) {
+						t.Fatalf("%s, %s: the test does not see the secret in %q", tok.Name, enc.Name, in)
+					}
+					out := Text(in)
+					if tok.Kept(out) || !strings.Contains(out, Redacted) {
+						f.add("%s after %q, %s: Text(%q) = %q", tok.Name, sep, enc.Name, in, out)
+					}
+					if checked(tok) && Leak(in) == "" {
+						f.add("%s after %q, %s: Leak does not find %q", tok.Name, sep, enc.Name, in)
+					}
+					if l := Leak(out); l != "" {
+						f.add("%s after %q, %s: Leak(%q) = %s", tok.Name, sep, enc.Name, out, l)
+					}
 				}
 			}
-		}
+		})
 	}
-	t.Logf("%d cases", n)
 }
 
 // checked tells if Leak knows the form. It does not look for a password.

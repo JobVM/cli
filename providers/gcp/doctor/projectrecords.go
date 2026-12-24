@@ -38,7 +38,9 @@ const (
 	flowLogPrice = "log generation 0.25 USD/GiB for the first 10 TiB (https://cloud.google.com/vpc/network-pricing) plus vended log storage 0.25 USD/GiB"
 )
 
-func (c *Checker) projectRecords(ctx context.Context) provider.Result {
+func (c *Checker) projectRecords(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller env unknown")
 	}
@@ -52,7 +54,7 @@ func (c *Checker) projectRecords(ctx context.Context) provider.Result {
 	var details []string
 	var missing []string
 	if p, err := c.projectPolicy(ctx); err != nil {
-		details = append(details, "roles: not checked ("+err.Error()+")")
+		details = append(details, readErrs.Line("roles: not checked ("+err.Error()+")"))
 	} else {
 		have := p.roles("serviceAccount:" + c.F.ControllerSA())
 		for _, r := range recordsRoles {
@@ -134,13 +136,15 @@ type auditPolicy struct {
 // paidLogs tells which paid Google logs are on, with their price. The
 // operator decision of 2026-11-26: JobVM keeps them off by default. The
 // check never fails: a log is the choice of the customer.
-func (c *Checker) paidLogs(ctx context.Context) provider.Result {
+func (c *Checker) paidLogs(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	var on, details []string
 	// Data Access audit logs: the auditConfigs of the project policy
 	// (log types DATA_READ and DATA_WRITE).
 	var ap auditPolicy
 	if err := c.API.Post(ctx, crmAPI+"projects/"+c.F.Project+":getIamPolicy", map[string]any{"options": map[string]any{"requestedPolicyVersion": 3}}, &ap); err != nil {
-		details = append(details, "Data Access audit logs: not checked ("+err.Error()+")")
+		details = append(details, readErrs.Line("Data Access audit logs: not checked ("+err.Error()+")"))
 	} else {
 		var svcs []string
 		for _, a := range ap.AuditConfigs {
@@ -162,7 +166,7 @@ func (c *Checker) paidLogs(ctx context.Context) provider.Result {
 		} `json:"logConfig"`
 	}
 	if err := c.API.Get(ctx, computeAPI+c.subnetPath(), &sub); err != nil {
-		details = append(details, "VPC Flow Logs: not checked ("+err.Error()+")")
+		details = append(details, readErrs.Line("VPC Flow Logs: not checked ("+err.Error()+")"))
 	} else if sub.LogConfig != nil && sub.LogConfig.Enable {
 		on = append(on, "VPC Flow Logs (the runner subnet)")
 	}
@@ -174,7 +178,7 @@ func (c *Checker) paidLogs(ctx context.Context) provider.Result {
 		} `json:"policies"`
 	}
 	if err := c.API.Get(ctx, dnsAPI+"projects/"+c.F.Project+"/policies", &pol); err != nil {
-		details = append(details, "Cloud DNS query logs: not checked ("+err.Error()+")")
+		details = append(details, readErrs.Line("Cloud DNS query logs: not checked ("+err.Error()+")"))
 	} else {
 		for _, p := range pol.Policies {
 			if p.EnableLogging {
@@ -186,7 +190,7 @@ func (c *Checker) paidLogs(ctx context.Context) provider.Result {
 		"Data Access audit logs: each Google API call of a job (service, method, resource) and the GitHub OIDC token exchanges; "+logPrice,
 		"Cloud DNS query logs: the DNS names of each VM, also for jobs with no eBPF plugin; "+logPrice,
 		"VPC Flow Logs: bytes, RTT and the Google service of each flow; "+flowLogPrice,
-		"JobVM keeps them off (decision of 2026-11-26): the free NAT and disk metrics and the eBPF flow file answer most questions; see docs/project-records.md")
+		"JobVM keeps them off (decision of 2026-11-26): the free NAT and disk metrics and the eBPF flow file answer most questions")
 	var res provider.Result
 	if len(on) == 0 {
 		res = pass("the paid Google logs are off (Data Access audit logs, Cloud DNS query logs, VPC Flow Logs); information only, see the details for what each adds and its price")

@@ -28,6 +28,12 @@ func TestPoolAdvisorResult(t *testing.T) {
 			t.Errorf("details miss %q:\n%s", w, all)
 		}
 	}
+	// A pool that max_usd_month makes smaller: WARN with the reason.
+	s.Limits = []poolwire.Limit{{Pool: "default", Size: 1, Limit: 0, MaxUSDMonth: 10, SizeUSD: 12.71}}
+	r = PoolAdvisorResult(s, now)
+	if r.Status != provider.Warn || r.Fix == "" || !strings.Contains(strings.Join(r.Details, "\n"), "pool default: max_usd_month 10.00 allows 0 of 1 VMs; 1 VMs need max_usd_month 12.71 or more") {
+		t.Errorf("limit: %+v", r)
+	}
 	if r := PoolAdvisorResult(poolwire.Snapshot{At: now}, now); r.Status != provider.Skip {
 		t.Errorf("empty: %+v", r)
 	}

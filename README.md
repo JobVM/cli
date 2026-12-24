@@ -40,6 +40,25 @@ system from the
 | Windows Arm64 | `jobvm-windows-arm64.zip` |
 
 Each release also has `SHA256SUMS` and `SHA256SUMS.sigstore.json`.
+[Verify the download](#verify-a-download), unpack it, and put `jobvm` in
+a folder on your `PATH`.
+
+## First install
+
+You need a Google Cloud project with billing and the role Owner,
+`gcloud`, `git`, and Terraform or OpenTofu 1.9 or later. Log in, then
+start the install:
+
+```sh
+gcloud auth application-default login
+jobvm install --project PROJECT --region us-central1 --owner YOUR_ORG
+```
+
+`PROJECT` is the project ID, not the project name. `YOUR_ORG` is your
+GitHub organization or user. The command shows the plan and asks before
+it applies the plan. Then it prints the steps to create the GitHub App.
+Each step in detail: [docs/ai/gcp.md](docs/ai/gcp.md). The help of each
+command: `jobvm help install`.
 
 ## Verify a download
 

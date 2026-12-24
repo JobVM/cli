@@ -1,0 +1,27 @@
+{
+ "ref": "refs/heads/main",
+ "before": "dddddddddddddddddddddddddddddddddddddddd",
+ "after": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+ "created": false,
+ "deleted": false,
+ "forced": false,
+ "commits": [
+  {
+   "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "added": [],
+   "removed": [],
+   "modified": [
+    "go.sum"
+   ]
+  }
+ ],
+ "repository": {},
+ "installation": {
+  "id": 7
+ },
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

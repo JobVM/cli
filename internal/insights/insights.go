@@ -20,6 +20,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/jobvm/cli/internal/span30"
 )
 
 // Report sources accepted by jobvm insights.
@@ -30,11 +32,13 @@ const (
 
 // Default limits and window bounds for view reads.
 const (
-	DefaultSinceDays      = 14
-	MaxSinceDays          = 3650
-	DefaultLimit          = 10
-	MaxLimit              = 200
-	DefaultMaxRows        = 1000
+	DefaultSinceDays = 14
+	MaxSinceDays     = 3650
+	DefaultLimit     = 10
+	MaxLimit         = 200
+	// DefaultMaxRows is the limit: BigQuery bills the bytes of the scan, not
+	// the rows of the answer, so a small default saves nothing.
+	DefaultMaxRows        = MaxRowsLimit
 	MaxRowsLimit          = 10000
 	DefaultMaxBytesBilled = int64(50 << 30) // 50 GiB
 	// MinuteUSD weights one saved or lost minute against USD when ranking
@@ -144,7 +148,9 @@ func DefaultDataset(project, install string) string {
 // @repo (STRING) and @max (INT64).
 func DailyRollupSQL(dataset string) string {
 	return fmt.Sprintf(`-- JobVM insights: job totals from daily_rollup.
--- Scalar columns only; filtered by day for partition pruning.
+-- Filtered by day for partition pruning. days has the values of each day
+-- that the report scales to 30 days: day, jobs, flaky_est_usd,
+-- flaky_wait_minutes, preempted_est_usd, unused_vm_usd, failed_est_usd.
 SELECT
   IFNULL(repo, '') AS repo,
   IFNULL(workflow, '') AS workflow,
@@ -172,12 +178,14 @@ SELECT
   SUM(IFNULL(rerun_attempts, 0)) AS rerun_attempts,
   SUM(IFNULL(flaky_attempts, 0)) AS flaky_attempts,
   SUM(IFNULL(flaky_wait_minutes, 0)) AS flaky_wait_minutes,
-  SUM(IFNULL(flaky_est_usd, 0)) AS flaky_est_usd
+  SUM(IFNULL(flaky_est_usd, 0)) AS flaky_est_usd,
+  STRING_AGG(FORMAT('%%t|%%t|%%t|%%t|%%t|%%t|%%t', day, IFNULL(jobs, 0), IFNULL(flaky_est_usd, 0), IFNULL(flaky_wait_minutes, 0),
+    IFNULL(preempted_est_usd, 0), IFNULL(unused_vm_usd, 0), IFNULL(failed_est_usd, 0)), ',' ORDER BY day) AS days
 FROM `+"`%s.daily_rollup`"+`
 WHERE day BETWEEN DATE(@since) AND DATE(@until)
   AND (@repo = '' OR repo = @repo)
 GROUP BY 1, 2, 3
-ORDER BY 13 DESC, 12 DESC, 1, 2, 3
+ORDER BY est_usd DESC, job_minutes DESC, repo, workflow, job_name
 LIMIT @max`, dataset)
 }
 
@@ -257,6 +265,57 @@ type RollupRow struct {
 	FlakyAttempts    int64
 	FlakyWaitMinutes float64
 	FlakyEstUSD      float64
+	// Days are the parts of the row that the report scales to 30 days, for
+	// each day. Without them, the values of the row are for the full window.
+	Days []RollupDay
+}
+
+// RollupDay is one day of a RollupRow.
+type RollupDay struct {
+	Day                           time.Time
+	Jobs                          int64
+	FlakyEstUSD, FlakyWaitMinutes float64
+	PreemptedEstUSD, UnusedVMUSD  float64
+	FailedEstUSD                  float64
+}
+
+// per30 are the values of a row for 30 days, and their days of data
+// (internal/span30: from the first day of this job).
+func (r RollupRow) per30(w span30.Window, all span30.Span) (RollupDay, span30.Span) {
+	days := r.daysOr(w)
+	span := w.Group(all, counts(days))
+	var out RollupDay
+	for _, d := range days {
+		if !span.Has(d.Day) {
+			continue
+		}
+		out.FlakyEstUSD += finite(d.FlakyEstUSD) * span.Scale()
+		out.FlakyWaitMinutes += finite(d.FlakyWaitMinutes) * span.Scale()
+		out.PreemptedEstUSD += finite(d.PreemptedEstUSD) * span.Scale()
+		out.UnusedVMUSD += finite(d.UnusedVMUSD) * span.Scale()
+		out.FailedEstUSD += finite(d.FailedEstUSD) * span.Scale()
+	}
+	return out, span
+}
+
+// daysOr are the days of the row. A row without days is one day at the
+// start of the window.
+func (r RollupRow) daysOr(w span30.Window) []RollupDay {
+	days := r.Days
+	if len(days) == 0 {
+		days = []RollupDay{{Day: w.Since, Jobs: r.Jobs, FlakyEstUSD: r.FlakyEstUSD, FlakyWaitMinutes: r.FlakyWaitMinutes,
+			PreemptedEstUSD: r.PreemptedEstUSD, UnusedVMUSD: r.UnusedVMUSD, FailedEstUSD: r.FailedEstUSD}}
+	}
+	return days
+}
+
+// counts are the jobs of each day.
+func counts(days []RollupDay) []span30.Count {
+	out := make([]span30.Count, len(days))
+	for i, d := range days {
+		out[i] = span30.Count{At: d.Day, N: max(d.Jobs, 1)}
+	}
+	return out
 }
 
 // RegressionRow is one row returned by RegressionsSQL.
@@ -314,21 +373,25 @@ type Summary struct {
 
 // Item is one ranked finding built from the insights views.
 type Item struct {
-	Rank       int      `json:"rank"`
-	Kind       string   `json:"kind"`
-	View       string   `json:"view"`
-	Repo       string   `json:"repo,omitempty"`
-	Workflow   string   `json:"workflow,omitempty"`
-	Job        string   `json:"job,omitempty"`
-	Step       string   `json:"step,omitempty"`
-	Metric     string   `json:"metric,omitempty"`
-	Count      int64    `json:"count"`
-	USD30d     float64  `json:"usd_30d"`
-	Minutes30d float64  `json:"minutes_30d"`
-	Score      float64  `json:"score"`
-	Summary    string   `json:"summary"`
-	Suspects   []string `json:"suspects,omitempty"`
-	Action     string   `json:"action,omitempty"`
+	Rank       int     `json:"rank"`
+	Kind       string  `json:"kind"`
+	View       string  `json:"view"`
+	Repo       string  `json:"repo,omitempty"`
+	Workflow   string  `json:"workflow,omitempty"`
+	Job        string  `json:"job,omitempty"`
+	Step       string  `json:"step,omitempty"`
+	Metric     string  `json:"metric,omitempty"`
+	Count      int64   `json:"count"`
+	USD30d     float64 `json:"usd_30d"`
+	Minutes30d float64 `json:"minutes_30d"`
+	// DataDays are the days of data of USD30d and Minutes30d; 0: not known
+	// (no number, or a regression).
+	DataDays float64  `json:"data_days,omitempty"`
+	FewRuns  bool     `json:"few_runs,omitempty"` // DataDays are of the install (span30)
+	Score    float64  `json:"score"`
+	Summary  string   `json:"summary"`
+	Suspects []string `json:"suspects,omitempty"`
+	Action   string   `json:"action,omitempty"`
 }
 
 // Scope returns a short label of the form "repo / workflow / job [step]".
@@ -361,10 +424,19 @@ type Report struct {
 	BytesProcessed int64     `json:"bytes_processed,omitempty"`
 	BytesBilled    int64     `json:"bytes_billed,omitempty"`
 	Truncated      bool      `json:"truncated"`
-	Total          int       `json:"total"`
-	Limit          int       `json:"limit"`
-	Summary        Summary   `json:"summary"`
-	Items          []Item    `json:"items"`
+	MaxRows        int       `json:"-"` // the row limit of each query
+	// DataDays are the days of data that the values for 30 days of
+	// daily_rollup come from (internal/span30). When the items have
+	// different days, it is the largest, and DataDaysMin is the smallest.
+	DataDays    float64 `json:"data_days"`
+	DataDaysMin float64 `json:"data_days_min,omitempty"`
+	// FewRuns is the count of the items of jobs with less than 10 runs.
+	FewRuns int          `json:"few_runs,omitempty"`
+	Days    span30.Range `json:"-"`
+	Total   int          `json:"total"`
+	Limit   int          `json:"limit"`
+	Summary Summary      `json:"summary"`
+	Items   []Item       `json:"items"`
 }
 
 // Read queries daily_rollup and regressions through bq and returns a
@@ -457,6 +529,7 @@ func Read(ctx context.Context, bq BigQuery, opts Options) (Report, error) {
 	rep := Build(rollups, regs, opts)
 	rep.BytesProcessed = rollupRes.BytesProcessed + regRes.BytesProcessed
 	rep.BytesBilled = rollupRes.BytesBilled + regRes.BytesBilled
+	rep.MaxRows = maxRows
 	rep.Truncated = len(rollups) >= maxRows || len(regs) >= maxRows
 	return rep, nil
 }
@@ -473,11 +546,14 @@ func Build(rollups []RollupRow, regressions []RegressionRow, opts Options) Repor
 	}
 	until := opts.Until.UTC()
 	since := opts.Since.UTC()
-	days := until.Sub(since).Hours() / 24
-	if days < 1 {
-		days = 1
+	// The view has days: the first one counts in full.
+	win := span30.Window{Since: since.Truncate(24 * time.Hour), Until: until}
+	var dataDays span30.Range
+	var read []span30.Count
+	for _, r := range rollups {
+		read = append(read, counts(r.daysOr(win))...)
 	}
-	scale := 30.0 / days
+	all := win.Of(read)
 
 	var sum Summary
 	var realSum float64
@@ -514,7 +590,16 @@ func Build(rollups []RollupRow, regressions []RegressionRow, opts Options) Repor
 		sum.CacheHits += r.CacheHits
 		sum.CacheMisses += r.CacheMisses
 
-		items = append(items, rollupItems(r, scale)...)
+		per30, span := r.per30(win, all)
+		for _, it := range rollupItems(r, per30) {
+			if it.USD30d > 0 || it.Minutes30d > 0 {
+				it.DataDays, it.FewRuns = span.Days(), span.Few()
+				if opts.Kind == "" || it.Kind == opts.Kind {
+					dataDays.Add(span)
+				}
+			}
+			items = append(items, it)
+		}
 	}
 
 	for _, r := range regressions {
@@ -569,14 +654,16 @@ func Build(rollups []RollupRow, regressions []RegressionRow, opts Options) Repor
 	if install == "" {
 		install = "jobvm"
 	}
+	daysMin, days := dataDays.Days()
 	return Report{
-		Source:  SourceViews,
-		Install: install,
-		Dataset: opts.Dataset,
-		Repo:    opts.Repo,
-		Kind:    opts.Kind,
-		Since:   since,
-		Until:   until,
+		Source:   SourceViews,
+		Install:  install,
+		Dataset:  opts.Dataset,
+		Repo:     opts.Repo,
+		Kind:     opts.Kind,
+		Since:    since,
+		Until:    until,
+		DataDays: days, DataDaysMin: daysMin, FewRuns: dataDays.Few(), Days: dataDays,
 		Total:   total,
 		Limit:   limit,
 		Summary: sum,
@@ -584,15 +671,16 @@ func Build(rollups []RollupRow, regressions []RegressionRow, opts Options) Repor
 	}
 }
 
-func rollupItems(r RollupRow, scale float64) []Item {
+// rollupItems are the items of a row. m has its values for 30 days.
+func rollupItems(r RollupRow, m RollupDay) []Item {
 	var out []Item
 	base := Item{View: ViewDailyRollup, Repo: r.Repo, Workflow: r.Workflow, Job: r.JobName}
 	if r.FlakyAttempts > 0 {
 		it := base
 		it.Kind = KindFlaky
 		it.Count = r.FlakyAttempts
-		it.USD30d = finite(r.FlakyEstUSD) * scale
-		it.Minutes30d = finite(r.FlakyWaitMinutes) * scale
+		it.USD30d = m.FlakyEstUSD
+		it.Minutes30d = m.FlakyWaitMinutes
 		it.Summary = fmt.Sprintf("%d flaky attempts (%d reruns, %d jobs)", r.FlakyAttempts, r.RerunAttempts, r.Jobs)
 		it.Action = "Stabilize the flaky job or step; inspect rerun_facts."
 		out = append(out, it)
@@ -601,7 +689,7 @@ func rollupItems(r RollupRow, scale float64) []Item {
 		it := base
 		it.Kind = KindOOM
 		it.Count = r.OOMJobs
-		it.Summary = fmt.Sprintf("%d of %d jobs had an OOM kill", r.OOMJobs, r.Jobs)
+		it.Summary = fmt.Sprintf("%d of %d jobs ran out of memory (OOM kill)", r.OOMJobs, r.Jobs)
 		it.Action = "Raise ram= or run jobvm rightsize."
 		out = append(out, it)
 	}
@@ -609,7 +697,7 @@ func rollupItems(r RollupRow, scale float64) []Item {
 		it := base
 		it.Kind = KindPreemption
 		it.Count = r.PreemptedJobs
-		it.USD30d = finite(r.PreemptedEstUSD) * scale
+		it.USD30d = m.PreemptedEstUSD
 		it.Summary = fmt.Sprintf("%d of %d jobs preempted (%s est. in window)", r.PreemptedJobs, r.Jobs, usd(r.PreemptedEstUSD))
 		it.Action = "Use on-demand (spot=false) or another zone for long jobs."
 		out = append(out, it)
@@ -629,7 +717,7 @@ func rollupItems(r RollupRow, scale float64) []Item {
 		it := base
 		it.Kind = KindUnusedVM
 		it.Count = r.Jobs
-		it.USD30d = finite(r.UnusedVMUSD) * scale
+		it.USD30d = m.UnusedVMUSD
 		it.Summary = fmt.Sprintf("%s in VMs that ran no job (%d jobs)", usd(r.UnusedVMUSD), r.Jobs)
 		it.Action = "Inspect launch, swap and vm.deleted events with jobvm events."
 		out = append(out, it)
@@ -638,7 +726,7 @@ func rollupItems(r RollupRow, scale float64) []Item {
 		it := base
 		it.Kind = KindFailure
 		it.Count = r.Failures
-		it.USD30d = finite(r.FailedEstUSD) * scale
+		it.USD30d = m.FailedEstUSD
 		pct := 0.0
 		if r.Jobs > 0 {
 			pct = 100 * float64(r.Failures) / float64(r.Jobs)
@@ -742,6 +830,13 @@ func WriteText(out io.Writer, rep Report) {
 		fmt.Fprintf(out, "Filters: %s\n", strings.Join(fs, ", "))
 	}
 	s := rep.Summary
+	if rep.Truncated {
+		next := "Use a shorter --since or --repo."
+		if rep.MaxRows > 0 && rep.MaxRows < MaxRowsLimit {
+			next = fmt.Sprintf("Use a larger --max (at most %d), a shorter --since or --repo.", MaxRowsLimit)
+		}
+		fmt.Fprintln(out, "Note: a BigQuery query reached the --max row limit. The totals and the ranks have only a part of the jobs. "+next)
+	}
 	costPart := fmt.Sprintf("%s est.", usd(s.EstUSD))
 	if s.RealCostUSD != nil {
 		costPart += fmt.Sprintf(", %s real", usd(*s.RealCostUSD))
@@ -787,12 +882,11 @@ func WriteText(out io.Writer, rep Report) {
 	} else if rep.BytesProcessed > 0 {
 		fmt.Fprintf(out, "Query: 0 B billed (%s processed)\n", FormatBytes(rep.BytesProcessed))
 	}
-	if rep.Truncated {
-		fmt.Fprintln(out, "Note: a BigQuery query reached the --max row limit. Totals and ranks may be incomplete.")
-	}
 	if len(rep.Items) == 0 {
 		fmt.Fprintln(out)
-		if s.Jobs == 0 && s.Regressions == 0 {
+		if s.Jobs == 0 && s.Regressions == 0 && rep.Repo != "" {
+			fmt.Fprintf(out, "No job data of %s in this time. Check the name (OWNER/REPO, with the same upper and lower case as on GitHub), or use a longer --since.\n", CleanText(rep.Repo))
+		} else if s.Jobs == 0 && s.Regressions == 0 {
 			fmt.Fprintln(out, "No jobs in this window. Check --dataset, --since, or that Terraform insights = true.")
 		} else {
 			fmt.Fprintln(out, "No ranked findings in this window.")
@@ -808,6 +902,9 @@ func WriteText(out io.Writer, rep Report) {
 	}
 	tw.Flush()
 	fmt.Fprintln(out)
+	if t := rep.Days.Text(); t != "" {
+		fmt.Fprintf(out, "Source of the values for 30 days: %s. The regressions compare the last 3 days.\n", t)
+	}
 	if rep.Total > len(rep.Items) {
 		fmt.Fprintf(out, "Showing %d of %d ranked items (score = USD/30d + %.2f * min/30d). Use --limit or --json for more.\n",
 			len(rep.Items), rep.Total, MinuteUSD)
@@ -947,7 +1044,37 @@ func decodeRollup(row Row) (RollupRow, error) {
 	setI(&r.FlakyAttempts, "flaky_attempts")
 	setF(&r.FlakyWaitMinutes, "flaky_wait_minutes")
 	setF(&r.FlakyEstUSD, "flaky_est_usd")
+	if v := row["days"]; v != "" && err == nil {
+		r.Days, err = decodeDays(v)
+	}
 	return r, err
+}
+
+// decodeDays reads the column days of DailyRollupSQL.
+func decodeDays(v string) ([]RollupDay, error) {
+	var out []RollupDay
+	for s := range strings.SplitSeq(v, ",") {
+		f := strings.Split(s, "|")
+		bad := fmt.Errorf("column days: want a day and 6 numbers, got %q", s)
+		if len(f) != 7 {
+			return nil, bad
+		}
+		var d RollupDay
+		var err error
+		if d.Day, err = time.Parse(time.DateOnly, f[0]); err != nil {
+			return nil, bad
+		}
+		if d.Jobs, err = strconv.ParseInt(f[1], 10, 64); err != nil {
+			return nil, bad
+		}
+		for i, dst := range []*float64{&d.FlakyEstUSD, &d.FlakyWaitMinutes, &d.PreemptedEstUSD, &d.UnusedVMUSD, &d.FailedEstUSD} {
+			if *dst, err = strconv.ParseFloat(f[i+2], 64); err != nil {
+				return nil, bad
+			}
+		}
+		out = append(out, d)
+	}
+	return out, nil
 }
 
 func decodeRegression(row Row) (RegressionRow, error) {

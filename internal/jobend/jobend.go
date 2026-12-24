@@ -26,7 +26,13 @@ const (
 	// PhaseGitHubWebhook: created_at of the job on GitHub to the queued
 	// webhook at the controller.
 	PhaseGitHubWebhook = "github_webhook"
-	// PhaseQueueTask: the webhook to the start of the launch task.
+	// PhaseRunnerSwap: created_at of the job on GitHub to the swap check
+	// that started a new runner for it. Another job took the first runner
+	// of the job. Only the job of a swap launch that ran on its own VM has
+	// this phase, in place of github_webhook. It is not in Phases:
+	// other jobs do not miss it.
+	PhaseRunnerSwap = "runner_swap"
+	// PhaseQueueTask: the webhook (or the swap check) to the start of the launch task.
 	PhaseQueueTask = "queue_task"
 	// PhaseVMInsert: the start of the launch task to the end of the VM
 	// insert (the provider start time of the VM).
@@ -51,6 +57,11 @@ const (
 var Phases = []string{PhaseGitHubWebhook, PhaseQueueTask, PhaseVMInsert, PhaseVMProvision, PhaseGuestBoot,
 	PhaseRunnerRegister, PhaseGitHubAssign, PhaseJob, PhaseVMDelete}
 
+// ReportPhases are Phases and the optional phase runner_swap, in time
+// order: the phases of the reports, the console, the metric and the
+// optimizer. The vendor telemetry has Phases only (a fixed list).
+var ReportPhases = append([]string{PhaseGitHubWebhook, PhaseRunnerSwap}, Phases[1:]...)
+
 // StartPhases are the phases before the job start: their sum is the
 // queue-to-start time.
 var StartPhases = Phases[:7]
@@ -68,6 +79,11 @@ const (
 	// (started_at on GitLab, or the time when the agent saw the job).
 	PhaseGitLabAssign = "gitlab_assign"
 )
+
+// timelinePhases are the phases of Summarize: ReportPhases and the phases
+// with a GitLab name, in time order. An install can have jobs of both.
+var timelinePhases = []string{PhaseGitHubWebhook, PhaseGitLabWebhook, PhaseRunnerSwap, PhaseQueueTask, PhaseVMInsert, PhaseVMProvision,
+	PhaseGuestBoot, PhaseRunnerRegister, PhaseRunnerStart, PhaseGitHubAssign, PhaseGitLabAssign, PhaseJob, PhaseVMDelete}
 
 // GitLabPhases is the list of the phases of a GitLab job, in time order.
 var GitLabPhases = []string{PhaseGitLabWebhook, PhaseQueueTask, PhaseVMInsert, PhaseVMProvision, PhaseGuestBoot,
@@ -109,6 +125,7 @@ const Skew = 2 * time.Second
 type Points struct {
 	Created    time.Time // GitHub created_at
 	Webhook    time.Time // the queued webhook at the controller
+	RunnerSwap time.Time // the swap check that started the launch; set in place of Webhook
 	Launch     time.Time // the start of the launch task
 	InsertDone time.Time // the provider start time of the VM (GCE lastStartTimestamp)
 	Kernel     time.Time // the guest kernel start
@@ -132,6 +149,8 @@ type Timeline struct {
 	// Phases has the phases with both ends known, in milliseconds.
 	Phases map[string]int64
 	// Missing are the phases without a value, in the order of Phases.
+	// With runner_swap, github_webhook is not missing: runner_swap has
+	// the time from the job creation.
 	Missing []string
 	// ClockSuspect are the phases with both ends known and a value below
 	// -Skew, in the order of Phases. They are also in Missing. Such a
@@ -148,8 +167,15 @@ func (t Timeline) Complete() bool { return len(t.Missing) == 0 }
 
 // Timeline computes the phases from the points.
 func (p Points) Timeline() Timeline {
+	names, cause := Phases, p.Webhook
+	if !p.RunnerSwap.IsZero() {
+		cause = p.RunnerSwap
+		if !p.Swap {
+			names = append([]string{PhaseRunnerSwap}, Phases[1:]...)
+		}
+	}
 	ends := [][2]time.Time{
-		{p.Created, p.Webhook}, {p.Webhook, p.Launch}, {p.Launch, p.InsertDone}, {p.InsertDone, p.Kernel},
+		{p.Created, cause}, {cause, p.Launch}, {p.Launch, p.InsertDone}, {p.InsertDone, p.Kernel},
 		{p.Kernel, p.Agent}, {p.Agent, p.Registered}, {p.Registered, p.Assigned}, {p.Assigned, p.Ended},
 		{p.Ended, p.Deleted},
 	}
@@ -160,7 +186,7 @@ func (p Points) Timeline() Timeline {
 		}
 	}
 	t := Timeline{Phases: map[string]int64{}}
-	for i, name := range Phases {
+	for i, name := range names {
 		a, b := ends[i][0], ends[i][1]
 		d := b.Sub(a)
 		if a.IsZero() || b.IsZero() || d < -Skew {

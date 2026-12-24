@@ -475,13 +475,21 @@ func ReadState(ctx context.Context, st provider.StateStore, env string) (State, 
 	return DecodeState(b), nil
 }
 
+// historyParallel is the number of history records that History reads at
+// the same time. Each read is one small object of the state store.
+const historyParallel = 8
+
 // History returns the stored records, the newest first.
 func History(ctx context.Context, st provider.StateStore, env string) ([]Record, error) {
+	keys := make([]string, HistorySize)
+	for i := range keys {
+		keys[i] = HistoryKey(env, int64(i))
+	}
+	vals, errs := provider.GetMany(ctx, st, keys, historyParallel)
 	var out []Record
-	for i := range int64(HistorySize) {
-		b, _, err := st.Get(ctx, HistoryKey(env, i))
-		if err != nil {
-			return nil, err
+	for i, b := range vals {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
 		if len(b) == 0 {
 			continue

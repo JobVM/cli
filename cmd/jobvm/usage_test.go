@@ -92,3 +92,41 @@ func TestUsageCommand(t *testing.T) {
 		t.Errorf("--months 0: code %d", code)
 	}
 }
+
+// listedStore lists the keys of the store and one more key, which the
+// read does not find.
+type listedStore struct {
+	provider.StateStore
+	keys []string
+}
+
+func (s listedStore) ListKeys(context.Context, string) ([]string, error) { return s.keys, nil }
+
+// jobvm usage tells that a count is incomplete, also in --json.
+func TestUsageIncomplete(t *testing.T) {
+	month := jobusage.Month(time.Now())
+	key := "usage/production/" + month + "/"
+	mem := &provider.MemState{}
+	if err := mem.Put(t.Context(), key+"00", []byte(`{"jobs":5}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	fakeUsageTarget(t, listedStore{mem, []string{key + "00", key + "01"}}, 0)
+	var out bytes.Buffer
+	if code, err := run(t.Context(), []string{"usage", "--project", "proj-p1", "--months", "2"}, &out); err != nil || code != 0 {
+		t.Fatal(code, err)
+	}
+	for _, w := range []string{"5 jobs in " + month + " (UTC); no limit set; the count is incomplete for " + month + "\n",
+		"1 job count is in the list of the state store, but the read did not find it. Run the command again."} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("no %q in:\n%s", w, out.String())
+		}
+	}
+	out.Reset()
+	if code, err := run(t.Context(), []string{"usage", "--project", "proj-p1", "--json"}, &out); err != nil || code != 0 {
+		t.Fatal(code, err)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r["counts_not_found"] != 1.0 {
+		t.Errorf("error %v, counts_not_found %v", err, r["counts_not_found"])
+	}
+}

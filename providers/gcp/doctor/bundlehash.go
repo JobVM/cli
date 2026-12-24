@@ -25,7 +25,9 @@ var bundleHashDoc = docsurl.Links(`docs/security.md, "Bundle hash check"`)
 // WARN: the check is off, a bundle runs with no check (warn), or the
 // controller does not report it. FAIL: enforce, and a bundle has no
 // release hash: the VMs refuse that bundle.
-func (c *Checker) bundleHash(ctx context.Context) provider.Result {
+func (c *Checker) bundleHash(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller service unknown")
 	}
@@ -62,7 +64,7 @@ func (c *Checker) bundleHash(ctx context.Context) provider.Result {
 		details = append(details, "why: "+core.Trunc(w, 160))
 	}
 	if bc.Error != "" {
-		details = append(details, "error: "+core.Trunc(bc.Error, 160))
+		details = append(details, readErrs.Line("error: "+core.Trunc(bc.Error, 160)))
 	}
 	none := bc.State == bundlecheck.StateNone || bc.State == bundlecheck.StateError
 	if none && len(missing) == 0 {

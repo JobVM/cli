@@ -29,7 +29,9 @@ import (
 	"github.com/jobvm/cli/provider"
 )
 
-func (c *Checker) quotaView(ctx context.Context) provider.Result {
+func (c *Checker) quotaView(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller env unknown")
 	}
@@ -49,7 +51,7 @@ func (c *Checker) quotaView(ctx context.Context) provider.Result {
 		} `json:"quotas"`
 	}
 	if err := c.API.Get(ctx, computeAPI+"projects/"+c.F.Project+"/regions/"+c.F.Region, &region); err != nil {
-		details = append(details, "regions.get "+c.F.Region+": "+err.Error())
+		details = append(details, readErrs.Line("regions.get "+c.F.Region+": "+err.Error()))
 	} else {
 		line := "no PREEMPTIBLE_CPUS limit in " + c.F.Region + ": spot VMs count on the family quotas"
 		for _, q := range region.Quotas {

@@ -179,8 +179,8 @@ func uses(c provider.Candidate, s labels.Spec, region string, spot, externalIP b
 		out = append(out, regional("DISKS_TOTAL_GB", region, unitGB, disk))
 	case "hyperdisk-balanced":
 		out = append(out, quotaUse{Key: QuotaKey{ID: "HDB-TOTAL-GB-per-project-region", Region: region}, Unit: unitGB, Amount: disk})
-		if c.DiskIOPS > 0 {
-			// disk=fast: the provisioned IOPS and throughput count on
+		if machine.AboveBaseline(c.DiskIOPS, c.DiskMBps) {
+			// disk=fast or disk_default_iops: the provisioned IOPS and throughput count on
 			// their own quotas (docs/quotas.md, "Hyperdisk performance").
 			// A disk with the default performance also counts on them;
 			// the need leaves that out (not measured).

@@ -54,6 +54,14 @@ type StateStore interface {
 	Put(ctx context.Context, key string, value []byte, version string) error
 }
 
+// StateLister is an optional part of a StateStore: ListKeys returns the
+// keys that start with prefix. A reader of many keys that can be missing
+// asks for the list first. The caller can have the right to read the keys
+// but not to list them: then ListKeys returns an error.
+type StateLister interface {
+	ListKeys(ctx context.Context, prefix string) ([]string, error)
+}
+
 // ItemKeysPrefix is the key prefix of the item keys (ItemState).
 const ItemKeysPrefix = "items/"
 

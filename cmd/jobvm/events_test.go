@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestEventsCmd(t *testing.T) {
 	var gotSince time.Time
 	old := eventSource
 	t.Cleanup(func() { eventSource = old })
-	eventSource = func(_ context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
 		if c.name != "ci" || c.project != "proj-p1" {
 			t.Errorf("install %s project %s", c.name, c.project)
 		}
@@ -81,11 +82,15 @@ func (n *noRunViewer) Get(context.Context, string, any) error {
 }
 func (n *noRunViewer) Post(context.Context, string, any, any) error { return nil }
 
+// onceName is a new install name for each run of a test: readOrigin reads the
+// origin of an install one time in a process (go test -count=2).
+func onceName(s string) string { return fmt.Sprintf("%s-%d", s, time.Now().UnixNano()) }
+
 // TestReadOriginOnce: a command with several reads asks for the origin and
 // prints the note one time, and it still reads the lines.
 func TestReadOriginOnce(t *testing.T) {
 	api := &noRunViewer{}
-	c := common{project: "p", region: "r", name: "origin-once"}
+	c := common{project: "p", region: "r", name: onceName("origin-once")}
 	for range 2 {
 		if o := readOrigin(t.Context(), api, c); o.Clause() != "" {
 			t.Errorf("clause %q", o.Clause())

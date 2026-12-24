@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/setup"
 	"github.com/jobvm/cli/provider"
 )
@@ -350,6 +351,7 @@ func StatusOK(ctx context.Context, hc *http.Client, base string) (int, time.Dura
 		return 0, 0, err
 	}
 	t := time.Now()
+	progress.Say(ctx, "asks the controller")
 	resp, err := hc.Do(req)
 	if err != nil {
 		return 0, time.Since(t), err

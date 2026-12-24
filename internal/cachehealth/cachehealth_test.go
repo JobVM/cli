@@ -6,10 +6,13 @@ package cachehealth
 import (
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/span30"
 )
 
 var t0 = time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
@@ -17,6 +20,13 @@ var t0 = time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 // op makes a cache.op record.
 func op(i int, repo, vm string, r events.Reason, d map[string]any) events.Record {
 	return events.Record{Time: t0.Add(time.Duration(i) * time.Minute), Event: string(events.CacheOp), Reason: string(r), Repo: repo, VM: vm, Details: d}
+}
+
+// timelineAt is timeline for a job that ended at minute i.
+func timelineAt(i int, repo, vm, job string, sec int) events.Record {
+	r := timeline(repo, vm, job, sec)
+	r.Time = t0.Add(time.Duration(i) * 4 * time.Hour)
+	return r
 }
 
 // timeline makes a job.timeline record with a job phase of sec seconds.
@@ -55,41 +65,41 @@ func near(a, b float64) bool { return math.Abs(a-b) < 0.01 }
 // times: misses take 300 s, hits 100 s.
 func TestAnalyzeKeyChurn(t *testing.T) {
 	var rs, tl []events.Record
-	for i := range 6 {
+	for _, i := range []int{1, 3, 4, 6, 8, 10, 12} {
 		vm := fmt.Sprintf("jobvm-%d", i)
 		key := fmt.Sprintf("deps-%040x", i+1)
 		rs = append(rs, op(i, "acme/web", vm, events.RestoreMiss, map[string]any{"key": key, "version": "v1", "restore_keys": 0.0}),
 			op(i, "acme/web", vm, events.Save, map[string]any{"key": key, "version": "v1", "size": float64(100 << 20)}),
 			op(i, "acme/web", vm, events.Uploaded, map[string]any{"key": key, "version": "v1", "bytes": float64(100 << 20), "ms": 6000.0}))
-		tl = append(tl, timeline("acme/web", vm, "build", 300))
+		tl = append(tl, timelineAt(i, "acme/web", vm, "build", 300))
 	}
-	// Two hits of another job of the same group: 100 s.
-	for i := 6; i < 9; i++ {
+	// Six hits between the misses: 100 s.
+	for _, i := range []int{0, 2, 5, 7, 9, 11} {
 		vm := fmt.Sprintf("jobvm-%d", i)
 		key := fmt.Sprintf("deps-%040x", 1)
 		rs = append(rs, op(i, "acme/web", vm, events.RestoreHit, map[string]any{"key": key, "matched_key": key, "exact": true, "version": "v1", "restore_keys": 0.0, "size": float64(100 << 20)}),
 			op(i, "acme/web", vm, events.Restored, map[string]any{"key": key, "version": "v1", "bytes": float64(100 << 20), "ms": 4000.0}))
-		tl = append(tl, timeline("acme/web", vm, "build", 100))
+		tl = append(tl, timelineAt(i, "acme/web", vm, "build", 100))
 	}
-	rep := Analyze(append(rs, tl...), 7*24*time.Hour)
+	rep := Analyze(append(rs, tl...), span30.Last(t0, 7*24*time.Hour))
 	if len(rep.Groups) != 1 {
 		t.Fatalf("groups %+v", rep.Groups)
 	}
 	g := rep.Groups[0]
-	if g.Family != "deps-*" || g.Lookups != 9 || g.Hits != 3 || g.Misses != 6 || g.Saves != 6 || g.KeysSaved != 6 ||
-		g.RestoreP50MS != 4000 || g.UploadP50MS != 6000 || g.MissCostMS != 200000 || g.BytesRestored != 3*(100<<20) {
+	if g.Family != "deps-*" || g.Lookups != 13 || g.Hits != 6 || g.Misses != 7 || g.Saves != 7 || g.KeysSaved != 7 ||
+		g.RestoreP50MS != 4000 || g.UploadP50MS != 6000 || g.MissCostMS != 200000 || g.BytesRestored != 6*(100<<20) {
 		t.Fatalf("group %+v", g)
 	}
-	if !near(g.HitRate, 1.0/3) {
+	if !near(g.HitRate, 6.0/13) {
 		t.Errorf("hit rate %v", g.HitRate)
 	}
 	f := find(rep, KindKeyChurn)
 	if f == nil {
 		t.Fatalf("no key churn: %+v", rep.Findings)
 	}
-	// 6 misses x 200 s (the hit jobs include the restore) + 5 extra
-	// uploads x 6 s = 1230 s = 20.5 min.
-	if !near(f.MinutesSaved, 20.5) || f.Basis != BasisMeasured || f.Fix == "" {
+	// 7 misses x 200 s (the hit jobs include the restore) + 6 extra
+	// uploads x 6 s = 1436 s.
+	if !near(f.MinutesSaved, 1436.0/60) || f.Basis != BasisMeasured || f.Fix == "" {
 		t.Errorf("key churn %+v", f)
 	}
 	if f := find(rep, KindNoRestoreKeys); f == nil {
@@ -116,27 +126,30 @@ func TestAnalyzeSwapJobs(t *testing.T) {
 		}
 		o := op(i, "acme/web", vm, r, d)
 		o.JobID = job
-		tl := timeline("acme/web", vm, "build", sec)
+		tl := timelineAt(i, "acme/web", vm, "build", sec)
 		tl.JobID = job
 		rs = append(rs, o, tl)
 	}
-	// Two VMs, each with a miss job (300 s) and then a hit job (100 s).
-	add(0, "jobvm-a", "11", false, 300)
-	add(1, "jobvm-a", "12", true, 100)
-	add(2, "jobvm-b", "21", false, 300)
-	add(3, "jobvm-b", "22", true, 100)
-	rep := Analyze(rs, 7*24*time.Hour)
+	// Five VMs, each with a miss job (300 s) and then a hit job (100 s),
+	// after one hit job on another VM.
+	add(0, "jobvm-first", "1", true, 100)
+	for i := range 5 {
+		vm := fmt.Sprintf("jobvm-%d", i)
+		add(2*i+1, vm, fmt.Sprint(10+2*i), false, 300)
+		add(2*i+2, vm, fmt.Sprint(11+2*i), true, 100)
+	}
+	rep := Analyze(rs, span30.Last(t0, 7*24*time.Hour))
 	if len(rep.Groups) != 1 {
 		t.Fatalf("groups %+v", rep.Groups)
 	}
-	if g := rep.Groups[0]; !g.MissCostKnown || g.MissCostMS != 200000 || rep.Jobs != 4 {
+	if g := rep.Groups[0]; !g.MissCostKnown || g.MissCostMS != 200000 || rep.Jobs != 11 {
 		t.Errorf("group %+v, jobs %d", g, rep.Jobs)
 	}
 	// Ops without a job ID (an older release): the VM is the unit.
 	for i := range rs {
 		rs[i].JobID = ""
 	}
-	if g := Analyze(rs, 7*24*time.Hour).Groups[0]; g.MissCostKnown {
+	if g := Analyze(rs, span30.Last(t0, 7*24*time.Hour)).Groups[0]; g.MissCostKnown {
 		t.Errorf("without job IDs: %+v", g)
 	}
 }
@@ -145,23 +158,26 @@ func TestAnalyzeSwapJobs(t *testing.T) {
 // node case of the benchmark: a large store, a short install).
 func TestAnalyzeSlowRestore(t *testing.T) {
 	var rs []events.Record
-	for i := range 4 {
+	for i := range 6 {
 		vm := fmt.Sprintf("jobvm-h%d", i)
 		rs = append(rs, op(i, "acme/web", vm, events.RestoreHit, map[string]any{"key": "pnpm-Linux-abcdef123456", "matched_key": "pnpm-Linux-abcdef123456", "exact": true, "version": "v1", "restore_keys": 1.0, "size": float64(2 << 30)}),
 			op(i, "acme/web", vm, events.Restored, map[string]any{"key": "pnpm-Linux-abcdef123456", "version": "v1", "bytes": float64(2 << 30), "ms": 30000.0}),
-			timeline("acme/web", vm, "test", 500))
+			timelineAt(2*i, "acme/web", vm, "test", 500))
+		if i == 5 {
+			break // a hit after the last miss
+		}
 		vm = fmt.Sprintf("jobvm-m%d", i)
 		rs = append(rs, op(i, "acme/web", vm, events.RestoreMiss, map[string]any{"key": "pnpm-Linux-abcdef999999", "version": "v1", "restore_keys": 1.0}),
-			timeline("acme/web", vm, "test", 520))
+			timelineAt(2*i+1, "acme/web", vm, "test", 520))
 	}
-	rep := Analyze(rs, 7*24*time.Hour)
+	rep := Analyze(rs, span30.Last(t0, 7*24*time.Hour))
 	f := find(rep, KindSlowRestore)
 	if f == nil {
 		t.Fatalf("no slow restore: %+v %+v", rep.Groups, rep.Findings)
 	}
-	// A hit saves 20 s net for a 30 s restore. Upper bound: 4 hits x 30 s
-	// = 2 min, when the restore takes no job time (a sticky disk).
-	if !near(f.MinutesSaved, 2) || f.Basis != BasisUpperBound {
+	// A hit saves 20 s net for a 30 s restore. Upper bound: 6 hits x 30 s
+	// = 3 min, when the restore takes no job time (a sticky disk).
+	if !near(f.MinutesSaved, 3) || f.Basis != BasisUpperBound {
 		t.Errorf("minutes %v", f.MinutesSaved)
 	}
 	if find(rep, KindNoRestoreKeys) != nil {
@@ -188,7 +204,7 @@ func TestAnalyzeNeverHitUnchangedDuplicateRefused(t *testing.T) {
 	for i := range 2 {
 		rs = append(rs, op(20+i, "acme/api", "jobvm-y", events.Denied, map[string]any{"op": "begin", "why": "write_ref", "key": "k", "version": "v1"}))
 	}
-	rep := Analyze(rs, 7*24*time.Hour)
+	rep := Analyze(rs, span30.Last(t0, 7*24*time.Hour))
 	for _, k := range []string{KindNeverHit, KindSaveUnchanged, KindDuplicate, KindSaveRefused} {
 		f := find(rep, k)
 		if f == nil {
@@ -198,6 +214,11 @@ func TestAnalyzeNeverHitUnchangedDuplicateRefused(t *testing.T) {
 		if f.Fix == "" || f.Detail == "" {
 			t.Errorf("%s: %+v", k, f)
 		}
+	}
+	if !slices.ContainsFunc(rep.Findings, func(f Finding) bool {
+		return f.KeyCount == 3 && len(f.Keys) == 3 && strings.Contains(f.Detail, "(778 kB) and version: tools-a, and 2 more with the same size.")
+	}) {
+		t.Errorf("no finding of the 3 keys: %+v", rep.Findings)
 	}
 	// never_hit: 4 uploads x 3 s = 0.2 min.
 	if f := find(rep, KindNeverHit); f != nil && !near(f.MinutesSaved, 0.2) {
@@ -210,8 +231,40 @@ func TestAnalyzeNeverHitUnchangedDuplicateRefused(t *testing.T) {
 }
 
 func TestAnalyzeEmpty(t *testing.T) {
-	rep := Analyze(nil, time.Hour)
+	rep := Analyze(nil, span30.Last(t0, time.Hour))
 	if len(rep.Groups) != 0 || len(rep.Findings) != 0 || rep.MinutesSaved != 0 {
 		t.Errorf("%+v", rep)
+	}
+}
+
+// The days of a group have the sums of the group.
+func TestGroupDays(t *testing.T) {
+	until := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	op := func(ago time.Duration, reason string, exact bool) events.Record {
+		return events.Record{Time: until.Add(-ago), Event: "cache.op", Reason: reason, Repo: "acme/web", VM: "v",
+			Details: map[string]any{"key": "npm-0123456789abcdef", "exact": exact}}
+	}
+	rep := Analyze([]events.Record{op(time.Hour, "restore_miss", false), op(2*time.Hour, "restore_hit", true), op(13*time.Hour, "restore_hit", false),
+		op(14*time.Hour, "save", false), op(50*time.Hour, "save", false)}, span30.Last(until, 14*24*time.Hour))
+	want := []DayCount{{Day: "2026-12-22", Lookups: 1, Partial: 1}, {Day: "2026-12-23", Lookups: 2, Hits: 1, Misses: 1}}
+	if len(rep.Groups) != 1 || !slices.Equal(rep.Groups[0].Days, want) {
+		t.Errorf("%+v", rep.Groups)
+	}
+}
+
+func TestNotMeasured(t *testing.T) {
+	no, yes := Finding{Basis: BasisNoData}, Finding{Basis: BasisUpperBound}
+	for _, c := range []struct {
+		fs   []Finding
+		want bool
+	}{{nil, false}, {[]Finding{no}, true}, {[]Finding{no, yes}, false}} {
+		if got := (Report{Findings: c.fs}).NotMeasured(); got != c.want {
+			t.Errorf("%d findings: %v", len(c.fs), got)
+		}
+	}
+	for b, want := range map[int64]string{1: "1 byte", 999: "999 bytes", 1000: "1 kB", 999_499: "999 kB", 999_999: "1 MB", 999_499_999: "999 MB", 999_999_999: "1 GB", 1_000_000_000: "1 GB", 5000: "5 kB", 210_000_000: "210 MB", 1_200_000_000: "1.2 GB"} {
+		if got := size(b); got != want {
+			t.Errorf("size(%d) = %q, want %q", b, got, want)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/progress"
 )
 
 // EventFilter is the Cloud Logging filter for the events of an install
@@ -59,6 +60,7 @@ func JobFilter(o Origin, install string, since time.Time, jobID string) string {
 // memory holds one page of raw lines only. event, when it is not empty,
 // selects one event name.
 func ReadEventsEach(ctx context.Context, api API, o Origin, project, install string, since, until time.Time, event string, max, pageSize int, fn func(events.Record) error) error {
+	ctx, _ = progress.Reading(ctx, "reads job events")
 	err := ReadLogsEach(ctx, api, project, EventRangeFilter(o, install, since, until, event), max, pageSize, func(es []LogEntry) error {
 		for i := range es {
 			if r, ok := events.FromFields(es[i].Timestamp, es[i].JSONPayload); ok {
@@ -94,17 +96,42 @@ func ReadJobEvents(ctx context.Context, api API, o Origin, project, install stri
 }
 
 // ReadEvents returns the events of an install since a time, newest first
-// (at most max).
-func ReadEvents(ctx context.Context, api API, o Origin, project, install string, since time.Time, event string, max int) ([]events.Record, error) {
-	es, err := ReadLogs(ctx, api, project, EventFilter(o, install, since, event), max)
-	if err != nil {
-		return nil, fmt.Errorf("read events from Cloud Logging: %w", err)
+// (at most max). keep names the details of the events; none: all details.
+// A caller of job.timeline events names them: 70 % of such an event is the
+// job profile.
+func ReadEvents(ctx context.Context, api API, o Origin, project, install string, since time.Time, event string, max int, keep ...string) ([]events.Record, error) {
+	return ReadRepoEvents(ctx, api, o, project, install, since, event, nil, false, max, keep...)
+}
+
+// RepoClause selects the events of the repositories, or "" for no
+// repository. Cloud Logging compares a text with no case, and the full
+// text (measured on 2026-12-22). andNoRepo also selects the events that
+// have no repository, for example image.warm.
+func RepoClause(repos []string, andNoRepo bool) string {
+	if len(repos) == 0 {
+		return ""
 	}
-	out := make([]events.Record, 0, len(es))
-	for _, e := range es {
-		if r, ok := events.FromFields(e.Timestamp, e.JSONPayload); ok {
-			out = append(out, r)
-		}
+	qs := make([]string, len(repos))
+	for i, r := range repos {
+		qs[i] = fmt.Sprintf("%q", r)
+	}
+	q := "jsonPayload.repo=(" + strings.Join(qs, " OR ") + ")"
+	if andNoRepo {
+		q = "(" + q + " OR NOT jsonPayload.repo:*)"
+	}
+	return " AND " + q
+}
+
+// ReadRepoEvents is ReadEvents for the events of the repositories only.
+// With no repository, it reads all events.
+func ReadRepoEvents(ctx context.Context, api API, o Origin, project, install string, since time.Time, event string, repos []string, andNoRepo bool, max int, keep ...string) ([]events.Record, error) {
+	out := []events.Record{}
+	err := readTogether(ctx, api, project, EventFilter(o, install, since, event)+RepoClause(repos, andNoRepo), since, max, keep, func(r events.Record) error {
+		out = append(out, r)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

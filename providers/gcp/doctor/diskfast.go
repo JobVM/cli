@@ -52,10 +52,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jobvm/cli/internal/catalog"
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/quotaforecast"
+	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
 	"github.com/jobvm/cli/providers/gcp/machine"
 )
@@ -298,7 +301,7 @@ func DiskFastQuota(ctx context.Context, api API, f *Facts) provider.Result {
 		r.Details = append(r.Details, "disk=fast for jobs without disk=: "+strings.Join(defaults, ", "))
 	}
 	if readErr != nil {
-		r.Details = append(r.Details, "Cloud Quotas API: "+core.Trunc(readErr.Error(), 120))
+		r.Details = append(r.Details, r.ReadErrors.Line("Cloud Quotas API: "+core.Trunc(readErr.Error(), 120)))
 	}
 	labelOnly := len(defaults) == 0 && (r.Status == provider.Fail || r.Status == provider.Warn)
 	switch {
@@ -331,10 +334,16 @@ func DiskFastQuota(ctx context.Context, api API, f *Facts) provider.Result {
 			}
 			q := QuotaRequest{Key: l.Key, Unit: l.Unit, PrefID: newPrefID(l.Key), Current: l.Limit, Value: l.Peak,
 				Justification: fmt.Sprintf("JobVM self-hosted CI runners (one VM per job): %d VMs with a Hyperdisk Balanced boot disk of %s %s each.", peak, num(l.PerVM), l.Unit)}
-			r.Details = append(r.Details, fmt.Sprintf("ask for %s = %s: %s", l.Key, num(l.Peak), q.Command(f.Project, "")))
+			present := NewPresentLimits(nil, nil, quotaforecast.Snapshot{}, quotawire.Snapshot{}, time.Time{})
+			present.AddLive(l.Key, l.Limit)
+			if d := present.Decide(q); d.Print {
+				r.Details = append(r.Details, askLine(d.Request, f.Project))
+			} else {
+				r.Details = append(r.Details, d.Note)
+			}
 		}
 		if !labelOnly {
-			r.Fix = "ask for more quota (the gcloud commands above), lower disk_fast_iops / disk_fast_mbps, or set --max-vms to your real peak of disk=fast jobs"
+			r.Fix = "ask for more quota (the gcloud command of each \"ask for\" line), lower disk_fast_iops / disk_fast_mbps, or give the doctor your real number of disk=fast jobs at one time (--max-vms N)"
 		}
 	}
 	return r

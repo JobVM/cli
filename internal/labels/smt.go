@@ -28,7 +28,7 @@ func parseSMT(v string) (bool, error) {
 	case "off", "false", "no", "0":
 		return true, nil
 	}
-	return false, fmt.Errorf("labels: smt must be on or off, got %q", v)
+	return false, fmt.Errorf("labels: smt must be on or off, got %s", quoted(v))
 }
 
 // validateSMT refuses the keys that do not work with smt=off. The
@@ -42,7 +42,7 @@ func (s Spec) validateSMT() error {
 	}
 	switch {
 	case s.IsWindows():
-		return errors.New("labels: smt=off does not work with os=windows yet (not tested; docs/windows.md)")
+		return errors.New("labels: smt=off does not work with os=windows yet (not tested)")
 	case s.GPU != "":
 		return errors.New("labels: smt=off does not work with gpu=")
 	case s.CPUAuto:

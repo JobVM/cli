@@ -226,7 +226,7 @@ func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 func parseUpgrade(args []string) (upgradeOpts, error) {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	var o upgradeOpts
-	o.c.bind(fs)
+	o.c.bindInstall(fs)
 	fs.StringVar(&o.To, "to", "", "the target release version, for example 0.2.0 (required)")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan and the steps; change no file")
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image of the target version (default: the current image path with the tag TO)")
@@ -248,6 +248,9 @@ func parseUpgrade(args []string) (upgradeOpts, error) {
 			return o, err
 		}
 	}
+	if err := o.useMainTF(); err != nil {
+		return o, err
+	}
 	if err := o.c.check(); err != nil {
 		return o, err
 	}
@@ -260,6 +263,37 @@ func parseUpgrade(args []string) (upgradeOpts, error) {
 		o.Changelog = string(b)
 	}
 	return o, nil
+}
+
+// useMainTF takes the project, the region and the name of the install from
+// the main.tf of --dir. The command changes that file, so a flag with
+// another value is an error: the plan of one install must not go into the
+// main.tf of another install.
+func (o *upgradeOpts) useMainTF() error {
+	v, ok := readMainTF(o.Dir)
+	if !ok {
+		return nil // runUpgrade reports a file that it cannot read
+	}
+	set := map[string]bool{}
+	o.c.fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	b, err := os.ReadFile(filepath.Join(o.Dir, "main.tf"))
+	if err != nil {
+		return err
+	}
+	block := moduleBlock(string(b))
+	for _, f := range [][2]string{{"project", "project_id"}, {"region", "region"}, {"name", "name"}} {
+		if a := tfAttrOf(block, f[1]); a.Set && !a.Literal && !set[f[0]] {
+			return fmt.Errorf("%s sets %s with an expression, so jobvm upgrade does not know the install. Give --%s with the value", filepath.Join(o.Dir, "main.tf"), f[1], f[0])
+		}
+	}
+	for _, f := range [][3]string{{"project", o.c.project, v.Project}, {"region", o.c.region, v.Region}, {"name", o.c.name, v.Name}} {
+		if set[f[0]] && f[2] != "" && f[1] != f[2] {
+			return fmt.Errorf("%s is of another install: it has %s %q, and the command has --%s %s. Give the --dir of the install, or leave out --%s. With more than one module block in the folder, jobvm upgrade reads the module \"jobvm\" only: change the other module by hand",
+				filepath.Join(o.Dir, "main.tf"), f[0], f[2], f[0], f[1], f[0])
+		}
+	}
+	fillFromMainTF(&o.c, set, o.Dir)
+	return nil
 }
 
 // targetImage returns the image path with the tag of the version to. A

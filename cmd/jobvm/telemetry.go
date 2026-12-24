@@ -50,7 +50,7 @@ func telemetryCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	fs.SetOutput(out)
 	fs.Usage = func() { fmt.Fprint(out, telemetryUsage); fs.PrintDefaults() }
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "print JSON (history)")
 	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
 	if err := fs.Parse(args[1:]); err != nil {

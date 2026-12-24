@@ -66,7 +66,7 @@ func TestInstallSecond(t *testing.T) {
 			t.Errorf("no %q in main.tf:\n%s", w, main)
 		}
 	}
-	for _, w := range []string{"runs-on: jobvm/cpu=2/env=test ", "settings: env test, max_vms 2, egress nat"} {
+	for _, w := range []string{"runs-on: jobvm/cpu=2/env=test ", "settings: env test, max_vms 2, max_vcpus 0 (no cap), egress nat"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)
 		}
@@ -252,6 +252,7 @@ func TestNameOfOtherInstall(t *testing.T) {
 	}
 	// Another name is free. A folder with a state is the folder of the
 	// install: a deleted main.tf is written again.
+	r.showJSON = planOf(saChange("module.jobvm", `"create"`, "", "", ownProject, "jobvm-test"))
 	if code, s, err := installWith(t, t.TempDir(), "--name", "jobvm-test", "--env", "test"); code != exitApproval {
 		t.Errorf("another name: %d %v\n%s", code, err, s)
 	}
@@ -259,6 +260,7 @@ func TestNameOfOtherInstall(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	r.showJSON = planOf(saChange("module.jobvm", `"update"`, ownProject, "jobvm", ownProject, "jobvm"))
 	if code, s, err := installWith(t, dir); code != exitApproval {
 		t.Errorf("own folder: %d %v\n%s", code, err, s)
 	}
@@ -374,6 +376,11 @@ func TestInstallAgainAfterFailedApply(t *testing.T) {
 	}
 	f.get[secondSA+"jobvm-controller@"] = map[string]any{"email": "jobvm-controller@acme-ci-123.iam.gserviceaccount.com"}
 	r.applyExit, r.state = 0, []string{"module.jobvm.google_service_account.controller"}
+	// The new plan has only the rest, so the user approves it again.
+	r.showJSON = `{"resource_changes":[{"address":"module.jobvm.google_storage_bucket.artifacts","change":{"actions":["create"]}}]}`
+	if code, s, err := installWith(t, dir, args...); code != exitApproval || err != nil {
+		t.Errorf("the plan of the rest: %d %v\n%s", code, err, s)
+	}
 	if code, s, err := installWith(t, dir, args...); code != 0 || err != nil {
 		t.Errorf("run 2: %d %v\n%s", code, err, s)
 	}
@@ -395,16 +402,19 @@ func TestInstallAgainAfterFailedApply(t *testing.T) {
 	}
 }
 
-// Without the permission to read service accounts, the install goes on,
-// and the text tells the user what to check.
+// Without the permission to read service accounts, the command writes
+// main.tf and tells the user what to check. It stops after the plan
+// (TestInstallPlanNameNotKnown).
 func TestNameCheckNoPermission(t *testing.T) {
 	setVersion(t, "0.2.0")
 	f, _, _ := installFakes(t, "")
 	f.get[secondSA] = &gcpdoctor.HTTPError{Code: 403, Msg: "Permission 'iam.serviceAccounts.get' denied"}
-	code, s, err := installWith(t, t.TempDir())
-	if code != exitApproval || err != nil {
+	dir := t.TempDir()
+	code, s, err := installWith(t, dir)
+	if code != 1 || err != nil {
 		t.Fatalf("%d %v\n%s", code, err, s)
 	}
+	readMain(t, dir)
 	for _, w := range []string{"name check: not done", "403", "iam.serviceAccounts.get", "make sure that no install of the project has the name \"jobvm\""} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)

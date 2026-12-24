@@ -1,0 +1,59 @@
+{
+ "action": "completed",
+ "workflow_run": {
+  "id": 900,
+  "name": "CI",
+  "path": ".github/workflows/ci.yml",
+  "workflow_id": 77,
+  "run_number": 12,
+  "run_attempt": 2,
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "success",
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "head_branch": "topic",
+  "pull_requests": [
+   {
+    "number": 3,
+    "base": {
+     "ref": "main",
+     "sha": "cccccccccccccccccccccccccccccccccccccccc"
+    }
+   }
+  ],
+  "actor": {
+   "login": "alice",
+   "id": 9,
+   "type": "User"
+  },
+  "triggering_actor": {
+   "login": "renovate[bot]",
+   "type": "Bot"
+  },
+  "created_at": "2026-12-22T10:00:00Z",
+  "run_started_at": "2026-12-22T10:01:00Z",
+  "updated_at": "2026-12-22T10:06:00Z",
+  "head_repository": {
+   "full_name": "bob/web",
+   "fork": true
+  }
+ },
+ "repository": {
+  "id": 4001,
+  "name": "web",
+  "full_name": "evil/web",
+  "private": true,
+  "default_branch": "main",
+  "owner": {
+   "login": "evil"
+  }
+ },
+ "installation": {
+  "id": 7
+ },
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

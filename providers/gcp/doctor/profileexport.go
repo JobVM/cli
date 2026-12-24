@@ -72,7 +72,7 @@ func (c *Checker) profileExport(ctx context.Context) provider.Result {
 			worse(provider.Fail, "gcloud secrets create "+name+" --data-file=- (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
 				fmt.Sprintf("the secret %s of auth_secret does not exist", name))
 		case err != nil:
-			r.Details = append(r.Details, "list the versions of "+name+": "+core.Trunc(err.Error(), 80))
+			r.Details = append(r.Details, r.ReadErrors.Line("list the versions of "+name+": "+core.Trunc(err.Error(), 80)))
 		case len(vs.Versions) == 0:
 			worse(provider.Fail, "gcloud secrets versions add "+name+" --data-file=- (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
 				fmt.Sprintf("the secret %s has no enabled version: the plugin cannot read the headers", name))
@@ -83,7 +83,7 @@ func (c *Checker) profileExport(ctx context.Context) provider.Result {
 		runner := c.F.RunnerSA()
 		if err := c.API.Post(ctx, secretsAPI+secret+":getIamPolicy", map[string]any{}, &p); err != nil {
 			if !IsNotFound(err) {
-				r.Details = append(r.Details, "IAM policy of "+name+": "+core.Trunc(err.Error(), 80))
+				r.Details = append(r.Details, r.ReadErrors.Line("IAM policy of "+name+": "+core.Trunc(err.Error(), 80)))
 			}
 		} else if !hasRole(p.roles("serviceAccount:"+runner), "roles/secretmanager.secretAccessor") {
 			worse(provider.Fail, "terraform apply (ebpf_profiling.tf grants roles/secretmanager.secretAccessor on the secret to the runner)",

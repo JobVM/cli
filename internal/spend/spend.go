@@ -192,6 +192,9 @@ type Ledger struct {
 	// 0: a random lane. Tests set it.
 	Lane int
 
+	dmu    sync.Mutex
+	months map[string]monthDays // DaySums, by month
+
 	mu       sync.Mutex
 	tot      Totals
 	totAt    time.Time
@@ -454,6 +457,66 @@ func (l *Ledger) Totals(ctx context.Context, now time.Time) (Totals, error) {
 	l.tot.Owners = cloneMap(t.Owners)
 	l.mu.Unlock()
 	return t, nil
+}
+
+// DaysTTL is how long DaySums keeps a month in memory.
+const DaysTTL = 5 * time.Minute
+
+// monthDays are the sums of the days of one month.
+type monthDays struct {
+	days map[string]float64 // YYYY-MM-DD -> USD
+	at   time.Time
+}
+
+// DaySums returns the spend of each UTC day (YYYY-MM-DD) of the months
+// that the last n days of now are in, and the time of the oldest read. A
+// day with no spend has no entry. It is for a page that shows the days:
+// it keeps a month for DaysTTL and has no part in the limits (Totals).
+func (l *Ledger) DaySums(ctx context.Context, now time.Time, n int) (map[string]float64, time.Time, error) {
+	now = now.UTC()
+	months := []string{now.Format("2006-01")}
+	for i := 1; i < n; i++ {
+		if m := now.AddDate(0, 0, -i).Format("2006-01"); m != months[len(months)-1] {
+			months = append(months, m)
+		}
+	}
+	out, at := map[string]float64{}, now
+	for _, m := range months {
+		l.dmu.Lock()
+		md, ok := l.months[m]
+		l.dmu.Unlock()
+		if !ok || now.Sub(md.at) >= DaysTTL {
+			keys := l.monthKeys(m)
+			vals, errs := provider.GetMany(ctx, l.Store, keys, readParallel)
+			md = monthDays{days: map[string]float64{}, at: now}
+			for i := range keys {
+				if errs[i] != nil {
+					return nil, time.Time{}, errs[i]
+				}
+				for d, v := range decodeShard(vals[i]).Days {
+					md.days[m+"-"+d] += v
+				}
+			}
+			l.dmu.Lock()
+			if l.months == nil {
+				l.months = map[string]monthDays{}
+			}
+			for old := range l.months {
+				if !slices.Contains(months, old) {
+					delete(l.months, old)
+				}
+			}
+			l.months[m] = md
+			l.dmu.Unlock()
+		}
+		if md.at.Before(at) {
+			at = md.at
+		}
+		for d, v := range md.days {
+			out[d] = round6(v)
+		}
+	}
+	return out, at, nil
 }
 
 // readParallel is the number of key reads of Totals at the same time.

@@ -55,7 +55,7 @@ func TestScaleSets(t *testing.T) {
 		{name: "many reconnects", catalog: scaleSetCatalog, events: []any{reconnect(time.Hour), reconnect(2 * time.Hour), reconnect(3 * time.Hour)},
 			status: provider.Warn, reason: "3 forced reconnects of the scale set listener in 24 h", fix: "egress"},
 		{name: "labels mismatch", catalog: scaleSetCatalog, events: []any{mismatch, reconnect(time.Hour)},
-			status: provider.Warn, reason: "1 scale set label updates had no effect", fix: "docs/scale-sets.md#labels"},
+			status: provider.Warn, reason: "1 scale set label updates had no effect", fix: "https://jobvm.dev/docs/architecture#fleets-presets-pull-intake-warm-pools"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := statusServer(t, 200)

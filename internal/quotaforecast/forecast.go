@@ -218,11 +218,8 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 		s.Days[day][k] = math.Max(s.Days[day][k], v)
 	}
 	oldest := now.Add(-win).Format(time.DateOnly)
-	for d := range s.Days {
-		if d < oldest {
-			delete(s.Days, d)
-		}
-	}
+	newest := now.Add(24 * time.Hour).Format(time.DateOnly)
+	s.prune(oldest, newest)
 	var readErr error
 	if f.Source != nil && (s.Read.IsZero() || now.Sub(s.Read) >= iv) {
 		ls, err := f.Source.Limits(ctx)
@@ -254,11 +251,6 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 			f.Warn(ctx, l)
 		}
 	}
-	for k, d := range s.Warned {
-		if d < oldest {
-			delete(s.Warned, k)
-		}
-	}
 	if f.Store != nil {
 		snap := f.snap
 		err := provider.UpdateState(ctx, f.Store, f.key(), func(old []byte) ([]byte, error) {
@@ -267,6 +259,9 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 				var stored Snapshot
 				if json.Unmarshal(old, &stored) == nil {
 					out = merge(snap, stored)
+					// The stored state can have days that are older than the
+					// window: merge brings them back.
+					out.prune(oldest, newest)
 					out.Lines = compute(&out, th)
 				}
 			}
@@ -280,6 +275,40 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 		return fmt.Errorf("quota forecast: read limits: %w", readErr)
 	}
 	return nil
+}
+
+// prune deletes the days and the warnings before the UTC day oldest and
+// after the day newest. A day in the future comes from a wrong clock.
+func (s *Snapshot) prune(oldest, newest string) {
+	maps.DeleteFunc(s.Days, func(d string, _ map[string]float64) bool { return d < oldest || d > newest })
+	maps.DeleteFunc(s.Warned, func(_, d string) bool { return d < oldest || d > newest })
+}
+
+// Current returns the snapshot with lines that use only the days of the
+// window before the last tick. A controller of JobVM 1.2.1 or older keeps
+// older days in the state. A day more than 1 day after now does not count:
+// it comes from a wrong clock and would hide the real days. A snapshot without days or without a valid
+// window stays as it is.
+func (s Snapshot) Current(now time.Time) Snapshot {
+	win, err := time.ParseDuration(s.Window)
+	if err != nil || win <= 0 {
+		return s
+	}
+	// Each tick adds its own day, so the last day is the day of the last tick.
+	newest := now.UTC().Add(24 * time.Hour).Format(time.DateOnly)
+	var last time.Time
+	for d := range s.Days {
+		if t, err := time.Parse(time.DateOnly, d); err == nil && d <= newest && t.After(last) {
+			last = t
+		}
+	}
+	if last.IsZero() {
+		return s
+	}
+	out := merge(s, Snapshot{})
+	out.prune(last.Add(-win).Format(time.DateOnly), newest)
+	out.Lines = compute(&out, s.Threshold)
+	return out
 }
 
 // merge joins two snapshots: the larger peak of each day and quota, the

@@ -101,6 +101,9 @@ type Fake struct {
 	Version  string
 	// PerPage is the page size of the lists. 0: the per_page value.
 	PerPage int
+	// LinkOnly leaves the header X-Next-Page out. The documentation says
+	// that gitlab.com can leave out some pagination headers.
+	LinkOnly bool
 	// Fail answers each request with this status when it is not 0.
 	Fail int
 	// Calls counts the requests by "METHOD path".
@@ -266,7 +269,9 @@ func pathOf(m map[string]int64, id int64) string {
 	return ""
 }
 
-// page cuts a list to the page of the query and sets X-Next-Page.
+// page cuts a list to the page of the query and sets Link and
+// X-Next-Page (lib/gitlab/pagination/offset_header_builder.rb at
+// v19.7.0-ee).
 func page[T any](f *Fake, w http.ResponseWriter, q url.Values, list []T) []T {
 	per := f.PerPage
 	if per == 0 {
@@ -284,9 +289,19 @@ func page[T any](f *Fake, w http.ResponseWriter, q url.Values, list []T) []T {
 		return []T{}
 	}
 	end := min(start+per, len(list))
-	if end < len(list) {
-		w.Header().Set("X-Next-Page", strconv.Itoa(p+1))
+	link := func(rel string, n int) string {
+		lq := maps.Clone(q)
+		lq.Set("page", strconv.Itoa(n))
+		return fmt.Sprintf(`<%s/api/v4/list?%s>; rel="%s"`, f.srv.URL, lq.Encode(), rel)
 	}
+	links := []string{link("first", 1)}
+	if end < len(list) {
+		links = append([]string{link("next", p+1)}, links...)
+		if !f.LinkOnly {
+			w.Header().Set("X-Next-Page", strconv.Itoa(p+1))
+		}
+	}
+	w.Header().Set("Link", strings.Join(links, ", "))
 	return list[start:end]
 }
 

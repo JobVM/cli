@@ -50,9 +50,22 @@ func sorted(sp []span) []span {
 	return sp
 }
 
+// covered joins the spans that overlap: two rules can find the same text, and
+// only the hidden text counts.
+func covered(sp []span) (out []span) {
+	for _, x := range sorted(sp) {
+		if n := len(out); n > 0 && x.from < out[n-1].to {
+			out[n-1].to = max(out[n-1].to, x.to)
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 func sameSecrets(t *testing.T, s string) {
 	t.Helper()
-	got, want := sorted(secrets(s, nil)), sorted(allSecrets(s))
+	got, want := covered(secrets(s, nil)), covered(allSecrets(s))
 	if len(got) != len(want) {
 		t.Fatalf("%q: with hints %v, without %v", s, got, want)
 	}

@@ -138,20 +138,23 @@ func TestArchiveCheckNamesThePlace(t *testing.T) {
 // installer, use the same scrub.
 func TestJSONOutputTokenTable(t *testing.T) {
 	for _, tok := range scrubtest.Tokens(rand.New(rand.NewSource(9))) {
-		for _, sep := range scrubtest.Separators {
-			in := "the tool failed" + sep + tok.Text
-			var b strings.Builder
-			d := core.Doc{Next: in, Checks: []core.Report{{ID: "x", Reason: in, Details: []string{in}}}}
-			if err := writeDoctorJSON(&b, d); err != nil {
-				t.Fatal(err)
+		t.Run(tok.Name, func(t *testing.T) {
+			t.Parallel() // slow with -race on one CPU
+			for _, sep := range scrubtest.Separators {
+				in := "the tool failed" + sep + tok.Text
+				var b strings.Builder
+				d := core.Doc{Next: in, Checks: []core.Report{{ID: "x", Reason: in, Details: []string{in}}}}
+				if err := writeDoctorJSON(&b, d); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.NewEncoder(&b).Encode(scrubInstallDoc(installDoc{Reason: in, Details: []string{in}, Checks: d.Checks})); err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprint(scrubWriter{&b}, in)
+				if tok.Kept(b.String()) {
+					t.Errorf("%s after %q: %s", tok.Name, sep, b.String())
+				}
 			}
-			if err := json.NewEncoder(&b).Encode(scrubInstallDoc(installDoc{Reason: in, Details: []string{in}, Checks: d.Checks})); err != nil {
-				t.Fatal(err)
-			}
-			fmt.Fprint(scrubWriter{&b}, in)
-			if tok.Kept(b.String()) {
-				t.Errorf("%s after %q: %s", tok.Name, sep, b.String())
-			}
-		}
+		})
 	}
 }

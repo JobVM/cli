@@ -17,8 +17,10 @@
 //
 // The internal folders (design/, research/, business/, drafts/,
 // outreach/, plans/, policies/) are never public: a page in them gets
-// no URL, also when a list names it. A message that names another page
-// keeps the source path.
+// no URL, also when a list names it. For another page that is not public,
+// Covers names the public page of the same topic. With no such page, a
+// message uses plain words: URL keeps the source path, and Links removes
+// a remark in parentheses that names only this page.
 package docsurl
 
 import (
@@ -68,6 +70,7 @@ var Pages = []Page{
 	{"docs/usage-metering.md", "usage-metering"},
 	{"docs/cost-reporting.md", "cost-reporting"},
 	{"docs/optimize.md", "optimize"},
+	{"docs/optimize-example.md", "optimize-example"},
 	{"docs/telemetry-cost.md", "telemetry-cost"},
 	{"docs/cache.md", "cache"},
 	{"docs/docker-cache.md", "docker-cache"},
@@ -88,6 +91,24 @@ var Pages = []Page{
 	{"docs/support-data.md", "support-data"},
 	{"docs/security.md", "security"},
 	{"docs/cmek.md", "cmek"},
+}
+
+// Covers maps a page that is not public to the public page that covers its
+// topic: the URL path under Base. It is a copy of the rules for docs/ in
+// scripts/public-link-rules.txt (TestCoversMatchRules).
+var Covers = map[string]string{
+	"docs/warm-pool.md":       "architecture#fleets-presets-pull-intake-warm-pools",
+	"docs/scale-sets.md":      "architecture#fleets-presets-pull-intake-warm-pools",
+	"docs/worker-pools.md":    "architecture#worker-pools",
+	"docs/repo-config.md":     "golden-setup#9-repository-config",
+	"docs/registries.md":      "golden-setup#7-caches",
+	"docs/package-mirrors.md": "golden-setup#7-caches",
+	"docs/git-cache.md":       "golden-setup#7-caches",
+	"docs/cache-health.md":    "cache",
+	"docs/rightsizing.md":     "optimize#rules",
+	"docs/prices.md":          "cost#unit-prices-of-the-default-families-us-central1",
+	"docs/prices-update.md":   "cost#price-sources",
+	"docs/runson-compat.md":   "migrate/runson#label-mapping",
 }
 
 // Internal holds the folders of docs/ that are never public.
@@ -154,11 +175,15 @@ func Public(path string) bool {
 // URL returns the public URL of a docs path: "docs/cache.md" gives
 // "https://jobvm.dev/docs/cache", and "docs/ai/gcp.md#step-3" gives
 // "https://jobvm.dev/docs/ai/gcp#step-3". For a page that is not public,
-// URL returns the path unchanged.
+// URL returns the URL of the page in Covers (without the fragment of
+// path), or the path unchanged.
 func URL(path string) string {
 	page, frag, hasFrag := strings.Cut(path, "#")
 	n := name(page)
 	if n == "" {
+		if c := Covers[page]; c != "" {
+			return Base + c
+		}
 		return path
 	}
 	if hasFrag {
@@ -167,13 +192,24 @@ func URL(path string) string {
 	return Base + n
 }
 
-var docPath = regexp.MustCompile(`\bdocs/[A-Za-z0-9_./-]+\.md`)
+var docPath = regexp.MustCompile(`\bdocs/[A-Za-z0-9_./-]+\.md(#[A-Za-z0-9_-]+)?`)
+
+// docRemark is a remark in parentheses that starts with a docs path.
+var docRemark = regexp.MustCompile(` \((docs/[A-Za-z0-9_./-]+\.md)(#[A-Za-z0-9_-]+)?(, [^()]*)?\)`)
 
 // Links replaces each public docs path in a text with its URL. Use it
 // for a text from another source, for example a Terraform variable
 // description. In a message of the code, use URL.
 // A path that follows a "/" or a "." (a path in another folder) stays.
+// Links removes a remark that has only the path, with or without a section,
+// of a page that has no URL: the reader cannot open it.
 func Links(text string) string {
+	text = docRemark.ReplaceAllStringFunc(text, func(m string) string {
+		if p := docRemark.FindStringSubmatch(m)[1]; URL(p) == p && !docPath.MatchString(docRemark.FindStringSubmatch(m)[3]) {
+			return ""
+		}
+		return m
+	})
 	var b strings.Builder
 	last := 0
 	for _, m := range docPath.FindAllStringIndex(text, -1) {

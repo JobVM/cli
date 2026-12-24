@@ -67,6 +67,16 @@ func TestForgeContract(t *testing.T) {
 		Registered: fake.HasRunner,
 		// The one-time fetch: the metadata has no token (TM-1).
 		Fetched: true,
+		Fail: func(status int) {
+			fake.Mu.Lock()
+			defer fake.Mu.Unlock()
+			fake.Fail = status
+		},
+		FailDelete: func(status int) {
+			fake.Mu.Lock()
+			defer fake.Mu.Unlock()
+			fake.FailRoute["DELETE /runners/:id"] = status
+		},
 	})
 }
 
@@ -230,11 +240,35 @@ func TestMapTags(t *testing.T) {
 		{[]string{"jobvm/cpu=4", "docker"}, "", gitlab.TagMore},
 		{[]string{"jobvm/cpu=4", "jobvm/cpu=8"}, "", gitlab.TagMore},
 		{[]string{"jobvm/cpu=banana"}, "", gitlab.TagBad},
+		{[]string{"jobvm/\ncpu=4"}, "", gitlab.TagBad},
+		{[]string{"jobvm/cpu=4\t/ram=16"}, "", gitlab.TagBad},
 	} {
 		l, why := gitlab.MapTags(c.tags)
 		got := strings.Join(l, ",")
 		if got != c.want || why != c.why {
 			t.Errorf("MapTags(%q) = %q %q, want %q %q", c.tags, got, why, c.want, c.why)
+		}
+	}
+}
+
+// TestTagError: the text of a wrong tag is the text of a GitHub job, on
+// one safe line.
+func TestTagError(t *testing.T) {
+	for _, c := range []struct {
+		tags []string
+		want string
+	}{
+		{[]string{"jobvm/cpu=4"}, ""},
+		{[]string{"docker"}, ""},
+		{[]string{"jobvm/cpu=4", "docker"}, "exactly one tag"},
+		{[]string{"jobvm/cpus=4"}, `unknown key "cpus"; did you mean "cpu=4"?`},
+		{[]string{"jobvm/\ncpu=4"}, "control character"},
+		{[]string{"jobvm/\x1b[31m=" + strings.Repeat("x", 4000)}, `unknown key "\x1b[31m"`},
+	} {
+		_, why := gitlab.MapTags(c.tags)
+		got := gitlab.TagError(c.tags, why)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) || len(got) > 300 || strings.ContainsAny(got, "\x1b\n") {
+			t.Errorf("TagError(%.60q) = %q, want %q", c.tags, got, c.want)
 		}
 	}
 }

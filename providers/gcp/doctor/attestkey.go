@@ -67,7 +67,9 @@ type condPolicy struct {
 // no key material and no signature. Off (the default) is a PASS, as in
 // gcp.osv-scan: an install does not get a WARN for a feature that it did
 // not turn on.
-func (c *Checker) attestKey(ctx context.Context) provider.Result {
+func (c *Checker) attestKey(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller env unknown")
 	}
@@ -97,7 +99,7 @@ func (c *Checker) attestKey(ctx context.Context) provider.Result {
 	case IsNotFound(err):
 		return fail("create the key or fix runtime_attestation_kms_key", "key version %s not found", key)
 	case IsDenied(err):
-		details = append(details, "cannot read the key version (roles/cloudkms.viewer on the key shows its state and algorithm)")
+		details = append(details, readErrs.Line("cannot read the key version (roles/cloudkms.viewer on the key shows its state and algorithm)"))
 	case err != nil:
 		return apiErr("get key version", err)
 	default:
@@ -114,7 +116,7 @@ func (c *Checker) attestKey(ctx context.Context) provider.Result {
 	var kp condPolicy
 	switch err := c.API.Post(ctx, kmsAPI+cryptoKey+":getIamPolicy", map[string]any{"options": map[string]any{"requestedPolicyVersion": 3}}, &kp); {
 	case IsDenied(err):
-		details = append(details, "cannot read the IAM policy of the key: the roles on the key are not checked")
+		details = append(details, readErrs.Line("cannot read the IAM policy of the key: the roles on the key are not checked"))
 	case err != nil:
 		return apiErr("get key IAM policy", err)
 	default:
@@ -143,7 +145,7 @@ func (c *Checker) attestKey(ctx context.Context) provider.Result {
 		var bp condPolicy
 		switch err := c.API.Get(ctx, storageAPI+"b/"+url.PathEscape(bucket)+"/iam?optionsRequestedPolicyVersion=3", &bp); {
 		case IsDenied(err):
-			details = append(details, "cannot read the IAM policy of gs://"+bucket+": the create-only rule is not checked")
+			details = append(details, readErrs.Line("cannot read the IAM policy of gs://"+bucket+": the create-only rule is not checked"))
 		case err != nil:
 			return apiErr("get bucket IAM policy", err)
 		default:

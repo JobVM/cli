@@ -51,7 +51,24 @@ const (
 	VerdictNoEffect      = "no_effect"
 	VerdictRegressed     = "regressed"
 	VerdictNotEnoughData = "not_enough_data"
+	// VerdictNotMeasured: JobVM gives no verdict (Outcome.Why has the
+	// reason): the rule has no metric yet, or the metric is better but more
+	// jobs failed or the job is much slower.
+	VerdictNotMeasured = "not_measured"
 )
+
+// RunMetric tells if a metric has one value for each run, not for each job.
+func RunMetric(m string) bool { return m == "flaky_pct" || m == "run_vm_s" }
+
+// MeanMetric tells if the outcome check of a metric compares the means and
+// not the medians: the value of most jobs or runs is 0.
+func MeanMetric(m string) bool {
+	switch m {
+	case "flaky_pct", "error_pct", "preempted_pct", "hold_s", "unpinned_actions":
+		return true
+	}
+	return false
+}
 
 var idRE = regexp.MustCompile(`^[fp]-[0-9a-f]{12}$`)
 

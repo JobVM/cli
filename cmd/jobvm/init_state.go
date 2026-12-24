@@ -38,7 +38,7 @@ func (o *initOpts) checkStateBucket() error {
 		return nil
 	}
 	if o.StateProject != "" && !reProject.MatchString(o.StateProject) {
-		return fmt.Errorf("--state-project %q: want a Google Cloud project ID", o.StateProject)
+		return errProjectID("--state-project", o.StateProject)
 	}
 	if !reBucket.MatchString(o.StateBucket) || strings.HasPrefix(o.StateBucket, "goog") || strings.Contains(o.StateBucket, "google") {
 		return fmt.Errorf("--state-bucket %q: want a GCS bucket name: 3 to 63 lower case letters, digits, - and _, a letter or a digit first and last, no \"goog\" prefix", o.StateBucket)

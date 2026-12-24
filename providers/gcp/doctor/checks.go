@@ -364,7 +364,7 @@ func (c *Checker) saController(ctx context.Context) provider.Result {
 			if IsNotFound(err) {
 				continue
 			}
-			r.Details = append(r.Details, "IAM policy of "+target+": "+err.Error())
+			r.Details = append(r.Details, r.ReadErrors.Line("IAM policy of "+target+": "+err.Error()))
 			r.Status = core.Worse(r.Status, provider.Warn)
 			continue
 		}
@@ -497,8 +497,31 @@ func (c *Checker) canEnqueue(ctx context.Context, q string) (can bool, unread st
 	return false, ""
 }
 
+// tasks checks each launch queue (JOBVM_TASKS_QUEUE has one for each
+// shard). The status, the reason and the fix are those of the worst queue.
 func (c *Checker) tasks(ctx context.Context) provider.Result {
-	q := c.F.Queue()
+	qs := c.F.Queues()
+	if len(qs) == 1 {
+		return c.launchQueue(ctx, qs[0])
+	}
+	r := pass("%d launch queues RUNNING, controller can enqueue", len(qs))
+	for _, q := range qs {
+		x := c.launchQueue(ctx, q)
+		if s := core.Worse(r.Status, x.Status); s != r.Status {
+			r.Status, r.Reason, r.Fix = s, x.Reason, x.Fix
+		}
+		for _, d := range x.Details {
+			line := lastPart(q) + ": " + d
+			if slices.Contains(x.ReadErrors, d) {
+				r.ReadErrors.Line(line)
+			}
+			r.Details = append(r.Details, line)
+		}
+	}
+	return r
+}
+
+func (c *Checker) launchQueue(ctx context.Context, q string) provider.Result {
 	var queue struct {
 		State string `json:"state"`
 	}
@@ -526,7 +549,7 @@ func (c *Checker) tasks(ctx context.Context) provider.Result {
 	}
 	tasks, err := ListTasks(ctx, c.API, q)
 	if err != nil {
-		r.Details = append(r.Details, "list tasks: "+err.Error())
+		r.Details = append(r.Details, r.ReadErrors.Line("list tasks: "+err.Error()))
 		return r
 	}
 	now := c.now()
@@ -593,7 +616,7 @@ func (c *Checker) secrets(ctx context.Context) provider.Result {
 			continue
 		case err != nil:
 			r.Status = core.Worse(r.Status, provider.Warn)
-			r.Details = append(r.Details, fmt.Sprintf("%s: %v", k, err))
+			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %v", k, err)))
 			continue
 		case len(out.Versions) == 0:
 			bad++
@@ -907,6 +930,12 @@ type instance struct {
 
 // listInstances returns the instances of a project. filter is a Compute API filter.
 func listInstances(ctx context.Context, api API, project, filter string) ([]instance, error) {
+	return listInstanceFields(ctx, api, project, filter, "")
+}
+
+// listInstanceFields is listInstances with a fields mask of the API; "":
+// all fields. The other fields of the instances are then empty.
+func listInstanceFields(ctx context.Context, api API, project, filter, fields string) ([]instance, error) {
 	var all []instance
 	tok := ""
 	for range 20 {
@@ -919,6 +948,9 @@ func listInstances(ctx context.Context, api API, project, filter string) ([]inst
 		u := computeAPI + "projects/" + project + "/aggregated/instances?maxResults=500&returnPartialSuccess=true"
 		if filter != "" {
 			u += "&filter=" + url.QueryEscape(filter)
+		}
+		if fields != "" {
+			u += "&fields=" + url.QueryEscape(fields)
 		}
 		if tok != "" {
 			u += "&pageToken=" + url.QueryEscape(tok)

@@ -105,7 +105,7 @@ func (g *GitLabChecks) protected(ctx context.Context) provider.Result {
 	if !s.Unprotected {
 		return provider.Result{Status: provider.Pass, Reason: "the controller protects each runner before it uses it (access_level ref_protected): jobs of protected branches and tags only"}
 	}
-	const fix = "set gitlab.unprotected_runners = false, or use gitlab.projects only and set ci_allow_fork_pipelines_to_run_in_parent_project = false and merge_pipelines_enabled = false on each project (docs/gitlab.md)"
+	const fix = "set gitlab.unprotected_runners = false, or use gitlab.projects only and set ci_allow_fork_pipelines_to_run_in_parent_project = false and merge_pipelines_enabled = false on each project"
 	if len(s.Groups) > 0 {
 		return provider.Result{Status: provider.Fail, Fix: fix,
 			Reason: "gitlab.unprotected_runners is true with gitlab.groups: a group runner takes the jobs of each project of the group, also of a fork merge request, so JobVM launches no VM for these jobs"}
@@ -139,7 +139,9 @@ func (g *GitLabChecks) protected(ctx context.Context) provider.Result {
 // tokens is the check gitlab.tokens: each JobVM runner of the install in
 // GitLab has its token secret. The check reads the runner lists with the
 // API token and the secret metadata; it never reads a token secret value.
-func (g *GitLabChecks) tokens(ctx context.Context) provider.Result {
+func (g *GitLabChecks) tokens(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	s := g.setting()
 	if s != nil && s.TokenSecretPrefix == "" {
 		return provider.Result{Status: provider.Warn, Reason: "no token_secret_prefix: the controller keeps the runner tokens in memory only, and a new controller process resets them",
@@ -166,7 +168,7 @@ func (g *GitLabChecks) tokens(ctx context.Context) provider.Result {
 	for _, t := range targets {
 		list, err := c.Runners(ctx, t.Type, t.Path)
 		if err != nil {
-			unknown = append(unknown, t.String()+": cannot list the runners: "+short(err))
+			unknown = append(unknown, readErrs.Line(t.String()+": cannot list the runners: "+short(err)))
 			continue
 		}
 		for _, r := range list {
@@ -178,7 +180,7 @@ func (g *GitLabChecks) tokens(ctx context.Context) provider.Result {
 			ok, err := s.TokenSecretHasValue(ctx, id)
 			switch {
 			case err != nil:
-				unknown = append(unknown, fmt.Sprintf("%s runner %s: cannot read the secret %s: %v", t, r.Description, id, err))
+				unknown = append(unknown, readErrs.Line(fmt.Sprintf("%s runner %s: cannot read the secret %s: %v", t, r.Description, id, err)))
 			case ok:
 				details = append(details, fmt.Sprintf("%s runner %s: secret %s", t, r.Description, id))
 			default:
@@ -313,7 +315,9 @@ func (g *GitLabChecks) hookURLs() []string {
 	return out
 }
 
-func (g *GitLabChecks) webhook(ctx context.Context) provider.Result {
+func (g *GitLabChecks) webhook(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	s := g.setting()
 	if s != nil && !s.WebhookSecret {
 		return provider.Result{Status: provider.Warn, Reason: "no webhook signing token: the repair poll is the only intake (slower starts)",
@@ -372,7 +376,7 @@ func (g *GitLabChecks) webhook(ctx context.Context) provider.Result {
 		details = append(details, x+": webhook found")
 	}
 	for _, x := range unknown {
-		details = append(details, x+": cannot read the webhooks (Maintainer role for a project, Owner for a group)")
+		details = append(details, readErrs.Line(x+": cannot read the webhooks (Maintainer role for a project, Owner for a group)"))
 	}
 	switch {
 	case len(missing) > 0:

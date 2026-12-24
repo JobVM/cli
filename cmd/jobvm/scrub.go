@@ -49,7 +49,7 @@ var metadataAllow = map[string]bool{
 	"jobvm-cache-write-ref": true, "jobvm-cache-default-ref": true, "jobvm-cache-job": true, "jobvm-config-ref": true, "jobvm-scripts-ref": true,
 	"jobvm-build-caches": true, "jobvm-git-cache": true, "jobvm-git-restore-check": true, "jobvm-git-restore-max-mib": true, "jobvm-docker-cache": true, "jobvm-archive-ram": true, "jobvm-archive-ram-min-mib": true,
 	"jobvm-docker-cache-repo": true, "jobvm-docker-cache-gate": true, "jobvm-docker-cache-backend": true, "jobvm-cache-repo-id": true, "jobvm-runner-id": true, "jobvm-registry-mirrors": true, "jobvm-ebpf": true, "jobvm-ebpf-args": true,
-	"jobvm-ebpf-parts": true, "jobvm-ebpf-upload-url": true, "jobvm-ebpf-file-limits": true, "jobvm-launch-at": true,
+	"jobvm-ebpf-parts": true, "jobvm-ebpf-upload-url": true, "jobvm-ebpf-file-limits": true, "jobvm-launch-at": true, "jobvm-swap-at": true,
 	"jobvm-ebpf-security": true, "jobvm-ebpf-summary-url": true,
 	"jobvm-ebpf-profile-export": true, "jobvm-ebpf-profile-endpoint": true,
 	"jobvm-otel": true, "jobvm-otel-endpoint": true, "jobvm-otelcol": true, "jobvm-otelcol-bundle": true,

@@ -50,7 +50,7 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	sub := args[0]
 	fs := flag.NewFlagSet("spend "+sub, flag.ContinueOnError)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "status: print JSON")
 	by := fs.String("by", "", "resume: the operator name in the state (default: $USER)")
 	if err := fs.Parse(args[1:]); err != nil {

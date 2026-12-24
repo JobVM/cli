@@ -22,6 +22,7 @@ import (
 
 	"github.com/jobvm/cli/internal/github"
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/runnerscope"
 	"github.com/jobvm/cli/internal/setup"
 	"github.com/jobvm/cli/provider"
@@ -110,6 +111,7 @@ func (g *GH) do(ctx context.Context, method, token, path string, in any, limit i
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
+	progress.Say(ctx, "asks GitHub")
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -158,7 +160,9 @@ func (g *GitHubChecks) Checks() []provider.Check {
 		{ID: "gh.host", Title: "GitHub host and version", Run: g.hostCheck},
 		{ID: "gh.auth", Title: "Controller GitHub credentials", Run: g.auth},
 		{ID: "gh.checks-permission", Title: `App permission "checks: write"`, Run: g.checksPermission},
+		{ID: "gh.workflow-run-event", Title: "App event workflow_run (run records of the insights data)", Run: g.workflowRunEvent},
 		{ID: "gh.runner-scope", Title: "Runner scope and runner permission of each owner", Run: g.runnerScopes},
+		{ID: "gh.repo-access", Title: "The App is installed on each --repo", Run: g.repoAccess},
 		{ID: "gh.webhook", Title: "Webhook points to the controller", Run: g.webhook},
 		{ID: "gh.deliveries", Title: "Recent webhook deliveries", Run: g.deliveries},
 		{ID: "gh.latency", Title: "Queue-to-start time of recent jobs", Run: g.latency},
@@ -376,7 +380,8 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 	// Each permission that the install needs. A missing permission of
 	// the runners or the jobs is a FAIL; "contents: read" is a WARN (some
 	// features stop). "checks: write" has its own check
-	// (gh.checks-permission).
+	// (gh.checks-permission), and the event workflow_run too
+	// (gh.workflow-run-event).
 	// runner_scope "auto": the scope of each installation account. An
 	// App without installations: the account of the App.
 	var types, autoFor []string
@@ -429,13 +434,6 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 		r.Fix = "add them at " + link + docsurl.Links(", then an owner of each installation accepts them (docs/github-apps.md, \"App permissions\")")
 		r.Details = append(why, r.Details...)
 	}
-	if r.Status == provider.Pass && !slices.Contains(info.Events, "workflow_run") {
-		// The jobs run without it. The run records (run.state) are
-		// missing. GitHub does not add an event to an App that exists.
-		r.Status = provider.Warn
-		r.Reason = "App has no workflow_run event: no run records in the insights data"
-		r.Fix = docsurl.Links("in the App settings, Permissions & events, Subscribe to events: select \"Workflow run\" (docs/github-apps.md)")
-	}
 	if r.Status == provider.Pass && len(optional) > 0 {
 		r.Status = provider.Warn
 		r.Reason = "App has no " + strings.Join(optional, ", ")
@@ -466,6 +464,55 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 		}
 	}
 	return r
+}
+
+// workflowRunEvent tells if the App gets the workflow_run webhook. The
+// App manifest asks for it; GitHub does not add an event to an App that
+// exists. The jobs run without it, but the events run.state and run.paths
+// are missing: a WARN. It is a check of its own, so that a FAIL of
+// gh.auth does not hide it.
+func (g *GitHubChecks) workflowRunEvent(ctx context.Context) provider.Result {
+	skip := func(reason string) provider.Result {
+		return provider.Result{Status: provider.Skip, Reason: reason}
+	}
+	c, err := g.credential(ctx)
+	switch {
+	case err != nil:
+		return skip("cannot read the credential: " + Trunc(err.Error(), 120))
+	case c.AppPending:
+		return skip("the GitHub App setup is not done (gh.auth)")
+	case c.Kind == "none":
+		return skip("no GitHub credential (gh.auth)")
+	case c.Kind != "app":
+		return skip("the credential is a " + c.Kind + ", not a GitHub App")
+	}
+	a, err := g.app(c)
+	if err != nil {
+		return skip("App key: " + err.Error())
+	}
+	jwt, err := a.JWT()
+	if err != nil {
+		return skip("App JWT: " + err.Error())
+	}
+	var info struct {
+		Slug  string `json:"slug"`
+		Owner struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"owner"`
+		Events []string `json:"events"`
+	}
+	if _, err := g.GH.Get(ctx, jwt, "/app", &info); err != nil {
+		return skip("GET /app: " + Trunc(err.Error(), 80))
+	}
+	if slices.Contains(info.Events, "workflow_run") {
+		return provider.Result{Status: provider.Pass, Reason: "App " + info.Slug + " has the event workflow_run"}
+	}
+	return provider.Result{Status: provider.Warn,
+		Reason: "App " + info.Slug + " has no event workflow_run: the insights view run_paths is empty, run_facts has no conclusion and no run times, and the optimizer rule path_filter finds nothing",
+		Fix: `under "Subscribe to events", select "Workflow run" and save: ` + appSettingsLink(g.web(), info.Slug, info.Owner.Login, info.Owner.Type) +
+			docsurl.Links(" (docs/github-apps.md)"),
+		Details: []string{"the jobs run without this event", "the data starts with the next workflow run; GitHub does not send the old runs"}}
 }
 
 // checksPermission tells if the App and each installation have
@@ -646,7 +693,7 @@ func (g *GitHubChecks) webhook(ctx context.Context) provider.Result {
 	for _, t := range targets {
 		var hooks []hook
 		if _, err := g.GH.Get(ctx, g.CLIToken, t+"/hooks?per_page=100", &hooks); err != nil {
-			res.Details = append(res.Details, t+": "+Trunc(err.Error(), 70))
+			res.Details = append(res.Details, res.ReadErrors.Line(t+": "+Trunc(err.Error(), 70)))
 			res.Status = worse(res.Status, provider.Warn)
 			continue
 		}
@@ -1107,13 +1154,14 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 	var vals []time.Duration
 	var details []string
 	queued := 0
+	var unread unreadRepos
 	var ignored ignoredJobs
 	for _, repo := range g.Repos {
 		jobs, err := recentJobsSeen(ctx, g.GH, g.CLIToken, repo, "", n, g.ownJob, func(j Job) {
 			ignored.add(repo, j, g.installEnv(), 0, g.now())
 		})
 		if err != nil {
-			details = append(details, repo+": "+Trunc(err.Error(), 70))
+			unread.add(repo, err)
 			continue
 		}
 		var rv []time.Duration
@@ -1134,6 +1182,9 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 		}
 		vals = append(vals, rv...)
 	}
+	if unread.all(len(g.Repos)) {
+		return unread.result()
+	}
 	if len(vals) == 0 {
 		fix := "run a workflow job with runs-on: " + g.firstLabel() + ", then run the first-job stage again"
 		if ignored.n > 0 {
@@ -1142,7 +1193,9 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 			details = append(details, ignored.lines...)
 			fix = ignored.first.Next + ". Then run the first-job stage again"
 		}
-		return provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details, Fix: fix}
+		r := provider.Result{Status: provider.Warn, Reason: "no started jobvm jobs" + g.envNote() + " found", Details: details, Fix: fix}
+		unread.addTo(&r)
+		return r
 	}
 	p50, p90 := Percentile(vals, 50), Percentile(vals, 90)
 	r := provider.Result{Status: provider.Pass, Details: details,
@@ -1154,6 +1207,7 @@ func (g *GitHubChecks) latency(ctx context.Context) provider.Result {
 		r.Status = provider.Warn
 		r.Fix = "check GCE create time, image boot time and NAT ports"
 	}
+	unread.addTo(&r)
 	return r
 }
 
@@ -1166,6 +1220,7 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 	}
 	r := provider.Result{Status: provider.Pass}
 	total, old := 0, 0
+	var unread unreadRepos
 	var ignored ignoredJobs
 	var ids []int64
 	lines := map[int64]int{} // job ID: its line in r.Details
@@ -1174,7 +1229,7 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 			ignored.add(repo, j, g.installEnv(), stuckAge, g.now())
 		})
 		if err != nil {
-			r.Details = append(r.Details, repo+": "+Trunc(err.Error(), 70))
+			unread.add(repo, err)
 			continue
 		}
 		for _, j := range jobs {
@@ -1190,6 +1245,9 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 			}
 		}
 	}
+	if unread.all(len(g.Repos)) {
+		return unread.result()
+	}
 	r.Reason = fmt.Sprintf("%d jobvm jobs queued, none older than 10m", total)
 	if old > 0 {
 		r.Status = provider.Warn
@@ -1202,6 +1260,7 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 		r.Reason += fmt.Sprintf("; this install ignores %d more waiting jobs, for example: %s. %s", ignored.n, ignored.lines[0], ignored.first.Next)
 		r.Details = append(r.Details, ignored.lines...)
 	}
+	unread.addTo(&r)
 	return r
 }
 
@@ -1216,7 +1275,7 @@ func (g *GitHubChecks) addWhys(ctx context.Context, r *provider.Result, ids []in
 	}
 	whys, err := g.JobWhys(ctx, g.now().Add(-24*time.Hour), ids)
 	if err != nil {
-		r.Details = append(r.Details, "no reason of the jobs: "+Trunc(err.Error(), 120))
+		r.Details = append(r.Details, r.ReadErrors.Line("no reason of the jobs: "+Trunc(err.Error(), 120)))
 		return
 	}
 	first := true

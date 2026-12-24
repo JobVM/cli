@@ -129,7 +129,9 @@ func (d *DefaultPool) Pool() Pool {
 	}
 	return Pool{
 		Size: 0, Mode: "hot", Spot: d.Spot, Timezone: d.Timezone, MaxUSDMonth: d.MaxUSDMonth,
-		Schedule: []Schedule{{Cron: fmt.Sprintf("0 %d * * %s", start, d.days()), Size: d.Size}, {Cron: off, Size: 0}},
+		// The start is the last entry: it wins at 00:00 when the hours are
+		// 0-24 (the off entry of the day before is at the same minute).
+		Schedule: []Schedule{{Cron: off, Size: 0}, {Cron: fmt.Sprintf("0 %d * * %s", start, d.days()), Size: d.Size}},
 	}
 }
 
@@ -169,16 +171,13 @@ func (d *DefaultPool) HoursPerWeek() int {
 	return n * (end - start)
 }
 
-// weeksPerMonth is 365 / 7 / 12.
-const weeksPerMonth = 365.0 / 7 / 12
-
 // CostUSDMonth returns the estimated idle cost of the pool per month:
-// Size VMs x the hours per month x the price of one running VM per hour
-// (the VM and its disk; the spot price for a spot pool). The jobs on the
+// Size VMs x the hours per month (HoursPerMonth) x the price of one running VM per hour
+// (the VM, its disk and its external IP; the spot price for a spot pool). The jobs on the
 // pool VMs pay their own run time, as on a new VM. The estimate does not
 // include the refills after a spot preemption.
 func (d *DefaultPool) CostUSDMonth(vmHour float64) float64 {
-	return float64(d.Size) * float64(d.HoursPerWeek()) * weeksPerMonth * vmHour
+	return float64(d.Size) * d.Pool().HoursPerMonth() * vmHour
 }
 
 // defaultPoolSpec parses the label of the default pool.

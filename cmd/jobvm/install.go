@@ -82,7 +82,8 @@ const installUsage = `jobvm install: install JobVM in a Google Cloud project wit
   jobvm install --project P --owner ORG [--region R] [--dir D] [--yes]
                 [--approve-apply] [--state-bucket B] [--fit-quotas]
                 [--production] [--json]
-                [--name NAME] [--env ENV] [--max-vms N] [--egress MODE]
+                [--name NAME] [--env ENV] [--max-vms N]
+                [--max-vcpus N] [--egress MODE]
 
 A second install in a project, for example a test install beside
 production, needs its own --name, --env and --dir:
@@ -140,6 +141,7 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 	fs.StringVar(&o.Name, "name", "jobvm", "the install name (prefix of all resources)")
 	fs.StringVar(&o.Env, "env", "", envUsage)
 	fs.IntVar(&o.MaxVMs, "max-vms", defaultMaxVMs, strings.TrimPrefix(maxVMsUsage, "gcp: "))
+	fs.IntVar(&o.MaxVCPUs, "max-vcpus", 0, strings.TrimPrefix(maxVCPUsUsage, "gcp: "))
 	fs.StringVar(&o.Egress, "egress", "", strings.TrimPrefix(egressUsage, "gcp: "))
 	fs.BoolVar(&o.Yes, "yes", false, "answer yes to each change, except the apply (for CI and AI agents)")
 	approve := fs.Bool("approve-apply", false, "apply the plan without a question (read the plan of an earlier run first)")
@@ -163,16 +165,23 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 			o.envSet = true
 		case "max-vms":
 			o.maxVMsSet, o.maxVMsFlag = true, o.MaxVMs
+		case "max-vcpus":
+			o.maxVCPUsSet = true
 		}
 	})
-	if o.IaC == "" {
+	// The flags first: a wrong flag is an error also with no tool on PATH.
+	iacGiven := o.IaC != ""
+	if err := o.complete(); err != nil {
+		return 2, err
+	}
+	if !iacGiven {
 		b, err := installIaC()
 		if err != nil {
 			return 2, err
 		}
 		o.IaC = b
 	}
-	if err := o.complete(); err != nil {
+	if err := checkIaCVersion(ctx, o.IaC); err != nil {
 		return 2, err
 	}
 	o.CreateStateBucket = o.StateBucket != ""
@@ -214,7 +223,7 @@ type installer struct {
 	settled          bool // the settings are known: no main.tf, or the flags agree with it
 	stepID, stepName string
 	end              error        // the end of the steps; nil: all steps are done
-	planned          *planSummary // the plan of this run; nil: none, or not readable
+	planned          *planSummary // the plan of this run; nil: none
 	details          []string
 	checks           []core.Report
 }
@@ -321,7 +330,7 @@ func (i *installer) steps(ctx context.Context) error {
 	}
 	api, err := initAPI(ctx, o.Project)
 	if err != nil {
-		return fmt.Errorf("cannot call the Google APIs: %v. Fix: gcloud auth application-default login", err)
+		return fmt.Errorf("cannot call the Google APIs: %w", err)
 	}
 	if err := i.apis(ctx, api); err != nil {
 		return err
@@ -363,7 +372,7 @@ func (i *installer) steps(ctx context.Context) error {
 
 	// 5. init and plan.
 	i.step("plan", o.IaC+" init and plan")
-	changes, err := i.plan(ctx)
+	changes, err := i.plan(ctx, api)
 	if err != nil {
 		return err
 	}
@@ -606,7 +615,7 @@ func (i *installer) tool(ctx context.Context, args ...string) (int, string, erro
 // source in main.tf also needs a new init. "init -input=false" is
 // idempotent: it keeps the installed modules and the providers of the
 // lock file, so a second init is fast.
-func (i *installer) plan(ctx context.Context) (bool, error) {
+func (i *installer) plan(ctx context.Context, api gcpdoctor.API) (bool, error) {
 	o := i.o
 	i.say("running %s init (downloads the module and the providers when they are not there)", o.IaC)
 	code, s, err := i.tool(ctx, "init", "-input=false", "-no-color")
@@ -647,17 +656,24 @@ func (i *installer) plan(ctx context.Context) (bool, error) {
 		i.lastSum = strings.TrimSpace(string(b))
 	}
 	if code != 0 || perr != nil {
-		i.say("plan: changes (cannot read the summary)")
-		_ = os.Remove(sumPath)
+		err = refuse("for the user: run jobvm version and "+o.IaC+" version, and use the newest patch release of each. To go on without jobvm install, "+o.byHand(),
+			"jobvm install cannot read the plan, so it cannot check that the plan changes no other install. To go on without this check, %s", o.byHand())
 	} else {
-		i.planSum, i.planned = p.Sum(), &p
-		if err := os.WriteFile(sumPath, []byte(i.planSum+"\n"), 0o600); err != nil {
-			return false, err
-		}
-		i.say("%s", p.String())
-		for _, g := range p.Gone {
-			i.say("  CAUTION: %s", g)
-		}
+		err = o.checkPlanOwner(ctx, api, p)
+	}
+	if err != nil {
+		// No later command must apply this plan.
+		_ = os.Remove(sumPath)
+		_ = os.Remove(filepath.Join(o.Dir, "tfplan"))
+		return false, err
+	}
+	i.planSum, i.planned = p.Sum(), &p
+	if err := os.WriteFile(sumPath, []byte(i.planSum+"\n"), 0o600); err != nil {
+		return false, err
+	}
+	i.say("%s", p.String())
+	for _, g := range slices.Concat(p.Gone, p.Other, p.Notes) {
+		i.say("  CAUTION: %s", g)
 	}
 	i.say("the full plan: %s", i.showPlanCmd())
 	return true, nil
@@ -672,7 +688,7 @@ func (i *installer) showPlanCmd() string {
 type planSummary struct {
 	Add, Change, Destroy, Replace int
 	Gone                          []string // the resources that the plan deletes or replaces
-	Other                         []string // the resources with an action that is in no count (forget); only for --json
+	Other                         []string // the resources with an action that is in no count (forget)
 	Lines                         []string // "ACTIONS ADDRESS" of each change, sorted
 	// Values has one line for each change, in the order of Lines:
 	// "ACTIONS ADDRESS JSON". JSON holds before, after, after_unknown and
@@ -680,6 +696,10 @@ type planSummary struct {
 	// "sensitive:SHA256" of its JSON. Values stays in memory; only the
 	// Sum goes into a file.
 	Values []string
+	// Changes are the changes with their values, for checkPlanOwner. They
+	// stay in memory: they can hold secret values.
+	Changes []tfChange
+	Notes   []string // the other cautions: a changed env
 }
 
 // Sum is the fingerprint of the changes and their values (F-04 of
@@ -754,8 +774,9 @@ func parsePlan(b []byte) (planSummary, error) {
 	}
 	var doc struct {
 		Changes []struct {
-			Address string `json:"address"`
-			Change  change `json:"change"`
+			Address      string `json:"address"`
+			ActionReason string `json:"action_reason"`
+			Change       change `json:"change"`
 		} `json:"resource_changes"`
 	}
 	var p planSummary
@@ -778,6 +799,11 @@ func parsePlan(b []byte) (planSummary, error) {
 			})
 			if err != nil {
 				return p, err
+			}
+			ch := newTFChange(c.Address, c.ActionReason, c.Change.Actions, c.Change.Before, c.Change.After)
+			p.Changes = append(p.Changes, ch)
+			if e := ch.envChange(); e != "" {
+				p.Notes = append(p.Notes, e)
 			}
 			lines = append(lines, line{a + " " + c.Address, a + " " + c.Address + " " + string(vals)})
 		}

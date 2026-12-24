@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/progress"
 	"io"
 	"net/http"
 	"net/url"
@@ -183,6 +184,13 @@ func (g *GCSState) base() string {
 	return "https://storage.googleapis.com"
 }
 
+// stateMaxBytes is the size limit of one state value, as in
+// providers/gcp.
+const stateMaxBytes = 1 << 20
+
+// do sends req and reads the answer. When the connection ends before the
+// end of the answer, it returns the response, the part that it read and
+// the error: the caller must not use the part as a value.
 func (g *GCSState) do(req *http.Request) (*http.Response, []byte, error) {
 	if g.API.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.API.Token)
@@ -190,13 +198,14 @@ func (g *GCSState) do(req *http.Request) (*http.Response, []byte, error) {
 			req.Header.Set("X-Goog-User-Project", g.API.QuotaProject)
 		}
 	}
+	progress.Say(req.Context(), doing(req.URL.Host))
 	resp, err := g.API.Client.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp, b, nil
+	b, err := io.ReadAll(io.LimitReader(resp.Body, stateMaxBytes+1))
+	return resp, b, err
 }
 
 // Get implements provider.StateStore.
@@ -209,18 +218,27 @@ func (g *GCSState) Get(ctx context.Context, key string) ([]byte, string, error) 
 	}
 	resp, b, err := g.do(req)
 	switch {
-	case err != nil:
+	case resp == nil:
 		return nil, "", err
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, "", nil
 	case resp.StatusCode/100 != 2:
 		return nil, "", fmt.Errorf("read gs://%s/%s: HTTP %d: %s", g.Bucket, obj, resp.StatusCode, firstLine(string(b)))
+	case err != nil:
+		return nil, "", fmt.Errorf("read gs://%s/%s: %w", g.Bucket, obj, err)
+	case len(b) > stateMaxBytes:
+		return nil, "", fmt.Errorf("read gs://%s/%s: more than %d bytes", g.Bucket, obj, stateMaxBytes)
 	}
 	gen := resp.Header.Get("X-Goog-Generation")
 	if gen == "" {
 		return nil, "", fmt.Errorf("read gs://%s/%s: no generation", g.Bucket, obj)
 	}
 	return b, gen, nil
+}
+
+// ListKeys implements provider.StateLister.
+func (g *GCSState) ListKeys(ctx context.Context, prefix string) ([]string, error) {
+	return listStateKeys(ctx, g.API, g.base()+"/storage/v1/", g.Bucket, g.Prefix, prefix)
 }
 
 // Put implements provider.StateStore.
@@ -237,9 +255,11 @@ func (g *GCSState) Put(ctx context.Context, key string, value []byte, version st
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// The status tells the result of a write. With 2xx the bucket has the
+	// new value, also when the text of the answer is cut.
 	resp, b, err := g.do(req)
 	switch {
-	case err != nil:
+	case resp == nil:
 		return err
 	case resp.StatusCode == http.StatusPreconditionFailed:
 		return fmt.Errorf("state %s: %w", key, provider.ErrStateConflict)

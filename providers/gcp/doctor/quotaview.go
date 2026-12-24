@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jobvm/cli/internal/docsurl"
 	"log/slog"
 	"math"
 	"net/url"
@@ -22,6 +21,7 @@ import (
 	"strings"
 	"sync"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/internal/quotaforecast"
 	"github.com/jobvm/cli/internal/quotawire"
@@ -104,8 +104,9 @@ func RequestNeeds(r provider.VMRequest, externalIP bool) []quotawire.Need {
 		}
 		out[i].Amount += float64(sd.SizeGB)
 	}
-	if disk == "hyperdisk-balanced" && r.DiskIOPS > 0 {
-		// disk=fast: the provisioned values count on the zone quotas. A
+	if disk == "hyperdisk-balanced" && machine.AboveBaseline(r.DiskIOPS, r.DiskMBps) {
+		// disk=fast or disk_default_iops: the provisioned values count on
+		// the zone quotas. The baseline does not count (AboveBaseline). A
 		// disk with the default performance also counts on them; the
 		// need leaves that out (not measured), the usage has it.
 		out = append(out, quotawire.Need{Metric: hdbIOPSMetric, Amount: float64(r.DiskIOPS), Zonal: true})
@@ -331,6 +332,8 @@ var errTooManyPages = fmt.Errorf("the list has more than %d pages; the usage is 
 // hyperdiskUsage sums the Hyperdisk Balanced disks of the project: the
 // size per region (REGION/HDB_TOTAL_GB), and the provisioned IOPS and
 // throughput per zone (ZONE/HDB_TOTAL_IOPS, ZONE/HDB_TOTAL_THROUGHPUT).
+// A disk at or below the baseline counts only its size, as in the need of
+// a launch (AboveBaseline).
 // The quotas count all such disks of the project, so the sum has all
 // zonal Hyperdisk Balanced disks of the project, not only the disks of
 // the install. It also has the disks with the default performance, the
@@ -379,8 +382,10 @@ func (s *RegionalSource) hyperdiskUsage(ctx context.Context) (map[string]float64
 					continue
 				}
 				used[regionOf(zone)+"/"+hdbGBMetric] += val(d.SizeGB)
-				used[zone+"/"+hdbIOPSMetric] += val(d.IOPS)
-				used[zone+"/"+hdbMBpsMetric] += val(d.Throughput)
+				if machine.AboveBaseline(int(val(d.IOPS)), int(val(d.Throughput))) {
+					used[zone+"/"+hdbIOPSMetric] += val(d.IOPS)
+					used[zone+"/"+hdbMBpsMetric] += val(d.Throughput)
+				}
 			}
 		}
 		if resp.NextPageToken == "" {
@@ -498,36 +503,46 @@ func BurstRequest(h quotawire.Hint) QuotaRequest {
 }
 
 // burstHints adds the burst hints of the quota view of the controller to
-// the result of gcp.quota-headroom: a WARN with the hint and the quota
-// request for each quota that skipped launch options in the last 24 h.
-func (c *Checker) burstHints(ctx context.Context, st apiState, r *provider.Result) {
+// the result of gcp.quota-headroom: a WARN with the hint for each quota
+// that skipped launch options in the last 24 h. It returns the hints and
+// the stored view.
+func (c *Checker) burstHints(ctx context.Context, st apiState, r *provider.Result) ([]quotawire.Hint, quotawire.Snapshot) {
 	raw, _, err := st.Get(ctx, quotawire.StateKey(c.F.Get("JOBVM_ENV", "production")))
+	if err != nil {
+		r.Details = append(r.Details, r.ReadErrors.Line("cannot read the quota view of the launcher: "+core.Trunc(err.Error(), 100)))
+	}
 	if err != nil || len(raw) == 0 {
-		return
+		return nil, quotawire.Snapshot{}
 	}
 	var s quotawire.Snapshot
-	if json.Unmarshal(raw, &s) != nil {
-		return
+	if err := json.Unmarshal(raw, &s); err != nil {
+		r.Details = append(r.Details, r.ReadErrors.Line("bad quota view state of the launcher: "+core.Trunc(err.Error(), 100)))
+		return nil, quotawire.Snapshot{}
 	}
 	hs := quotawire.Hints(s, c.now())
 	if len(hs) == 0 {
-		return
+		return nil, s
 	}
-	var texts []string
+	var texts, names []string
 	for _, h := range hs {
 		texts = append(texts, h.Text())
-		r.Details = append(r.Details, "burst: "+h.Text(), "  "+BurstRequest(h).Command(c.F.Project, ""))
+		names = append(names, h.Name()+" "+h.Region)
+		r.Details = append(r.Details, "burst: "+h.Text())
 	}
 	if r.Status != provider.Fail {
 		r.Status = provider.Warn
 	}
 	msg := strings.Join(texts, "; ")
+	// The hints start with the quota that skipped the most launch options.
+	brief := "quotas limit bursts (24 h): " + firstNames(names)
+	if old := cmp.Or(r.Brief, r.Reason); old != "" {
+		brief += "; " + old
+	}
+	r.Brief = brief
 	if r.Reason == "" {
 		r.Reason = msg
 	} else {
 		r.Reason = msg + "; " + r.Reason
 	}
-	if r.Fix == "" {
-		r.Fix = fmt.Sprintf(docsurl.Links("ask for more quota: jobvm quota request --project %s --region %s (or run the gcloud command); docs/capacity-advice.md"), c.F.Project, c.F.Region)
-	}
+	return hs, s
 }

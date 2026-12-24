@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/progress"
 	"io"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ func usageCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs.SetOutput(out)
 	fs.Usage = func() { fmt.Fprint(out, usageUsage); fs.PrintDefaults() }
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	months := fs.Int("months", 13, "the number of months, the current month included")
 	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
@@ -73,6 +74,7 @@ func usageCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	ctx, _ = progress.Begin(ctx, "reads the job counts", 0)
 	r, err := jobusage.BuildReport(ctx, st, env, limit, *months, time.Now())
 	if err != nil {
 		return 1, err
@@ -93,6 +95,9 @@ func writeUsage(out io.Writer, r jobusage.Report) {
 		fmt.Fprintln(out, "The limit is reached. Jobs still run: the limit only warns.")
 	case jobusage.LevelWarning:
 		fmt.Fprintln(out, "80% of the limit is reached. Jobs still run: the limit only warns.")
+	}
+	if t := r.NotFoundText(); t != "" {
+		fmt.Fprintf(out, "%s. Run the command again.\n", t)
 	}
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)

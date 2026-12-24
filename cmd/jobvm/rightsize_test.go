@@ -15,7 +15,7 @@ import (
 )
 
 func TestRightsizeCmd(t *testing.T) {
-	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	at := time.Now().Add(-13*24*time.Hour - 12*time.Hour)
 	old, oldP := eventSource, rightsizePrices
 	t.Cleanup(func() { eventSource, rightsizePrices = old, oldP })
 	rightsizePrices = func(region, mt string) (float64, float64) {
@@ -29,7 +29,7 @@ func TestRightsizeCmd(t *testing.T) {
 		}
 		return 0, 0
 	}
-	eventSource = func(_ context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
 		if event != "job.usage" {
 			t.Errorf("event %q", event)
 		}

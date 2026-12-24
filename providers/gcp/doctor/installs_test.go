@@ -283,3 +283,55 @@ func TestRegionClosed(t *testing.T) {
 		}
 	}
 }
+
+// otherRegion is a preflight with the install eu in europe-west4: the
+// project has its service account, and the planned region has no service.
+func otherRegion(services any) *fakeAPI {
+	f := preflightFake()
+	f.set("GET", servicesURL, map[string]any{"services": []any{}})
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{}})
+	f.set("GET", iamAPI+"projects/p1/serviceAccounts?pageSize=100", map[string]any{"accounts": []any{
+		map[string]any{"email": "eu-controller@p1.iam.gserviceaccount.com", "displayName": "JobVM controller"},
+		map[string]any{"email": "web-controller@p1.iam.gserviceaccount.com", "displayName": "web"},
+	}})
+	f.set("GET", runLocationsAPI+"projects/p1/locations", map[string]any{"locations": []any{
+		map[string]any{"locationId": "us-central1"}, map[string]any{"locationId": "europe-west4"}}})
+	f.set("GET", runAPI+"projects/p1/locations/europe-west4/services", services)
+	for _, r := range []string{"us-central1", "europe-west4"} {
+		f.set("GET", runAPI+"projects/p1/locations/"+r+"/jobs", map[string]any{})
+	}
+	return f
+}
+
+// An install in another region with the same env takes the same jobs, so
+// the env of each region counts.
+func TestPreflightInstallsOtherRegion(t *testing.T) {
+	eu := map[string]any{"services": []any{svc("eu-controller", map[string]any{"jobvm": "controller", "jobvm-install": "eu"}, "")}}
+	r := preflightCheck(t, otherRegion(eu), "ci", "", "pre.gcp.installs")
+	want(t, r, provider.Fail, "install eu has the same env \"production\"")
+	if !strings.Contains(strings.Join(r.Details, " "), "eu-controller in europe-west4") {
+		t.Errorf("details %v", r.Details)
+	}
+	noSecret(t, r)
+	want(t, preflightCheck(t, otherRegion(eu), "ci", "test", "pre.gcp.installs"), provider.Warn, "share the quotas")
+	want(t, preflightCheck(t, otherRegion(eu), "eu-2", "test", "pre.gcp.installs"), provider.Warn, "common start")
+	// The install itself is not another install.
+	want(t, preflightCheck(t, otherRegion(eu), "eu", "", "pre.gcp.installs"), provider.Pass, "no other JobVM install")
+
+	// The controller is not readable: the env is not known.
+	for _, services := range []any{map[string]any{"services": []any{}}, &HTTPError{Code: 403, Msg: "denied"}} {
+		r = preflightCheck(t, otherRegion(services), "ci", "test", "pre.gcp.installs")
+		want(t, r, provider.Warn, "the env of install eu is not known")
+	}
+}
+
+// The service accounts come in pages: an install on page 2 counts.
+func TestPreflightInstallsAccountPages(t *testing.T) {
+	eu := map[string]any{"services": []any{svc("eu-controller", map[string]any{"jobvm": "controller", "jobvm-install": "eu"}, "")}}
+	f := otherRegion(eu)
+	list := iamAPI + "projects/p1/serviceAccounts?pageSize=100"
+	page2 := f.resp["GET "+list]
+	f.set("GET", list, map[string]any{"accounts": []any{}, "nextPageToken": "a+b"})
+	f.set("GET", list+"&pageToken=a%2Bb", page2)
+	want(t, preflightCheck(t, f, "ci", "", "pre.gcp.installs"), provider.Fail, "install eu has the same env")
+}

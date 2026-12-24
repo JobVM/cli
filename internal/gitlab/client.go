@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package gitlab is the GitLab forge adapter (provider.Forge) and a small
-// REST client for the GitLab API v4. It is a preview: phase 1 of
-// the design notes. The controller reads jobs and
-// records decision events. It does not launch a VM for a GitLab job yet.
+// REST client for the GitLab API v4. It is a preview: no part of it ran
+// against a real GitLab. The controller launches a VM for a GitLab job
+// only with the setting gitlab.launch (docs/gitlab.md).
 //
 // The client never puts the API token into an error text or a log line.
 package gitlab
@@ -65,6 +65,8 @@ type APIError struct {
 	Path    string // the path without the query
 	Status  int
 	Message string
+	// RetryAfter is the header Retry-After of the answer (429). 0: none.
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -81,6 +83,46 @@ func IsNotFound(err error) bool {
 func IsForbidden(err error) bool {
 	var e *APIError
 	return errors.As(err, &e) && e.Status == http.StatusForbidden
+}
+
+// IsRateLimited tells if err is a 429 answer of the GitLab API.
+func IsRateLimited(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) && e.Status == http.StatusTooManyRequests
+}
+
+// retryAfter reads the header Retry-After: a number of seconds
+// (https://docs.gitlab.com/user/gitlab_com/rate_limits/).
+func retryAfter(h http.Header) time.Duration {
+	n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After")))
+	if err != nil || n < 0 || n > int((24*time.Hour).Seconds()) {
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
+// nextPage returns the page after this one, or "". It reads the header
+// X-Next-Page, else the link rel="next" of the header Link. GitLab tells
+// clients to use the Link header, and gitlab.com can leave out some of the
+// other headers (https://docs.gitlab.com/api/rest/, "Pagination"). A next
+// link without a page number (a keyset link) is an error: the end of the
+// list would be a wrong answer.
+func nextPage(h http.Header) (string, error) {
+	if p := h.Get("X-Next-Page"); p != "" {
+		return p, nil
+	}
+	for _, l := range strings.Split(strings.Join(h.Values("Link"), ","), ",") {
+		target, params, ok := strings.Cut(l, ">")
+		_, raw, open := strings.Cut(target, "<")
+		if !ok || !open || !strings.Contains(params, `rel="next"`) {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u.Query().Get("page") != "" {
+			return u.Query().Get("page"), nil
+		}
+		return "", errors.New("gitlab: the next link of a list has no page number")
+	}
+	return "", nil
 }
 
 // Web returns the web URL without a trailing slash.
@@ -137,9 +179,13 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		return nil, fmt.Errorf("gitlab: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if resp.StatusCode/100 != 2 {
-		return resp.Header, &APIError{Method: method, Path: path, Status: resp.StatusCode, Message: apiMessage(data)}
+		return resp.Header, &APIError{Method: method, Path: path, Status: resp.StatusCode, Message: apiMessage(data), RetryAfter: retryAfter(resp.Header)}
+	}
+	if readErr != nil && out != nil {
+		// A cut answer: a raw file must not look complete.
+		return resp.Header, fmt.Errorf("gitlab: %s %s: read the answer: %w", method, path, readErr)
 	}
 	if raw, ok := out.(*[]byte); ok {
 		*raw = data
@@ -281,7 +327,8 @@ func (c *Client) Job(ctx context.Context, project string, jobID int64) (*Job, er
 
 // PendingJobs lists the pending jobs of a project (GET
 // /projects/:id/jobs?scope[]=pending), at most maxPages pages of 100
-// jobs. more is true when GitLab has more pages.
+// jobs. more is true when GitLab has more pages. With an error, the jobs
+// of the pages before the error are in the list.
 func (c *Client) PendingJobs(ctx context.Context, project string, maxPages int) (jobs []Job, more bool, err error) {
 	if maxPages < 1 {
 		maxPages = 1
@@ -295,7 +342,9 @@ func (c *Client) PendingJobs(ctx context.Context, project string, maxPages int) 
 			return jobs, false, err
 		}
 		jobs = append(jobs, list...)
-		page = h.Get("X-Next-Page")
+		if page, err = nextPage(h); err != nil {
+			return jobs, false, err
+		}
 		if page == "" {
 			return jobs, false, nil
 		}
@@ -345,7 +394,10 @@ func (c *Client) GroupProjects(ctx context.Context, group string, max int) (list
 			return list, false, err
 		}
 		list = append(list, ps...)
-		if page = h.Get("X-Next-Page"); page == "" {
+		if page, err = nextPage(h); err != nil {
+			return list, false, err
+		}
+		if page == "" {
 			break
 		}
 	}
@@ -640,11 +692,16 @@ func (c *Client) listRunners(ctx context.Context, t RunnerType, ref string) ([]R
 			return out, err
 		}
 		out = append(out, list...)
-		if page = h.Get("X-Next-Page"); page == "" {
-			break
+		if page, err = nextPage(h); err != nil {
+			return out, err
+		}
+		if page == "" {
+			return out, nil
 		}
 	}
-	return out, nil
+	// Not a short list: the caller makes a second runner for a name that
+	// is not in the list.
+	return nil, fmt.Errorf("gitlab: the runner list of %s has more than %d pages", ref, maxRunnerPages)
 }
 
 // DeleteRunner deletes a runner by ID (DELETE /runners/:id). A missing
@@ -717,7 +774,10 @@ func (c *Client) OwnRunners(ctx context.Context, t RunnerType) (out []RunnerInfo
 			return out, false, err
 		}
 		out = append(out, list...)
-		if page = h.Get("X-Next-Page"); page == "" {
+		if page, err = nextPage(h); err != nil {
+			return out, false, err
+		}
+		if page == "" {
 			return out, false, nil
 		}
 	}

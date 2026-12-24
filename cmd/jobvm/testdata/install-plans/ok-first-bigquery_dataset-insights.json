@@ -1,0 +1,9 @@
+{"resource_changes":[
+ {"address": "module.jobvm.google_bigquery_dataset.insights[0]", "change": {"actions": ["delete", "create"], "before": {"project": "jobvm-fake-project", "location": "us-central1", "dataset_id": "jobvm_insights"}, "after": {"project": "jobvm-fake-project", "location": "us-central1", "dataset_id": "jobvm_insights"}}, "action_reason": "replace_because_tainted"},
+ {"address": "module.jobvm.google_cloud_run_v2_service.run[\"controller\"]", "change": {"actions": ["create"], "before": null, "after": {"project": "jobvm-fake-project", "name": "jobvm-controller", "location": "us-central1"}}},
+ {"address": "module.jobvm.google_compute_region_instance_template.runner[\"arm64\"]", "change": {"actions": ["create", "delete"], "before": {"project": "jobvm-fake-project", "name": "pzFrpjhcet"}, "after": {"project": "jobvm-fake-project"}}, "action_reason": "replace_because_cannot_update"},
+ {"address": "module.jobvm.google_compute_region_instance_template.runner[\"x64\"]", "change": {"actions": ["create", "delete"], "before": {"project": "jobvm-fake-project", "name": "pzFrpjhcet"}, "after": {"project": "jobvm-fake-project"}}, "action_reason": "replace_because_cannot_update"},
+ {"address": "module.jobvm.google_secret_manager_secret_version.github_app_empty[0]", "change": {"actions": ["delete", "create"], "before": {"project": "MamA6Lw5k3oIx", "name": "jNB8uSggtBhbj1"}, "after": {}}, "action_reason": "replace_because_cannot_update"},
+ {"address": "module.jobvm.google_secret_manager_secret_version.setup_token[0]", "change": {"actions": ["delete", "create"], "before": {"project": "MamA6Lw5k3oIx", "name": "jNB8uSggtBhbj1"}, "after": {}}, "action_reason": "replace_because_cannot_update"},
+ {"address": "module.jobvm.google_secret_manager_secret_version.webhook", "change": {"actions": ["delete", "create"], "before": {"project": "MamA6Lw5k3oIx", "name": "jNB8uSggtBhbj1"}, "after": {}}, "action_reason": "replace_because_cannot_update"}
+]}

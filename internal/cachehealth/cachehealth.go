@@ -23,21 +23,22 @@ package cachehealth
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/jobend"
+	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/plural"
 	"github.com/jobvm/cli/internal/quantile"
+	"github.com/jobvm/cli/internal/span30"
 )
 
 // The rules. They are constants so that the CLI and the console give the
 // same report.
 const (
-	// MinJobs is the number of hit jobs and of miss jobs of one workflow
-	// job that the miss cost needs.
-	MinJobs = 2
 	// MinSaves is the number of saves that the save findings need.
 	MinSaves = 3
 	// ChurnRatio: a family with this share of new keys per save (or more)
@@ -47,6 +48,8 @@ const (
 	// MinDuplicateKeys is the number of keys with the same size and
 	// version that make a duplicate finding.
 	MinDuplicateKeys = 3
+	// MaxListedKeys is the most keys that a finding lists.
+	MaxListedKeys = 50
 	// MinSlowHits is the number of hits that the slow restore finding
 	// needs.
 	MinSlowHits = 3
@@ -176,9 +179,12 @@ type Group struct {
 	RestoreP50MS int64 `json:"restore_p50_ms"`
 	UploadP50MS  int64 `json:"upload_p50_ms"`
 	// MissCostMS: how much longer a job with a miss takes than a job with
-	// an exact hit (p50, same workflow job). 0 with MissCostKnown false:
-	// too few jobs.
+	// an exact hit at the same time (Compare, same workflow job). 0 with
+	// MissCostKnown false: too few jobs. MissCostMaxMS is the upper limit
+	// (Comparison.MaxMS), and MissCostJobs the compared misses.
 	MissCostMS    int64 `json:"miss_cost_ms"`
+	MissCostMaxMS int64 `json:"miss_cost_max_ms,omitempty"`
+	MissCostJobs  int   `json:"miss_cost_jobs,omitempty"`
 	MissCostKnown bool  `json:"miss_cost_known"`
 	// MissesNoRestoreKeys: misses of lookups without restore keys.
 	MissesNoRestoreKeys int `json:"misses_no_restore_keys"`
@@ -186,6 +192,26 @@ type Group struct {
 	SavesUnchanged int `json:"saves_unchanged"`
 	// RefusedSaves: saves that the write ref of the VM refused.
 	RefusedSaves int `json:"refused_saves"`
+	// Days are the UTC days with a lookup, the oldest first. Their sums are
+	// the counts of the group.
+	Days []DayCount `json:"-"`
+}
+
+// DayCount has the lookups of one UTC day.
+type DayCount struct {
+	Day                            string // 2026-12-23
+	Lookups, Hits, Partial, Misses int
+}
+
+// day is the count of the day of t. AnalyzeOps calls it in time order.
+func (g *Group) day(t time.Time) *DayCount {
+	d := t.UTC().Format(time.DateOnly)
+	if n := len(g.Days); n == 0 || g.Days[n-1].Day != d {
+		g.Days = append(g.Days, DayCount{Day: d})
+	}
+	c := &g.Days[len(g.Days)-1]
+	c.Lookups++
+	return c
 }
 
 // Finding is one problem with a fix.
@@ -197,7 +223,23 @@ type Finding struct {
 	Fix    string `json:"fix"`
 	// MinutesSaved is the expected job time saved in the period.
 	MinutesSaved float64 `json:"minutes_saved"`
-	Basis        string  `json:"basis"`
+	// Minutes30d is MinutesSaved for 30 days (internal/span30).
+	Minutes30d float64 `json:"minutes_30d"`
+	Basis      string  `json:"basis"`
+	// DataDays are the days of data that Minutes30d comes from
+	// (Span.Days).
+	DataDays float64     `json:"data_days,omitempty"`
+	FewRuns  bool        `json:"few_runs,omitempty"` // DataDays are of the install (Span.Few)
+	Span     span30.Span `json:"-"`
+	// Keys (duplicate_content) are the keys with the same content, at most
+	// MaxListedKeys. KeyCount is the count of all of them.
+	Keys     []string `json:"keys,omitempty"`
+	KeyCount int      `json:"key_count,omitempty"`
+	// PartlyKnown: Basis is no_data, but a part of the minutes is known,
+	// so the saving is at least this value.
+	PartlyKnown bool `json:"partly_known,omitempty"`
+	// NoGain (slow_restore): the jobs with a hit were not faster.
+	NoGain bool `json:"no_gain,omitempty"`
 }
 
 // Report is the cache report of one period.
@@ -210,7 +252,25 @@ type Report struct {
 	// MinutesSaved: for each group the largest finding (the findings of
 	// one group overlap), plus the duplicate findings.
 	MinutesSaved float64 `json:"minutes_saved"`
+	// Minutes30d is the same sum of Finding.Minutes30d. DataDays are the
+	// days of data of the findings with a saving, or of all families when
+	// there is no saving. When they are different, it is the largest, and
+	// DataDaysMin is the smallest. Note is a sentence for less than a week
+	// of data.
+	Minutes30d  float64 `json:"minutes_30d"`
+	DataDays    float64 `json:"data_days"`
+	DataDaysMin float64 `json:"data_days_min,omitempty"`
+	Note        string  `json:"data_note,omitempty"`
+	// FewRuns is the count of these values with less than 10 cache events.
+	FewRuns int          `json:"few_runs,omitempty"`
+	Days    span30.Range `json:"-"`
+	// PartlyKnown: a finding has a saving that is only partly known. The
+	// total is then not always the least value: see AtLeast.
+	PartlyKnown bool `json:"partly_known,omitempty"`
 }
+
+// DaysText is the source of the total: "from 5 days of data".
+func (r Report) DaysText() string { return r.Days.Text() }
 
 type jobKey struct{ repo, workflow, job string }
 
@@ -237,6 +297,55 @@ func (o Op) unit() string {
 
 func p50(v []int64) int64 { return quantile.Of(v, 0.5) }
 
+// NoSaving tells that the times are known and the saving is 0, for example
+// because the jobs with a miss were not slower.
+func (f Finding) NoSaving() bool { return f.Basis != BasisNoData && f.Minutes30d == 0 }
+
+// NoSaving tells that a finding has a measured saving and the total is 0.
+func (r Report) NoSaving() bool {
+	return r.Minutes30d == 0 && slices.ContainsFunc(r.Findings, Finding.NoSaving)
+}
+
+// SomeNotMeasured tells that a finding has no known saving.
+func (r Report) SomeNotMeasured() bool {
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Basis == BasisNoData && !f.PartlyKnown })
+}
+
+// MinutesText is a number of minutes with one decimal. A small value is not
+// "0.0".
+func MinutesText(m float64) string {
+	if m > 0 && m < 0.05 {
+		return "under 0.1"
+	}
+	return fmt.Sprintf("%.1f", m)
+}
+
+// AtLeast tells that the total is the least saving: a finding is only partly
+// known, and no "at most" value is in the report.
+func (r Report) AtLeast() bool {
+	return r.PartlyKnown && !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Basis == BasisUpperBound && f.Minutes30d > 0 })
+}
+
+// NotMeasured tells that no finding has a known saving, so the total is
+// not 0 but not known. false: no finding.
+func (r Report) NotMeasured() bool {
+	return len(r.Findings) > 0 && !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Basis != BasisNoData || f.PartlyKnown })
+}
+
+// size is a readable size: "210 MB".
+func size(b int64) string {
+	// The limits are of the rounded value: 999,999,999 bytes are 1 GB.
+	switch {
+	case b >= 999_500_000:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(b)/1e9), ".0") + " GB"
+	case b >= 999_500:
+		return fmt.Sprintf("%.0f MB", float64(b)/1e6)
+	case b >= 1000:
+		return fmt.Sprintf("%.0f kB", float64(b)/1e3)
+	}
+	return plural.N(int(b), "byte", "bytes")
+}
+
 func sec(ms int64) string { return fmt.Sprintf("%.0f s", float64(ms)/1000) }
 
 func gib(b int64) string {
@@ -252,7 +361,18 @@ type VMJob struct {
 	VM, Repo, Workflow, JobName string
 	JobID                       string // "" when the record has none
 	MS                          int64
+	Ended                       time.Time
+	// Failed: the job did not succeed. Its job time does not count in the
+	// miss cost.
+	Failed bool
 }
+
+// detailConclusion is the details key of job.timeline with the conclusion.
+const detailConclusion = "conclusion"
+
+// JobDetails are the details of job.timeline that VMJobOf uses. A reader
+// of the events needs no others.
+var JobDetails = []string{jobend.DetailPhases, detailConclusion}
 
 // VMJobOf reads a VMJob from a job.timeline record. ok is false for
 // another event, a record without a VM, or a job time of 0.
@@ -264,12 +384,15 @@ func VMJobOf(r events.Record) (VMJob, bool) {
 	if !ok || ms <= 0 {
 		return VMJob{}, false
 	}
-	return VMJob{VM: r.VM, JobID: r.JobID, Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, MS: ms}, true
+	c, _ := r.Details[detailConclusion].(string)
+	return VMJob{VM: r.VM, JobID: r.JobID, Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, MS: ms,
+		Ended: r.Time, Failed: c != "" && c != "success"}, true
 }
 
 // Analyze makes the report from cache.op and job.timeline records.
-// Other records are ignored.
-func Analyze(rs []events.Record, period time.Duration) Report {
+// Other records are ignored. w is the window of the read of cache.op.
+// Each key family has its own days of data: from its first cache.op.
+func Analyze(rs []events.Record, w span30.Window) Report {
 	var ops []Op
 	var jobs []VMJob
 	for _, r := range rs {
@@ -279,7 +402,7 @@ func Analyze(rs []events.Record, period time.Duration) Report {
 			ops = append(ops, o)
 		}
 	}
-	return AnalyzeOps(ops, jobs, period)
+	return AnalyzeOps(ops, jobs, w)
 }
 
 // AnalyzeOps makes the report from the cache operations (FromRecord)
@@ -287,8 +410,8 @@ func Analyze(rs []events.Record, period time.Duration) Report {
 // small values, and not the records, uses it (the optimizer). An Op
 // without a key does not count. The order of each list is the order of
 // the records. AnalyzeOps sorts a copy of ops.
-func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
-	rep := Report{Period: period}
+func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
+	rep := Report{Period: w.Until.Sub(w.Since)}
 	groups := map[string]*groupData{}
 	get := func(repo, key string) *groupData {
 		f := Family(key)
@@ -301,7 +424,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
 		return gd
 	}
 	jobOf := map[string]jobKey{} // unit (Op.unit) -> workflow job
-	jobMS := map[string]int64{}  // unit -> job time
+	jobAt := map[string]VMJob{}  // unit -> the job
 	type sizeKey struct {
 		repo, version string
 		size          int64
@@ -318,7 +441,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
 		}
 		for _, u := range units {
 			jobOf[u] = jobKey{j.Repo, j.Workflow, j.JobName}
-			jobMS[u] = j.MS
+			jobAt[u] = j
 		}
 		rep.Jobs++
 	}
@@ -330,25 +453,64 @@ func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
 	}
 	slices.SortStableFunc(ops, func(a, b Op) int { return a.Time.Compare(b.Time) })
 	rep.Ops = len(ops)
+	// The span of each key family. An entry of a duplicate lives until the
+	// next change of the content, so a duplicate has the span of the
+	// repository.
+	type family struct{ repo, name string }
+	times := map[family][]time.Time{}
+	var allTimes []time.Time
+	for _, o := range ops {
+		allTimes = append(allTimes, o.Time)
+		k := family{o.Repo, Family(o.Key)}
+		times[k] = append(times[k], o.Time)
+	}
+	spans, repoTimes, repoSpans := map[family]span30.Span{}, map[string][]time.Time{}, map[string]span30.Span{}
+	read := w.Of(span30.Times(allTimes))
+	for k, ts := range times {
+		s := w.Group(read, span30.Times(ts))
+		spans[k] = s
+		for _, t := range ts {
+			if s.Has(t) {
+				repoTimes[k.repo] = append(repoTimes[k.repo], t)
+			}
+		}
+	}
+	for repo, ts := range repoTimes {
+		repoSpans[repo] = w.Group(read, span30.Times(ts))
+	}
+	ops = slices.DeleteFunc(ops, func(o Op) bool { return !spans[family{o.Repo, Family(o.Key)}].Has(o.Time) })
+	var saved, all span30.Range
+	scaled := func(f *Finding, s span30.Span) {
+		f.Span, f.DataDays, f.FewRuns, f.Minutes30d = s, s.Days(), s.Few(), f.MinutesSaved*s.Scale()
+		f.PartlyKnown = optimizewire.PartlyKnown(f.Basis, 0, f.Minutes30d)
+		rep.PartlyKnown = rep.PartlyKnown || f.PartlyKnown
+		if f.MinutesSaved > 0 {
+			saved.Add(s)
+		}
+	}
 	for _, o := range ops {
 		gd := get(o.Repo, o.Key)
 		g := &gd.g
 		switch events.Reason(o.Reason) {
 		case events.RestoreHit:
 			g.Lookups++
+			day := g.day(o.Time)
 			g.BytesRestored += o.Size
 			gd.hasEntries = true
 			if o.Exact {
 				g.Hits++
+				day.Hits++
 				if _, seen := gd.vmHit[o.unit()]; !seen {
 					gd.vmHit[o.unit()] = true
 				}
 			} else {
 				g.Partial++
+				day.Partial++
 			}
 		case events.RestoreMiss:
 			g.Lookups++
 			g.Misses++
+			g.day(o.Time).Misses++
 			if o.RestoreKeys == 0 {
 				g.MissesNoRestoreKeys++
 			}
@@ -400,13 +562,19 @@ func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
 			g.KeyChurn = float64(g.KeysSaved) / float64(g.Saves)
 		}
 		g.RestoreP50MS, g.UploadP50MS = p50(gd.restoreMS), p50(gd.uploadMS)
-		g.MissCostMS, g.MissCostKnown = missCost(gd.vmHit, jobOf, jobMS)
+		if c, ok := missCost(gd.vmHit, jobOf, jobAt); ok {
+			g.MissCostMS, g.MissCostMaxMS, g.MissCostJobs, g.MissCostKnown = c.CostMS, c.MaxMS, c.Misses, true
+		}
 		fs := findings(gd)
+		span := spans[family{g.Repo, g.Family}]
+		all.Add(span)
 		best := 0.0
-		for _, f := range fs {
-			best = max(best, f.MinutesSaved)
+		for i := range fs {
+			scaled(&fs[i], span)
+			best = max(best, fs[i].MinutesSaved)
 		}
 		rep.MinutesSaved += best
+		rep.Minutes30d += best * span.Scale()
 		rep.Findings = append(rep.Findings, fs...)
 		rep.Groups = append(rep.Groups, *g)
 	}
@@ -428,53 +596,61 @@ func AnalyzeOps(in []Op, jobs []VMJob, period time.Duration) Report {
 		}
 		slices.Sort(names)
 		f := Finding{Kind: KindDuplicate, Repo: sk.repo, Family: Family(names[0]),
-			Detail: fmt.Sprintf("%d keys hold an entry of the same size (%d bytes) and version: %s. The content is very likely the same.",
-				len(names), sk.size, strings.Join(names[:min(len(names), 4)], ", ")),
+			Detail: fmt.Sprintf("%d keys hold an entry of the same size (%s) and version: %s, and %d more with the same size. The content is very likely the same.",
+				len(names), size(sk.size), names[0], len(names)-1),
+			Keys: names[:min(len(names), MaxListedKeys)], KeyCount: len(names),
 			Fix:   "Use one key for the shared content: leave the job name or the matrix value out of the key, and let all jobs restore it. Save it from one job.",
 			Basis: BasisNoData}
 		if up := sizeUpload[sk]; len(up) > 0 {
 			f.MinutesSaved = float64(int64(len(names)-1)*p50(up)) / 60000
 			f.Basis = BasisMeasured
 		}
+		scaled(&f, repoSpans[sk.repo])
 		rep.MinutesSaved += f.MinutesSaved
+		rep.Minutes30d += f.Minutes30d
 		rep.Findings = append(rep.Findings, f)
 	}
+	if rep.MinutesSaved == 0 {
+		saved = all
+	}
+	rep.Note = saved.Note()
+	rep.Days, rep.FewRuns = saved, saved.Few()
+	rep.DataDaysMin, rep.DataDays = saved.Days()
 
 	slices.SortStableFunc(rep.Groups, func(a, b Group) int {
 		return cmp.Or(cmp.Compare(b.Lookups+b.Saves, a.Lookups+a.Saves), cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Family, b.Family))
 	})
 	slices.SortStableFunc(rep.Findings, func(a, b Finding) int {
-		return cmp.Or(cmp.Compare(b.MinutesSaved, a.MinutesSaved), cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Kind, b.Kind))
+		return cmp.Or(cmp.Compare(b.Minutes30d, a.Minutes30d), cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Kind, b.Kind))
 	})
 	return rep
 }
 
-// missCost compares the job times of the miss jobs and of the exact hit
-// jobs, for each workflow job with MinJobs of each. It returns the p50
-// of the differences.
-func missCost(vmHit map[string]bool, jobOf map[string]jobKey, jobMS map[string]int64) (int64, bool) {
-	hit, miss := map[jobKey][]int64{}, map[jobKey][]int64{}
+// missCost compares the miss jobs with the exact hit jobs for each
+// workflow job (Compare). The cost is the p50 of the workflow jobs, and
+// the upper limit is the largest one.
+func missCost(vmHit map[string]bool, jobOf map[string]jobKey, jobAt map[string]VMJob) (Comparison, bool) {
+	samples := map[jobKey][]Sample{}
 	for vm, h := range vmHit {
-		jk, ok := jobOf[vm]
-		if !ok {
-			continue
-		}
-		if h {
-			hit[jk] = append(hit[jk], jobMS[vm])
-		} else {
-			miss[jk] = append(miss[jk], jobMS[vm])
+		if j, ok := jobAt[vm]; ok && !j.Failed {
+			samples[jobOf[vm]] = append(samples[jobOf[vm]], Sample{Ended: j.Ended, MS: j.MS, Hit: h})
 		}
 	}
-	var diffs []int64
-	for jk, hs := range hit {
-		if ms := miss[jk]; len(hs) >= MinJobs && len(ms) >= MinJobs {
-			diffs = append(diffs, p50(ms)-p50(hs))
+	var costs []int64
+	out := Comparison{MaxMS: math.MinInt64}
+	for _, ss := range samples {
+		if c, ok := Compare(ss); ok {
+			costs = append(costs, c.CostMS)
+			out.MaxMS = max(out.MaxMS, c.MaxMS)
+			out.Misses += c.Misses
+			out.Samples += c.Samples
 		}
 	}
-	if len(diffs) == 0 {
-		return 0, false
+	if len(costs) == 0 {
+		return Comparison{}, false
 	}
-	return p50(diffs), true
+	out.CostMS = p50(costs)
+	return out, true
 }
 
 // findings makes the findings of one group.
@@ -497,11 +673,14 @@ func findings(gd *groupData) []Finding {
 	costText := "no job time data"
 	if g.MissCostKnown {
 		costText = "a miss costs " + sec(g.MissCostMS) + " of job time"
+		if g.MissCostMS <= 0 {
+			costText = "the jobs with a miss were not slower"
+		}
 	}
 
 	if g.RefusedSaves > 0 {
 		add(KindSaveRefused,
-			fmt.Sprintf("The write ref of the VM refused %d saves: the runtime token of the job was for another ref.", g.RefusedSaves),
+			fmt.Sprintf("The write ref of the VM refused %s: the runtime token of the job was for another ref.", plural.N(g.RefusedSaves, "save", "saves")),
 			"Use a controller of this release or later: it moves the write ref of a VM to the job that runs on it (a runner swap). A refusal after that is a job that sent the token of another ref; check the job.",
 			0, BasisNoData)
 	}
@@ -517,8 +696,8 @@ func findings(gd *groupData) []Finding {
 			basis = BasisNoData
 		}
 		add(KindKeyChurn,
-			fmt.Sprintf("%d saves made %d new keys, and %d of %d lookups had no exact hit (%s). The key changes on almost every run.",
-				g.Saves, g.KeysSaved, g.Lookups-g.Hits, g.Lookups, costText),
+			fmt.Sprintf("%d saves made %s, and %d of %s had no exact hit (%s). The key changes on almost every run.",
+				g.Saves, plural.N(g.KeysSaved, "new key", "new keys"), g.Lookups-g.Hits, plural.N(g.Lookups, "lookup", "lookups"), costText),
 			"Build the key from the lock file, for example key: NAME-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}. Do not put github.sha, github.run_id or a date in the key.",
 			secs, basis)
 	}
@@ -529,25 +708,26 @@ func findings(gd *groupData) []Finding {
 			prefix = g.Family + "-"
 		}
 		add(KindNoRestoreKeys,
-			fmt.Sprintf("%d lookups without restore-keys missed, although the family has entries (%s).", g.MissesNoRestoreKeys, costText),
+			fmt.Sprintf("%s without restore-keys missed, although the family has entries (%s).", plural.N(g.MissesNoRestoreKeys, "lookup", "lookups"), costText),
 			fmt.Sprintf("Add a fallback: restore-keys: %s. A partial hit restores the newest entry of the family, and the job updates it.", prefix),
 			float64(g.MissesNoRestoreKeys)*cost, costBasis(BasisUpperBound))
 	}
 
-	if g.Hits+g.Partial >= MinSlowHits && g.RestoreP50MS > 0 && g.MissCostKnown && g.RestoreP50MS >= g.MissCostMS {
+	if g.Hits+g.Partial >= MinSlowHits && g.MissCostKnown && g.RestoreP50MS >= max(MinSlowRestoreMS, g.MissCostMaxMS) {
 		hits := float64(g.Hits + g.Partial)
 		avg := int64(0)
 		if hits > 0 {
 			avg = g.BytesRestored / int64(hits)
 		}
-		if g.MissCostMS <= 0 {
+		if g.MissCostMaxMS <= 0 {
 			add(KindSlowRestore,
-				fmt.Sprintf("A hit restores %s in %s, but the jobs with a hit were not faster than the jobs with a miss.", gib(avg), sec(g.RestoreP50MS)),
-				"Remove this cache step, or cache only the download store (for example the pnpm store or ~/.cache/pip) and not the installed tree. For Docker layers use a sticky disk (sticky=docker).",
-				hits*restore+float64(g.Saves)*upload, BasisMeasured)
+				fmt.Sprintf("A hit restores %s in %s, but the jobs with a hit were not faster than the jobs with a miss at the same time (%s compared).", gib(avg), sec(g.RestoreP50MS), plural.N(g.MissCostJobs, "miss", "misses")),
+				"Run the job some times without this cache step. When the job is not slower, remove the step, or cache only the download store (for example the pnpm store or ~/.cache/pip) and not the installed tree. For Docker layers use a sticky disk (sticky=docker).",
+				hits*restore+float64(g.Saves)*upload, BasisUpperBound)
+			out[len(out)-1].NoGain = true
 		} else {
 			add(KindSlowRestore,
-				fmt.Sprintf("A hit restores %s in %s and saves only %s of job time net.", gib(avg), sec(g.RestoreP50MS), sec(g.MissCostMS)),
+				fmt.Sprintf("A hit restores %s in %s and saves at most %s of job time net (%s compared).", gib(avg), sec(g.RestoreP50MS), sec(g.MissCostMaxMS), plural.N(g.MissCostJobs, "miss", "misses")),
 				"Narrow the paths to the files that the job reads, or put the cache on a sticky disk (sticky=NAME): a disk from the image needs no restore in the job.",
 				hits*restore, BasisUpperBound)
 		}
@@ -570,7 +750,7 @@ func findings(gd *groupData) []Finding {
 			basis = BasisNoData
 		}
 		add(KindNeverHit,
-			fmt.Sprintf("%d saves and %d lookups, and no hit.", g.Saves, g.Lookups),
+			fmt.Sprintf("%d saves and %s, and no hit.", g.Saves, plural.N(g.Lookups, "lookup", "lookups")),
 			"Check that the save and the restore use the same paths and OS (the version changes with them) and a key that a later run can find. If no run can use the entry, remove the cache step.",
 			float64(g.Saves)*upload, basis)
 	}

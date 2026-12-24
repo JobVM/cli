@@ -44,6 +44,17 @@ func ServiceClause(install string) string {
 // reason is also Unchecked for an event with no value from before the
 // first origin.
 func ExplainLines(o Origin, es []LogEntry) (events.Why, bool) {
+	rs := LineRecords(o, es)
+	if w, ok := events.Explain(rs); ok {
+		return w, true
+	}
+	// The job started: JobVM can have stopped it, or it had no memory.
+	return events.ExplainEnded(rs)
+}
+
+// LineRecords makes the records of the controller lines es, in the same
+// order. It drops the events that ExplainLines does not count.
+func LineRecords(o Origin, es []LogEntry) []events.Record {
 	rs := make([]events.Record, 0, len(es))
 	for _, e := range es {
 		r := lineRecord(e)
@@ -55,7 +66,7 @@ func ExplainLines(o Origin, es []LogEntry) (events.Why, bool) {
 		}
 		rs = append(rs, r)
 	}
-	return events.Explain(rs)
+	return rs
 }
 
 // StartedOn returns the newest runner.started event of a runner of an

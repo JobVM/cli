@@ -19,6 +19,8 @@ import (
 
 	"google.golang.org/api/option"
 	htransport "google.golang.org/api/transport/http"
+
+	"github.com/jobvm/cli/internal/progress"
 )
 
 // API is a JSON REST client for Google APIs. Post is used only for
@@ -95,6 +97,9 @@ type HTTPAPI struct {
 	Client       *http.Client
 	Token        string // static token (gcloud); empty with ADC
 	QuotaProject string
+
+	logs  logPace   // the entries:list calls
+	pages pageSlots // the pages of events in memory
 }
 
 // NewHTTPAPI makes a client. quotaProject is billed for the API calls.
@@ -108,11 +113,22 @@ func NewHTTPAPI(ctx context.Context, quotaProject string) (*HTTPAPI, error) {
 		hc.Timeout = 60 * time.Second
 		return &HTTPAPI{Client: hc, QuotaProject: quotaProject}, nil
 	}
+	progress.Say(ctx, "waits for gcloud (a Google token)")
+	start := time.Now()
 	out, gerr := exec.CommandContext(ctx, "gcloud", "auth", "print-access-token").Output()
 	if gerr != nil {
-		return nil, fmt.Errorf("no Google credentials: ADC: %v; gcloud: %v", err, gerr)
+		return nil, fmt.Errorf("no Google credentials (ADC: %v; gcloud: %v). Fix: gcloud auth application-default login", err, gerr)
 	}
+	noteSlowGcloud(ctx, time.Since(start))
 	return &HTTPAPI{Client: &http.Client{Timeout: 60 * time.Second}, Token: strings.TrimSpace(string(out)), QuotaProject: quotaProject}, nil
+}
+
+// noteSlowGcloud tells a person at a terminal how to not wait for gcloud:
+// with Application Default Credentials, the CLI does not start it.
+func noteSlowGcloud(ctx context.Context, took time.Duration) {
+	if took >= 2*time.Second {
+		progress.NoteOnce(ctx, "gcloud", fmt.Sprintf("Note: gcloud took %d s to give a token. Faster: gcloud auth application-default login", int(took.Seconds())))
+	}
 }
 
 // Get implements API.
@@ -140,6 +156,19 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		}
 		body = bytes.NewReader(b)
 	}
+	if url == loggingAPI+"entries:list" {
+		if err := a.logs.take(ctx); err != nil {
+			return err
+		}
+		free, err := a.pages.take(ctx)
+		if err != nil {
+			return err
+		}
+		defer free()
+		// Without the spaces of the pretty print, a page of job.timeline
+		// lines has 6.5 MB and not 17.5 MB (2026-12-22).
+		url += "?prettyPrint=false"
+	}
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return err
@@ -153,12 +182,13 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 			req.Header.Set("X-Goog-User-Project", a.QuotaProject)
 		}
 	}
+	progress.Say(ctx, doing(req.URL.Host))
 	resp, err := a.Client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Error struct {
@@ -182,6 +212,11 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		}
 		return &HTTPError{Code: resp.StatusCode, Msg: firstLine(msg), Reason: reason}
 	}
+	if err != nil {
+		// The time limit can end in the middle of an answer. The JSON error
+		// of the first half would hide it.
+		return fmt.Errorf("read the answer: %w", err)
+	}
 	if out == nil {
 		return nil
 	}
@@ -190,6 +225,19 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// doing is the progress text for a call to a Google API host.
+func doing(host string) string {
+	service, _, _ := strings.Cut(host, ".")
+	if n, ok := map[string]string{
+		"bigquery": "BigQuery", "cloudquotas": "Cloud Quotas", "cloudtasks": "Cloud Tasks",
+		"compute": "Compute Engine", "logging": "Cloud Logging", "run": "Cloud Run",
+		"secretmanager": "Secret Manager", "storage": "Cloud Storage",
+	}[service]; ok {
+		return "waits for " + n
+	}
+	return "waits for Google Cloud"
 }
 
 func firstLine(s string) string {

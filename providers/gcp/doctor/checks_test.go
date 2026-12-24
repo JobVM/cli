@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -190,6 +191,48 @@ func TestTasks(t *testing.T) {
 		"name": queue + "/tasks/launch-7-a1", "createTime": ts(time.Hour), "dispatchCount": 5,
 		"lastAttempt": map[string]any{"responseStatus": map[string]any{"code": 13, "message": "HTTP 500"}}}}})
 	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.tasks"), provider.Warn, "launch-7-a1: 5 tries")
+}
+
+// TestTasksQueueShards: the check reads each launch queue, not only the
+// first one.
+func TestTasksQueueShards(t *testing.T) {
+	srv := statusServer(t, 200)
+	q2, q3 := queue+"-1", queue+"-2"
+	run := func(set func(*fakeAPI)) provider.Result {
+		f := healthy(srv.URL)
+		for _, q := range []string{q2, q3} {
+			f.set("GET", tasksAPI+q, map[string]any{"state": "RUNNING"})
+			f.set("GET", tasksAPI+q+"/tasks", map[string]any{})
+		}
+		set(f)
+		c := checker(t, f, srv, nil)
+		c.F.Env["JOBVM_TASKS_QUEUE"] = queue + ", " + q2 + "," + q3
+		return runCheck(t, c, "gcp.tasks")
+	}
+	r := run(func(*fakeAPI) {})
+	want(t, r, provider.Pass, "3 launch queues RUNNING")
+	if len(r.Details) != 3 || !strings.HasPrefix(r.Details[2], "jobvm-tasks-2: 0 tasks in queue") {
+		t.Errorf("details %q", r.Details)
+	}
+	old := map[string]any{"tasks": []any{map[string]any{"name": q3 + "/tasks/launch-9-a1", "createTime": ts(time.Hour), "dispatchCount": 1}}}
+	want(t, run(func(f *fakeAPI) { f.set("GET", tasksAPI+q3+"/tasks", old) }), provider.Warn, "jobvm-tasks-2: launch-9-a1: 1 tries")
+	r = run(func(f *fakeAPI) {
+		f.set("GET", tasksAPI+queue+"/tasks", old)
+		f.set("GET", tasksAPI+q2, map[string]any{"state": "PAUSED"})
+	})
+	want(t, r, provider.Fail, "queue jobvm-tasks-1 is PAUSED")
+	if r.Fix != "gcloud tasks queues resume jobvm-tasks-1" {
+		t.Errorf("fix %q", r.Fix)
+	}
+	// A PASS does not hide a refused read of the second queue: the text
+	// output shows it without -v.
+	r = run(func(f *fakeAPI) { f.set("GET", tasksAPI+q2+"/tasks", &HTTPError{Code: 403, Msg: "denied"}) })
+	want(t, r, provider.Pass, "3 launch queues RUNNING")
+	var out strings.Builder
+	core.WriteText(&out, "", []core.Report{{ID: "gcp.tasks", Result: r}}, false)
+	if !strings.Contains(out.String(), "jobvm-tasks-1: list tasks: HTTP 403") || strings.Contains(out.String(), "tasks in queue") {
+		t.Errorf("text output:\n%s", out.String())
+	}
 }
 
 // TestTasksCompletion: the completion queues (Cause C,

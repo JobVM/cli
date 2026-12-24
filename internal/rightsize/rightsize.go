@@ -26,6 +26,7 @@ import (
 
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/quantile"
+	"github.com/jobvm/cli/internal/span30"
 )
 
 // The rules. They are constants so that a report is the same for all
@@ -48,8 +49,6 @@ const (
 	FullMem = 0.90
 	// MinCPU is the smallest suggested vCPU count.
 	MinCPU = 2
-	// Month is the period of the monthly numbers.
-	Month = 30 * 24 * time.Hour
 )
 
 // Prices returns the on-demand and the spot price of a machine type in a
@@ -58,6 +57,7 @@ type Prices func(region, machineType string) (onDemand, spot float64)
 
 // Job is the usage of one job, from one job.usage event.
 type Job struct {
+	At                      time.Time // the time of the event
 	Repo, Workflow, JobName string
 	MachineType, Zone       string
 	Spot                    bool
@@ -103,7 +103,7 @@ func FromRecord(r events.Record) (Job, bool) {
 		}
 		return 0
 	}
-	j := Job{Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, MachineType: r.Machine, Zone: r.Zone,
+	j := Job{At: r.Time, Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, MachineType: r.Machine, Zone: r.Zone,
 		Spot: r.Spot == "true", VCPUs: int(n("vcpus")), MemTotalMB: n("mem_total_mb"),
 		CPUP95PM: n("cpu_p95_pm"), MemMaxMB: n("mem_max_mb"), JobMS: n("job_ms"), ReqCPU: int(n("req_cpu"))}
 	if j.JobMS <= 0 {
@@ -149,11 +149,16 @@ type Suggestion struct {
 	SuggestCPU  int    `json:"suggest_cpu,omitempty"`
 	SuggestType string `json:"suggest_type,omitempty"`
 	// USDMonth is the VM cost of the group for 30 days at the rate of the
-	// period (list prices; the job time only).
+	// data (list prices; the job time only; internal/span30).
 	USDMonth float64 `json:"usd_month"`
 	// SaveUSDMonth is the saving for 30 days with the suggested shape, if
 	// the job time stays the same.
 	SaveUSDMonth float64 `json:"save_usd_month,omitempty"`
+	// DataDays are the days of data that USDMonth and SaveUSDMonth come
+	// from (Span.Days).
+	DataDays float64     `json:"data_days,omitempty"`
+	FewRuns  bool        `json:"few_runs,omitempty"` // DataDays are of the install (Span.Few)
+	Span     span30.Span `json:"-"`
 	// Notes: few_jobs, cpu_bound, memory_full, pressure, no_price,
 	// no_smaller_type.
 	Notes []string `json:"notes,omitempty"`
@@ -170,6 +175,61 @@ func (s Suggestion) Change() string {
 	return fmt.Sprintf("cpu=%d → cpu=%d", s.VCPUs, s.SuggestCPU)
 }
 
+func (s Suggestion) noPrice() bool { return slices.Contains(s.Notes, "no_price") }
+
+// NotMeasured tells that no price is known for the saving: the saving is
+// then not 0.
+func (s Suggestion) NotMeasured() bool {
+	return s.SuggestCPU > 0 && s.noPrice() && s.SaveUSDMonth == 0
+}
+
+// AtLeast tells that the saving has no part for the jobs with no price.
+func (s Suggestion) AtLeast() bool {
+	return s.SuggestCPU > 0 && s.noPrice() && s.SaveUSDMonth > 0
+}
+
+// SaveText is the saving for 30 days in USD, as a cell of a table.
+func (s Suggestion) SaveText() string {
+	switch {
+	case s.SuggestCPU == 0:
+		return "-"
+	case s.NotMeasured():
+		return "not measured"
+	case s.AtLeast():
+		return fmt.Sprintf("at least %.2f", s.SaveUSDMonth)
+	}
+	return fmt.Sprintf("%.2f", s.SaveUSDMonth)
+}
+
+// CostText is USDMonth as a cell of a table; "-": no price is known.
+func (s Suggestion) CostText() string {
+	if s.noPrice() && s.USDMonth == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.2f", s.USDMonth)
+}
+
+// NotMeasured tells that no suggestion has a known saving. false: no
+// suggestion.
+func (r Report) NotMeasured() bool {
+	n := 0
+	for _, s := range r.Suggestions {
+		if s.SuggestCPU > 0 && !s.NotMeasured() {
+			return false
+		}
+		n += min(s.SuggestCPU, 1)
+	}
+	return n > 0
+}
+
+// NoSuggestion tells that no group fits a smaller shape.
+func (r Report) NoSuggestion() bool {
+	return !slices.ContainsFunc(r.Suggestions, func(s Suggestion) bool { return s.SuggestCPU > 0 })
+}
+
+// AtLeast tells that the total has a saving that is only partly known.
+func (r Report) AtLeast() bool { return slices.ContainsFunc(r.Suggestions, Suggestion.AtLeast) }
+
 // Report is the result of Analyze.
 type Report struct {
 	Period      time.Duration `json:"-"`
@@ -178,33 +238,52 @@ type Report struct {
 	Suggestions []Suggestion  `json:"suggestions"`
 	// SaveUSDMonth is the sum of the savings of all suggestions.
 	SaveUSDMonth float64 `json:"save_usd_month"`
+	// DataDays are the days of data of the savings, or of all groups when
+	// no group has a saving. When the groups have different days, it is the
+	// largest, and DataDaysMin is the smallest. Note is a sentence for less
+	// than a week of data.
+	DataDays    float64 `json:"data_days"`
+	DataDaysMin float64 `json:"data_days_min,omitempty"`
+	Note        string  `json:"data_note,omitempty"`
+	// FewRuns is the count of these groups with less than 10 jobs.
+	FewRuns int          `json:"few_runs,omitempty"`
+	Days    span30.Range `json:"-"`
 	// HealthJobs is the count of jobs with pressure and network values.
 	HealthJobs int `json:"health_jobs"`
 }
 
-// Analyze groups the jobs and makes the suggestions. period is the
-// length of the read period (for the monthly numbers). The result is
-// sorted by the saving, the largest first, then by the cost.
-func Analyze(recs []events.Record, period time.Duration, prices Prices) Report {
+// DaysText is the source of the total: "from 5 days of data".
+func (r Report) DaysText() string { return r.Days.Text() }
+
+// Analyze groups the jobs and makes the suggestions. w is the window of
+// the read. Each group has its own days of data: from its first sampled
+// job (span30.Window.Group). The result is sorted by the saving, the largest first, then by the
+// cost.
+func Analyze(recs []events.Record, w span30.Window, prices Prices) Report {
 	var jobs []Job
 	for _, r := range recs {
 		if j, ok := FromRecord(r); ok {
 			jobs = append(jobs, j)
 		}
 	}
-	return AnalyzeJobs(jobs, period, prices)
+	return AnalyzeJobs(jobs, w, prices)
 }
 
 // AnalyzeJobs is Analyze for the jobs of the records (FromRecord), in
 // the order of the records. A caller that keeps these small values, and
 // not the records, uses it (the optimizer).
-func AnalyzeJobs(jobs []Job, period time.Duration, prices Prices) Report {
+func AnalyzeJobs(jobs []Job, w span30.Window, prices Prices) Report {
 	type key struct {
 		repo, wf, job string
 		vcpus         int
 	}
 	groups := map[key][]Job{}
-	rep := Report{Period: period}
+	times := make([]time.Time, len(jobs))
+	for i, j := range jobs {
+		times[i] = j.At
+	}
+	read := w.Of(span30.Times(times))
+	rep := Report{Period: w.Until.Sub(w.Since)}
 	for _, j := range jobs {
 		rep.Jobs++
 		if len(j.Health) > 0 {
@@ -214,13 +293,20 @@ func AnalyzeJobs(jobs []Job, period time.Duration, prices Prices) Report {
 		groups[k] = append(groups[k], j)
 	}
 	rep.Groups = len(groups)
-	scale := 0.0
-	if period > 0 {
-		scale = float64(Month) / float64(period)
-	}
+	var saved, all span30.Range
 	for k, js := range groups {
-		s := suggest(js, scale, prices)
+		times := make([]time.Time, len(js))
+		for i, j := range js {
+			times[i] = j.At
+		}
+		span := w.Group(read, span30.Times(times))
+		s := suggest(slices.DeleteFunc(js, func(j Job) bool { return !span.Has(j.At) }), span.Scale(), prices)
 		s.Repo, s.Workflow, s.JobName = k.repo, k.wf, k.job
+		s.Span, s.DataDays, s.FewRuns = span, span.Days(), span.Few()
+		all.Add(span)
+		if s.SaveUSDMonth > 0 {
+			saved.Add(span)
+		}
 		rep.Suggestions = append(rep.Suggestions, s)
 		rep.SaveUSDMonth += s.SaveUSDMonth
 	}
@@ -230,7 +316,36 @@ func AnalyzeJobs(jobs []Job, period time.Duration, prices Prices) Report {
 			cmp.Compare(a.VCPUs, b.VCPUs))
 	})
 	rep.SaveUSDMonth = round2(rep.SaveUSDMonth)
+	if rep.SaveUSDMonth == 0 {
+		saved = all
+	}
+	rep.Note = saved.Note()
+	rep.Days, rep.FewRuns = saved, saved.Few()
+	rep.DataDaysMin, rep.DataDays = saved.Days()
 	return rep
+}
+
+// fits is the smallest vCPU count that the use fits on with headroom; 0:
+// no smaller one. mem and memTotal have the same unit.
+func fits(cores, mem, memTotal float64, vcpus int) int {
+	for c := MinCPU; c < vcpus; c *= 2 {
+		if cores <= TargetCPU*float64(c) && mem <= TargetMem*memTotal*float64(c)/float64(vcpus) {
+			return c
+		}
+	}
+	return 0
+}
+
+// SmallerFit is the largest use, in percent of a VM with this vCPU count,
+// that fits on the next smaller vCPU count (fits). ok is false when there
+// is no smaller one.
+func SmallerFit(vcpus int) (cpuPct, memPct float64, ok bool) {
+	next := 0
+	for c := MinCPU; c < vcpus; c *= 2 {
+		next = c
+	}
+	share := 100 * float64(next) / float64(max(vcpus, 1))
+	return TargetCPU * share, TargetMem * share, next > 0
 }
 
 func suggest(js []Job, scale float64, prices Prices) Suggestion {
@@ -272,14 +387,7 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 	// The cost now, and the saving of the smallest shape that fits.
 	var now, save float64
 	priced := true
-	target := 0
-	for c := MinCPU; c < s.VCPUs; c *= 2 {
-		memC := float64(memTotal) * float64(c) / float64(s.VCPUs)
-		if s.CoresP95 <= TargetCPU*float64(c) && memP95 <= TargetMem*memC {
-			target = c
-			break
-		}
-	}
+	target := fits(s.CoresP95, memP95, float64(memTotal), s.VCPUs)
 	for _, j := range js {
 		h := float64(j.JobMS) / 3.6e6
 		p := price(prices, j.Zone, j.MachineType, j.Spot)
@@ -320,6 +428,8 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 			pc, pn := price(prices, j.Zone, j.MachineType, j.Spot), price(prices, j.Zone, nt, j.Spot)
 			if pc > 0 && pn > 0 {
 				save += (pc - pn) * float64(j.JobMS) / 3.6e6
+			} else {
+				priced = false
 			}
 		}
 	}

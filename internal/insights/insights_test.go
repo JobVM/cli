@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -351,5 +352,70 @@ func TestFormatHelpers(t *testing.T) {
 	}
 	if got := usd(-1.25); got != "-$1.25" {
 		t.Errorf("usd(-1.25) = %q", got)
+	}
+}
+
+// TestScaleUsesDaysOfTheJob: the values for 30 days use the days of each
+// job in a window of 14 days, not the days of the install.
+func TestScaleUsesDaysOfTheJob(t *testing.T) {
+	until := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	day := func(d, jobs int, failedUSD float64) string {
+		return fmt.Sprintf("2026-12-%02d|%d|0|0|0|0|%g", d, jobs, failedUSD)
+	}
+	days := func(from int, failedUSD float64) string {
+		var out []string
+		for d := from; d < 16; d++ {
+			out = append(out, day(d, 40, failedUSD))
+		}
+		return strings.Join(out, ",")
+	}
+	for _, c := range []struct {
+		name, days     string
+		usd, from, min float64
+	}{
+		{"14 days", days(2, 1.6), 48, 14, 0},
+		{"5 days", days(11, 1.6), 48, 5, 0},
+		{"2 days", days(14, 1.6), 32, 2, 0}, // the shortest span is 3 days
+		{"one old job, then 2 days", day(2, 1, 100) + "," + days(14, 1.6), 32, 2, 0},
+	} {
+		bq := &fakeBQ{res: map[string]Result{ViewDailyRollup: {Rows: []Row{
+			{"repo": "acme/web", "jobs": "100", "failures": "5", "failed_est_usd": "1", "days": c.days},
+			{"repo": "acme/old", "jobs": "100", "failures": "0", "days": days(2, 0)}}}}}
+		opts := Options{Project: "p", Dataset: "p.d", Since: until.AddDate(0, 0, -14), Until: until}
+		rep, err := Read(context.Background(), bq, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.Items) != 1 || math.Abs(rep.Items[0].USD30d-c.usd) > 0.01 || rep.Items[0].DataDays != c.from || rep.DataDays != c.from || rep.DataDaysMin != c.min {
+			t.Errorf("%s: report %+v, want %v USD from %v days", c.name, rep, c.usd, c.from)
+		}
+		for _, bad := range []string{"x", "2026-12-02|1|0|0|0|0", "x|1|0|0|0|0|0", "2026-12-02|x|0|0|0|0|0", "2026-12-02|1|0|0|0|0|x"} {
+			bq.res[ViewDailyRollup].Rows[0]["days"] = bad
+			if _, err := Read(context.Background(), bq, opts); err == nil {
+				t.Errorf("days %q gives no error", bad)
+			}
+		}
+	}
+}
+
+// The default reads all rows that the limit allows: the cost is the same,
+// because BigQuery bills the scan. A cut read says so above the totals.
+func TestCutReadIsFirst(t *testing.T) {
+	if DefaultMaxRows != MaxRowsLimit {
+		t.Errorf("default %d, limit %d", DefaultMaxRows, MaxRowsLimit)
+	}
+	var b strings.Builder
+	WriteText(&b, Report{Truncated: true, Summary: Summary{Jobs: 5}})
+	i, j := strings.Index(b.String(), "reached the --max row limit"), strings.Index(b.String(), "Summary: ")
+	if i < 0 || i > j || !strings.Contains(b.String(), "only a part of the jobs") {
+		t.Errorf("the note is not above the totals:\n%s", b.String())
+	}
+	// A larger --max is no advice at the maximum.
+	for rows, larger := range map[int]bool{MaxRowsLimit: false, 500: true} {
+		b.Reset()
+		WriteText(&b, Report{Truncated: true, MaxRows: rows})
+		if s := b.String(); !strings.Contains(s, "shorter --since") || strings.Contains(s, "larger --max") != larger {
+			t.Errorf("--max %d:\n%s", rows, s)
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,7 +48,8 @@ type installDoc struct {
 	Next    string   `json:"next_step"`
 	// NextCommand is the command after the actions of next_step. It is
 	// absent with approval_required: a script that runs next_command in a
-	// loop must not approve a plan.
+	// loop must not approve a plan. It is also absent after a refusal
+	// (errRefused): the same command stops again.
 	NextCommand string `json:"next_command,omitempty"`
 	// ApproveCommand is there only with approval_required. A caller runs
 	// it only after the user approved the plan.
@@ -69,10 +71,11 @@ type installStep struct {
 type installPlan struct {
 	File string `json:"file"` // absolute path
 	// Summary has the keys add, change, destroy and replace. A replaced
-	// resource counts in replace only. null: the plan was not readable.
+	// resource counts in replace only. It is never null.
 	Summary map[string]int `json:"summary"`
-	// Cautions are the resources that the plan destroys or replaces, and
-	// the resources with an action that is in no count (forget).
+	// Cautions are the resources that the plan destroys or replaces, the
+	// resources with an action that is in no count (forget), and a changed
+	// env of the controller.
 	Cautions []string `json:"cautions"`
 }
 
@@ -195,19 +198,15 @@ func (i *installer) doc(code int, err error) installDoc {
 		d.Next = "show the user plan.summary, plan.cautions and the full plan (" + i.showPlanCmd() +
 			"). Only after a clear yes of the user, run approve_command. It plans again, and it stops again when the plan is not the same"
 		d.ApproveCommand = i.command(true, true)
-		if i.planned == nil {
-			// --approve-apply needs a plan that jobvm install can read.
-			// The user approves it in a terminal, without --json.
-			d.Reason = "jobvm install cannot read the plan, so --approve-apply does not apply it"
-			d.Next = "ask the user to read the full plan (" + i.showPlanCmd() +
-				"), to run approve_command in a terminal, and to type yes. approve_command has no --json, because it asks a question"
-			d.ApproveCommand = i.command(false, false)
-		}
 	default:
 		// Before step 1, the cause is a flag, a tool or a folder of another
 		// install. The same command gives the same error.
 		if !i.ready || i.n == 0 {
 			d.Next, d.NextCommand = "fix the flags or the tools (reason), then run jobvm install again. next_command prints the flags", "jobvm install -h"
+			break
+		}
+		if next, ok := isRefused(err); ok {
+			d.Next = next
 			break
 		}
 		d.Next = "fix the cause (reason, details, checks), then run next_command. It skips the done steps"
@@ -231,7 +230,7 @@ func (i *installer) planDoc() *installPlan {
 	p := &installPlan{File: file, Cautions: []string{}}
 	if s := i.planned; s != nil {
 		p.Summary = map[string]int{"add": s.Add, "change": s.Change, "destroy": s.Destroy, "replace": s.Replace}
-		p.Cautions = append(append(p.Cautions, s.Gone...), s.Other...)
+		p.Cautions = slices.Concat(p.Cautions, s.Gone, s.Other, s.Notes)
 	}
 	return p
 }

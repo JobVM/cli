@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -52,7 +51,7 @@ func pricesCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return 2, errors.New("--pricing-table needs --project (the project that runs the query job)")
 	}
 	if *project != "" && !reProjectRead.MatchString(*project) {
-		return 2, fmt.Errorf("--project %q: want a Google Cloud project ID", *project)
+		return 2, errProjectID("--project", *project)
 	}
 	api, err := newPricesAPI(ctx, *project)
 	if err != nil {
@@ -71,11 +70,11 @@ func pricesCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if *table != "" {
 		ex, err := pricing.ReadExport(ctx, api, *project, *table, *account)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "jobvm: %v; the tables use the list prices\n", err)
+			fmt.Fprintf(stderr, "jobvm: %v; the tables use the list prices\n", err)
 		} else {
 			var matched, changed int
 			skus, matched, changed = ex.Apply(skus)
-			fmt.Fprintf(os.Stderr, "jobvm: pricing export %s (export_time %s): %d SKUs with an account price, %d differ from the list price\n",
+			fmt.Fprintf(stderr, "jobvm: pricing export %s (export_time %s): %d SKUs with an account price, %d differ from the list price\n",
 				*table, ex.Time, matched, changed)
 			kind = "Prices of the billing account from the pricing export; list prices for SKUs without an account price"
 			source = pricing.ExportSource(*table, ex.Time)

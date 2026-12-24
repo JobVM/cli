@@ -84,7 +84,7 @@ func (c *Checker) ebpfMetrics(ctx context.Context) provider.Result {
 			}
 			var im image
 			if err := c.API.Get(ctx, computeAPI+imagePath(ref), &im); err != nil {
-				r.Details = append(r.Details, fmt.Sprintf("%s image %s: %s", x.arch, lastPart(ref), core.Trunc(err.Error(), 80)))
+				r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s image %s: %s", x.arch, lastPart(ref), core.Trunc(err.Error(), 80))))
 				continue
 			}
 			if !im.CreationTimestamp.IsZero() && im.CreationTimestamp.Before(ebpfFlagsSince) {

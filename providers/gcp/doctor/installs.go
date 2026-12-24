@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -99,6 +100,7 @@ func controllerInstall(s Service) (id string, ok bool) {
 type otherInstall struct {
 	id      string
 	service string   // the Cloud Run service; empty when only VMs were found
+	region  string   // the region of the service; empty: the region of the scan
 	env     string   // the controller env; empty when not known
 	vmEnvs  []string // jobvm-env labels of its labeled VMs
 	vms     int
@@ -223,7 +225,11 @@ func (sc *installScan) verdict(project, region, own, ownEnv, sameFix string) pro
 		o := sc.others[id]
 		where := fmt.Sprintf("%d VMs", o.vms)
 		if o.service != "" {
-			where = fmt.Sprintf("Cloud Run service %s in %s, %d VMs", o.service, region, o.vms)
+			in := region
+			if o.region != "" {
+				in = o.region
+			}
+			where = fmt.Sprintf("Cloud Run service %s in %s, %d VMs", o.service, in, o.vms)
 		}
 		env := o.env
 		if env == "" {
@@ -294,6 +300,7 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 		r.Details = sc.notes
 		return r
 	}
+	unknown := sc.otherRegions(ctx, p.API, p.Project, own)
 	r := sc.verdict(p.Project, p.Region, own, ownEnv,
 		"give this install its own env: --env NAME of jobvm install or jobvm init (Terraform variable env), and use the label part env=NAME in its workflows; see README \"Several installs in one project\"")
 	if sc.selfEnv != "" && sc.selfEnv != ownEnv && r.Status != provider.Fail {
@@ -308,7 +315,89 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 		w.Details = append(r.Details, r.Reason)
 		return w
 	}
+	if len(unknown) > 0 && r.Status != provider.Fail {
+		ids := strings.Join(unknown, ", ")
+		w := warn("make sure that the env of that install is not "+ownEnv+": read env in its main.tf, or give this install another --env",
+			"the env of install %s is not known: the project has its service account, and its controller was not found in any region", ids)
+		w.Details = append(r.Details, r.Reason)
+		return w
+	}
 	return r
+}
+
+// otherRegions adds the installs of the other regions. The list of the
+// service accounts is one call for all regions; only when it names an
+// install that the scan did not find, the Cloud Run services of all
+// regions are read. The result is the installs whose controller was not
+// found.
+func (sc *installScan) otherRegions(ctx context.Context, api API, project, own string) (unknown []string) {
+	ids, err := installAccounts(ctx, api, project)
+	if err != nil {
+		sc.notes = append(sc.notes, "installs in other regions: not checked, cannot list the service accounts (iam.serviceAccounts.list)")
+		return nil
+	}
+	for _, id := range ids {
+		if o := sc.others[id]; id != own && (o == nil || o.service == "") {
+			unknown = append(unknown, id)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	svcs, _, err := ListAllServices(ctx, api, project)
+	if err != nil {
+		sc.notes = append(sc.notes, "installs in other regions: cannot list the Cloud Run services of all regions")
+		return unknown
+	}
+	for _, s := range svcs {
+		id, ok := controllerInstall(s.Service)
+		if s.Kind != "service" || !ok || !slices.Contains(unknown, id) {
+			continue
+		}
+		o := sc.others[id]
+		if o == nil {
+			o = &otherInstall{id: id}
+			sc.others[id] = o
+		}
+		v, _ := s.plainEnv("JOBVM_ENV")
+		o.service, o.region, o.env = lastPart(s.Name), s.Region, envName(v)
+		unknown = slices.DeleteFunc(unknown, func(u string) bool { return u == id })
+	}
+	return unknown
+}
+
+// installAccounts returns the install IDs of the controller service
+// accounts of a project (terraform/main.tf: NAME-controller, "JobVM
+// controller").
+func installAccounts(ctx context.Context, api API, project string) ([]string, error) {
+	var ids []string
+	tok := ""
+	for range 20 {
+		var out struct {
+			Accounts []struct {
+				Email       string `json:"email"`
+				DisplayName string `json:"displayName"`
+			} `json:"accounts"`
+			Next string `json:"nextPageToken"`
+		}
+		u := iamAPI + "projects/" + project + "/serviceAccounts?pageSize=100"
+		if tok != "" {
+			u += "&pageToken=" + url.QueryEscape(tok)
+		}
+		if err := api.Get(ctx, u, &out); err != nil {
+			return nil, err
+		}
+		for _, a := range out.Accounts {
+			account, _, _ := strings.Cut(a.Email, "@")
+			if name, ok := strings.CutSuffix(account, "-controller"); ok && a.DisplayName == "JobVM controller" {
+				ids = append(ids, provider.InstallID(name))
+			}
+		}
+		if tok = out.Next; tok == "" {
+			break
+		}
+	}
+	return ids, nil
 }
 
 // prefixOf returns another install whose name starts with own and "-", or
@@ -426,20 +515,21 @@ func ListAllServices(ctx context.Context, api API, project string) (svcs []Proje
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			ss, err := listServices(ctx, api, project, r)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			for _, s := range ss {
-				res[i] = append(res[i], ProjectService{Service: s, Region: r, Kind: "service"})
-			}
-			js, err := listJobs(ctx, api, project, r)
-			if err != nil {
-				errs[i] = fmt.Errorf("jobs: %w", err)
-				return
-			}
-			res[i] = append(res[i], js...)
+			errs[i] = reqwork.Catch("the read of a region", func() error {
+				ss, err := listServices(ctx, api, project, r)
+				if err != nil {
+					return err
+				}
+				for _, s := range ss {
+					res[i] = append(res[i], ProjectService{Service: s, Region: r, Kind: "service"})
+				}
+				js, err := listJobs(ctx, api, project, r)
+				if err != nil {
+					return fmt.Errorf("jobs: %w", err)
+				}
+				res[i] = append(res[i], js...)
+				return nil
+			})
 		}()
 	}
 	wg.Wait()

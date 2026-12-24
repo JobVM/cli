@@ -114,8 +114,9 @@ type Pool struct {
 	// forecast of the job arrivals, with Size and Schedule as the upper
 	// limit). See docs/warm-pool.md.
 	Policy string `json:"policy,omitempty"`
-	// MaxUSDMonth limits the idle cost of the pool: the size is at most
-	// MaxUSDMonth / (730 h x the idle cost of one VM per hour). 0: no limit.
+	// MaxUSDMonth limits the idle cost of the pool (LimitSize): the size
+	// is at most MaxUSDMonth / (HoursPerMonth x the idle cost of one VM
+	// per hour). 0: no limit.
 	MaxUSDMonth float64 `json:"max_usd_month,omitempty"`
 	// Forge selects the forge that uses this pool: "" or ForgeGitHub (the
 	// default), or ForgeGitLab (preview; needs gitlab.launch = true). Each
@@ -300,8 +301,8 @@ func (c *Catalog) check() error {
 				errs = append(errs, fmt.Errorf("catalog: fleet %s: scale_set is GitHub only; remove pool forge %q", name, ForgeGitLab))
 			}
 		}
-		if f.Pool != nil && f.MaxVMs > 0 && f.Pool.maxSize() > f.MaxVMs {
-			errs = append(errs, fmt.Errorf("catalog: fleet %s: pool size %d is above max_vms %d", name, f.Pool.maxSize(), f.MaxVMs))
+		if f.Pool != nil && f.MaxVMs > 0 && f.Pool.MaxSize() > f.MaxVMs {
+			errs = append(errs, fmt.Errorf("catalog: fleet %s: pool size %d is above max_vms %d", name, f.Pool.MaxSize(), f.MaxVMs))
 		}
 		if f.ScaleSet && f.scaleSetURL(c) == "" {
 			errs = append(errs, fmt.Errorf("catalog: fleet %s: scale_set needs scale_set_url (here or at the catalog top level)", name))
@@ -354,7 +355,8 @@ func (p *Pool) check() error {
 	return nil
 }
 
-func (p *Pool) maxSize() int {
+// MaxSize is the largest size of the pool: Size or a schedule entry.
+func (p *Pool) MaxSize() int {
 	n := p.Size
 	for _, s := range p.Schedule {
 		n = max(n, s.Size)
@@ -603,7 +605,7 @@ func (c *Catalog) specOf(p *Preset, base *labels.Spec) (labels.Spec, error) {
 		}
 		k, v, ok := strings.Cut(part, "=")
 		if !ok {
-			return s, fmt.Errorf("part %q has no '='", part)
+			return s, labels.NoValueError(part)
 		}
 		if ck := canonical(strings.ToLower(strings.TrimSpace(k))); ck == "runner" || ck == "fleet" {
 			return s, fmt.Errorf("part %q: a preset cannot refer to another preset or fleet", part)

@@ -39,7 +39,9 @@ var (
 
 const monitoringAPI = "https://monitoring.googleapis.com/v3/"
 
-func (c *Checker) egressBaseline(ctx context.Context) provider.Result {
+func (c *Checker) egressBaseline(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller env unknown")
 	}
@@ -89,11 +91,11 @@ func (c *Checker) egressBaseline(ctx context.Context) provider.Result {
 			Subscriptions []string `json:"subscriptions"`
 		}
 		if err := c.API.Get(ctx, pubsubAPI+topic+"/subscriptions", &subs); err != nil {
-			details = append(details, "list subscriptions: "+core.Trunc(err.Error(), 80))
+			details = append(details, readErrs.Line("list subscriptions: "+core.Trunc(err.Error(), 80)))
 		} else if len(subs.Subscriptions) == 0 {
 			policy := c.F.Get("JOBVM_EGRESS_ALERT_POLICY", "")
 			if policy == "" {
-				worse("set egress_alert_email or egress_alert_push_endpoint and terraform apply, or add a subscription to "+topic+" (docs/egress-baseline.md)",
+				worse("set egress_alert_email or egress_alert_push_endpoint and terraform apply, or add a subscription to "+topic,
 					fmt.Sprintf("alerts: the topic %s has no subscription and no e-mail policy is set: Pub/Sub drops each alert after 7 days, and nobody reads it", lastPart(topic)))
 			} else if line, bad := c.egressPolicy(ctx, policy); bad {
 				worse("terraform apply (egress_alert_email)", line)

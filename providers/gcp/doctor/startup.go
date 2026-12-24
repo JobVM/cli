@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -97,6 +98,7 @@ func getCode(ctx context.Context, hc *http.Client, url string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	progress.Say(ctx, "asks the controller")
 	resp, err := hc.Do(req)
 	if err != nil {
 		return 0, err

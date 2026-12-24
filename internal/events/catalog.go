@@ -8,7 +8,7 @@
 //
 // Rules:
 //   - The event names and the reasons are a fixed list (this file). A test
-//     checks that the table in docs/events.md agrees with it.
+//     checks that docs/events.md agrees with it.
 //   - An event never holds a secret, a token, the log text of a job or the
 //     value of an environment variable.
 //   - Emit never blocks a job, never panics and returns no error.
@@ -218,6 +218,7 @@ const (
 	GitHubErrorWait   Reason = "github_error_wait"
 	FreshSkip         Reason = "fresh_skip"
 	QuotaFullSkip     Reason = "quota_full_skip"
+	CapFullSkip       Reason = "cap_full_skip"
 	WebhookTrust      Reason = "webhook_trust"
 	RuntimeVM         Reason = "vm"
 	RuntimePool       Reason = "pool"
@@ -250,14 +251,19 @@ const (
 	// runner is counted for it yet. A check looks again after some
 	// seconds (server/sparecheck.go, bug 37). spareTaken (server/swap.go)
 	// also sends it for the waiting job of a taken counted runner.
-	BusyWait     Reason = "busy_wait"
-	Exists       Reason = "exists"
-	NoCapacity   Reason = "no_capacity"
-	NotOffered   Reason = "not_offered"
-	Quota        Reason = "quota"
-	OtherZone    Reason = "other_zone"
-	OnDemand     Reason = "on_demand"
-	OtherRegion  Reason = "other_region"
+	BusyWait    Reason = "busy_wait"
+	Exists      Reason = "exists"
+	NoCapacity  Reason = "no_capacity"
+	NotOffered  Reason = "not_offered"
+	Quota       Reason = "quota"
+	OtherZone   Reason = "other_zone"
+	OnDemand    Reason = "on_demand"
+	OtherRegion Reason = "other_region"
+	// launch.fallback: the provider refused the newest image of the
+	// family; the VM has the last image that worked. launch.skip: there
+	// is no such image, so the job waits some minutes for the access.
+	OlderImage   Reason = "older_image"
+	ImageWait    Reason = "image_wait"
 	ZoneOrder    Reason = "zone_order"
 	LowScoreSkip Reason = "low_score_skip"
 	LowScoreKept Reason = "low_score_kept"
@@ -580,12 +586,12 @@ var runtimes = []Reason{RuntimeVM, RuntimePool, RuntimeServerless, RuntimeWorker
 // docs/events.md. The reason "other" is valid for each event.
 var Catalog = []Spec{
 	{WebhookReceived, []Reason{Queued, InProgress, Completed, Duplicate, Ignored, EnvMismatch, LabelMismatch, BadSignature, Denied, BadRequest, Error}},
-	{JobCheck, []Reason{Queued, InProgress, Completed, KnownGone, Unknown404, Unknown404Wait, GitHubErrorOpen, GitHubErrorWait, FreshSkip, QuotaFullSkip, WebhookTrust}},
+	{JobCheck, []Reason{Queued, InProgress, Completed, KnownGone, Unknown404, Unknown404Wait, GitHubErrorOpen, GitHubErrorWait, FreshSkip, QuotaFullSkip, CapFullSkip, WebhookTrust}},
 	{LaunchStart, runtimes},
 	{LaunchDone, runtimes},
-	{LaunchSkip, []Reason{JobGone, SpendLimit, Held, CapWait, LicenseCountWait, SwapSpared, Exists, Brake, Prestart, QuotaWait, QuotaWaitDelayed, MaxParallel, JobEndedAfterInsert, CountedElsewhere}},
+	{LaunchSkip, []Reason{JobGone, SpendLimit, Held, CapWait, LicenseCountWait, SwapSpared, Exists, Brake, Prestart, QuotaWait, QuotaWaitDelayed, MaxParallel, JobEndedAfterInsert, CountedElsewhere, ImageWait}},
 	{LaunchFail, []Reason{NoCapacity, NotOffered, Quota, Error}},
-	{LaunchFallback, []Reason{OtherZone, OnDemand, OtherRegion}},
+	{LaunchFallback, []Reason{OtherZone, OnDemand, OtherRegion, OlderImage}},
 	{LaunchAdvice, []Reason{ZoneOrder, LowScoreSkip, LowScoreKept, QuotaSkip, QuotaInsert}},
 	{LaunchOptimize, []Reason{GoalCost, GoalSpeed, GoalAvailability, GoalBalanced, LimitUnmet, NoData}},
 	{LaunchCPUAuto, []Reason{CPUAutoHistory, CPUAutoNoHistory, CPUAutoCapped, GoalSpeed, CPUAutoMemory}},

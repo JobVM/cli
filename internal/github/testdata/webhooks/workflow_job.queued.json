@@ -1,0 +1,47 @@
+{
+ "action": "queued",
+ "workflow_job": {
+  "id": 55,
+  "run_id": 900,
+  "run_attempt": 1,
+  "name": "build (linux)",
+  "workflow_name": "CI",
+  "labels": [
+   "jobvm/cpu=4"
+  ],
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head_branch": "main",
+  "html_url": "https://github.example/acme/web/actions/runs/900/job/55",
+  "status": "queued",
+  "conclusion": null,
+  "runner_id": null,
+  "runner_name": null,
+  "created_at": "2026-12-22T10:00:00Z",
+  "started_at": null,
+  "completed_at": null,
+  "steps": []
+ },
+ "repository": {
+  "id": 4001,
+  "name": "web",
+  "full_name": "acme/web",
+  "private": true,
+  "default_branch": "main",
+  "owner": {
+   "login": "acme",
+   "id": 501,
+   "type": "Organization"
+  }
+ },
+ "organization": {
+  "login": "acme"
+ },
+ "installation": {
+  "id": 7
+ },
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

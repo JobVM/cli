@@ -248,7 +248,7 @@ func Parse(jobLabels []string) (Spec, error) {
 		}
 		k, v, ok := strings.Cut(p, "=")
 		if !ok {
-			return Spec{}, fmt.Errorf("labels: part %q has no '='", p)
+			return Spec{}, NoValueError(p)
 		}
 		k = strings.ToLower(strings.TrimSpace(k))
 		if err := s.set(k, strings.TrimSpace(v)); err != nil {
@@ -330,7 +330,15 @@ func collect(jobLabels []string) (parts []string, found bool, notes []Note, err 
 	return nil, false, nil, nil
 }
 
+// set applies one "key=value" part. Its error has the help of hint.go.
 func (s *Spec) set(k, v string) error {
+	if err := s.apply(k, v); err != nil {
+		return setError(k, v, err)
+	}
+	return nil
+}
+
+func (s *Spec) apply(k, v string) error {
 	var err error
 	switch k {
 	case "cpu":
@@ -364,7 +372,7 @@ func (s *Spec) set(k, v string) error {
 		case "arm64", "aarch64":
 			s.Arch = "arm64"
 		default:
-			return fmt.Errorf("labels: unknown arch %q", v)
+			return fmt.Errorf("labels: unknown arch %s; use arm64 or x64", quoted(v))
 		}
 	case "os":
 		switch strings.ToLower(v) {
@@ -373,7 +381,7 @@ func (s *Spec) set(k, v string) error {
 		case "windows", "win":
 			s.OS = OSWindows
 		default:
-			return fmt.Errorf("labels: os must be linux or windows, got %q", v)
+			return fmt.Errorf("labels: os must be linux or windows, got %s", quoted(v))
 		}
 	case "runtime":
 		switch strings.ToLower(v) {
@@ -382,7 +390,7 @@ func (s *Spec) set(k, v string) error {
 		case RuntimeServerless, "cloudrun", "cloud-run":
 			s.Runtime = RuntimeServerless
 		default:
-			return fmt.Errorf("labels: runtime must be vm or serverless, got %q", v)
+			return fmt.Errorf("labels: runtime must be vm or serverless, got %s", quoted(v))
 		}
 	case "disk":
 		// A size in GB, or a disk class (disk.go). Two disk= parts give both.
@@ -425,7 +433,7 @@ func (s *Spec) set(k, v string) error {
 		case "standard", "strict":
 			s.Isolation = strings.ToLower(v)
 		default:
-			return fmt.Errorf("labels: isolation must be standard or strict, got %q", v)
+			return fmt.Errorf("labels: isolation must be standard or strict, got %s", quoted(v))
 		}
 	case "max-hours":
 		s.MaxRunHours, err = posInt(k, v, 1, 24)
@@ -456,7 +464,7 @@ func (s *Spec) set(k, v string) error {
 		case "false", "no", "off", "never":
 			s.Retry = RetryFalse
 		default:
-			return fmt.Errorf("labels: retry must be when-interrupted or false, got %q", v)
+			return fmt.Errorf("labels: retry must be when-interrupted or false, got %s", quoted(v))
 		}
 	case "region":
 		s.Region, err = parseName(k, v, 40)
@@ -482,7 +490,7 @@ func (s *Spec) set(k, v string) error {
 			re = runnerRef
 		}
 		if !re.MatchString(strings.ToLower(v)) {
-			return fmt.Errorf("labels: %s must match %s, got %q", k, re, v)
+			return fmt.Errorf("labels: %s must match %s, got %s", k, re, quoted(v))
 		}
 		if k == "runner" {
 			s.Runner = strings.ToLower(v)
@@ -490,7 +498,7 @@ func (s *Spec) set(k, v string) error {
 			s.Fleet = strings.ToLower(v)
 		}
 	default:
-		return fmt.Errorf("labels: unknown key %q", k)
+		return unknownKeyError(k)
 	}
 	return err
 }
@@ -507,7 +515,7 @@ func (s Spec) Validate() error {
 		return fmt.Errorf("labels: image %s is for arch %s, but the job asks for arch=%s", s.Image, a, s.Arch)
 	}
 	if s.Region != "" && s.Zone != "" && !ZoneInRegion(s.Zone, s.Region) {
-		return fmt.Errorf("labels: zone %s is not in region %s", s.Zone, s.Region)
+		return fmt.Errorf("labels: zone %s is not in region %s", quoted(s.Zone), s.Region)
 	}
 	if err := s.validateWindows(); err != nil {
 		return err
@@ -571,7 +579,7 @@ func (s Spec) validateWindows() error {
 		{s.Extras.EBPF, "extras=ebpf"}, {s.Extras.DockerCache, "extras=docker-cache"}, {s.GPU != "", "gpu="},
 		{s.DebugMinutes > 0, "debug="}} {
 		if x.on {
-			return fmt.Errorf("labels: os=windows does not support %s yet (docs/windows.md)", x.name)
+			return fmt.Errorf("labels: os=windows does not support %s yet", x.name)
 		}
 	}
 	return nil
@@ -809,14 +817,14 @@ func (s Spec) validateServerless() error {
 		{s.SpotStrategy == StrategySpotOnly, "spot=spot-only"},
 	} {
 		if x.on {
-			return fmt.Errorf("labels: runtime=serverless does not support %s; it needs a VM (docs/cloudrun.md)", x.name)
+			return fmt.Errorf("labels: runtime=serverless does not support %s; it needs a VM", x.name)
 		}
 	}
 	// image= names a serverless image of the install (for example
 	// image=node), not a VM image alias or path. The launcher checks
 	// that the install has it.
 	if s.Image != "" && !ServerlessImageName.MatchString(s.Image) {
-		return fmt.Errorf("labels: runtime=serverless takes image=NAME, the name of a serverless image (for example image=node; docs/serverless.md), not %q", s.Image)
+		return fmt.Errorf("labels: runtime=serverless takes image=NAME, the name of a serverless image (for example image=node), not %s", quoted(s.Image))
 	}
 	return nil
 }
@@ -883,7 +891,7 @@ func ParseStrategy(v string) (string, error) {
 			return x, nil
 		}
 	}
-	return "", fmt.Errorf("labels: spot must be true, false or one of %v, got %q", Strategies, v)
+	return "", fmt.Errorf("labels: spot must be true, false or one of %v, got %s", Strategies, quoted(v))
 }
 
 // SetStrategy sets the spot strategy and the Spot and Fallback fields that follow from it.
@@ -1009,7 +1017,7 @@ func (e *Extras) parse(v string) error {
 					continue
 				}
 			}
-			return fmt.Errorf("labels: unknown extra %q (known: tmpfs, local-ssd, nested-virt, docker-cache, ebpf, no-ebpf, no-telemetry, otel, no-build-cache, go-cache, ccache, no-git-cache, no-action-cache, no-tar-wrapper, no-zstd-wrapper, container-tar-wrapper, thp-madvise, docker-nosync, cache, no-cache, unsafe-io, no-unsafe-io, obi, no-obi, no-summary, summary-private, profiling, no-profiling, %s, build-%s and their no- forms)", x, strings.Join(ProfileParts, ", "), strings.Join(BuildSwitches, ", build-"))
+			return unknownExtra(strings.TrimSpace(x))
 		}
 	}
 	return nil
@@ -1030,7 +1038,7 @@ func parseRange(k, v string, lo, hi int) (int, int, error) {
 		return 0, 0, err
 	}
 	if m < n {
-		return 0, 0, fmt.Errorf("labels: %s range %q is empty", k, v)
+		return 0, 0, fmt.Errorf("labels: %s range %s is empty", k, quoted(v))
 	}
 	if m == n {
 		m = 0
@@ -1047,7 +1055,7 @@ func parseFamilies(v string) (string, error) {
 	for _, f := range strings.Split(v, "+") {
 		f = strings.TrimSpace(f)
 		if !familyRe.MatchString(f) {
-			return "", fmt.Errorf("labels: bad family %q in %q", f, v)
+			return "", fmt.Errorf("labels: bad family %s in %s", quoted(f), quoted(v))
 		}
 		if !slices.Contains(out, f) {
 			out = append(out, f)
@@ -1069,7 +1077,7 @@ func parseGPU(v string) (string, int, error) {
 		kind = "h100"
 	}
 	if !slices.Contains(GPUKinds, kind) {
-		return "", 0, fmt.Errorf("labels: gpu must be one of %v, with an optional :count, got %q", GPUKinds, v)
+		return "", 0, fmt.Errorf("labels: gpu must be one of %v, with an optional :count, got %s", GPUKinds, quoted(v))
 	}
 	n := 1
 	if hasCount {
@@ -1087,7 +1095,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 func parseSticky(v string) (string, int, error) {
 	name, size, hasSize := strings.Cut(strings.ToLower(strings.TrimSpace(v)), ":")
 	if len(name) > 20 || !nameRe.MatchString(name) {
-		return "", 0, fmt.Errorf("labels: sticky name must be 1 to 20 of [a-z0-9-], got %q", name)
+		return "", 0, fmt.Errorf("labels: sticky name must be 1 to 20 of [a-z0-9-], got %s", quoted(name))
 	}
 	gb := DefaultStickyGB
 	if hasSize {
@@ -1108,13 +1116,13 @@ func parseStickySave(v string) (string, error) {
 	case StickySaveAlways:
 		return StickySaveAlways, nil
 	}
-	return "", fmt.Errorf("labels: sticky-save must be %s or %s, got %q", StickySaveSuccess, StickySaveAlways, v)
+	return "", fmt.Errorf("labels: sticky-save must be %s or %s, got %s", StickySaveSuccess, StickySaveAlways, quoted(v))
 }
 
 func parseName(k, v string, maxLen int) (string, error) {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if len(v) > maxLen || !nameRe.MatchString(v) {
-		return "", fmt.Errorf("labels: %s must be 1 to %d of [a-z0-9-], got %q", k, maxLen, v)
+		return "", fmt.Errorf("labels: %s must be 1 to %d of [a-z0-9-], got %s", k, maxLen, quoted(v))
 	}
 	return v, nil
 }
@@ -1122,7 +1130,7 @@ func parseName(k, v string, maxLen int) (string, error) {
 func posInt(k, v string, lo, hi int) (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < lo || n > hi {
-		return 0, fmt.Errorf("labels: %s must be an integer from %d to %d, got %q", k, lo, hi, v)
+		return 0, fmt.Errorf("labels: %s must be an integer from %d to %d, got %s", k, lo, hi, quoted(v))
 	}
 	return n, nil
 }
@@ -1147,7 +1155,7 @@ func parseDebug(v string) (int, error) {
 	}
 	n, err := strconv.Atoi(strings.TrimSuffix(lv, "m"))
 	if err != nil || n < 1 || n > MaxDebugMinutes {
-		return 0, fmt.Errorf("labels: debug must be true, false or minutes from 1 to %d, got %q", MaxDebugMinutes, v)
+		return 0, fmt.Errorf("labels: debug must be true, false or minutes from 1 to %d, got %s", MaxDebugMinutes, quoted(v))
 	}
 	return n, nil
 }
@@ -1159,7 +1167,7 @@ func parseBool(k, v string) (bool, error) {
 	case "false", "no", "0", "off":
 		return false, nil
 	}
-	return false, fmt.Errorf("labels: %s must be true or false, got %q", k, v)
+	return false, fmt.Errorf("labels: %s must be true or false, got %s", k, quoted(v))
 }
 
 // IsJobVM tells if the labels request a JobVM runner: a "jobvm" label, a
@@ -1235,10 +1243,10 @@ func parseWorkerPool(v string) (string, error) {
 	neg := strings.HasPrefix(parts[0], "!")
 	for _, p := range parts {
 		if strings.HasPrefix(p, "!") != neg {
-			return "", fmt.Errorf("labels: worker-pool %q mixes NAME and !NAME; use one form", v)
+			return "", fmt.Errorf("labels: worker-pool %s mixes NAME and !NAME; use one form", quoted(v))
 		}
 		if !catalogName.MatchString(strings.TrimPrefix(p, "!")) {
-			return "", fmt.Errorf("labels: worker-pool name must match %s, got %q", catalogName, p)
+			return "", fmt.Errorf("labels: worker-pool name must match %s, got %s", catalogName, quoted(p))
 		}
 	}
 	return v, nil

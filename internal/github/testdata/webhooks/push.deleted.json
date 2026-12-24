@@ -1,0 +1,29 @@
+{
+ "ref": "refs/heads/main",
+ "before": "dddddddddddddddddddddddddddddddddddddddd",
+ "after": "0000000000000000000000000000000000000000",
+ "created": false,
+ "deleted": true,
+ "forced": false,
+ "commits": [],
+ "repository": {
+  "id": 4001,
+  "name": "web",
+  "full_name": "acme/web",
+  "private": true,
+  "default_branch": "main",
+  "owner": {
+   "login": "acme",
+   "id": 501,
+   "type": "Organization"
+  }
+ },
+ "installation": {
+  "id": 7
+ },
+ "sender": {
+  "login": "alice",
+  "id": 9,
+  "type": "User"
+ }
+}

@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 The JobVM Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package jobend
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jobvm/cli/internal/events"
+)
+
+// Each failure class has a text.
+func TestWhyFailed(t *testing.T) {
+	for _, c := range Classes {
+		if w, ok := WhyFailed([]events.Record{{Event: "job.failure", Reason: string(c)}}); !ok || w.Reason == "" || w.Next == "" {
+			t.Errorf("class %s has no text", c)
+		}
+	}
+	if _, ok := WhyFailed([]events.Record{{Time: time.Now(), Event: "job.timeline"}}); ok {
+		t.Error("a job with no failure has a reason")
+	}
+}
+
+// The conclusion of the timeline tells a time limit, and a job with no
+// step has no "a step failed".
+func TestWhyFailedConclusion(t *testing.T) {
+	of := func(class, conclusion string) (events.Why, bool) {
+		return WhyFailed([]events.Record{{Event: "job.failure", Reason: class}, {Event: "job.timeline", Details: map[string]any{"conclusion": conclusion}}})
+	}
+	for _, class := range []string{"job", "cancelled"} {
+		if w, ok := of(class, "timed_out"); !ok || !strings.Contains(w.Reason, "time limit") || strings.Contains(w.Reason, "step") {
+			t.Errorf("%s: %v %+v", class, ok, w)
+		}
+	}
+	if w, ok := of("disk_full", "timed_out"); !ok || !strings.Contains(w.Reason, "disk") {
+		t.Errorf("disk full: %+v", w)
+	}
+	// With no timeline, the failure event has the conclusion.
+	if w, ok := WhyFailed([]events.Record{{Event: "job.failure", Reason: "job", Details: map[string]any{"conclusion": "timed_out"}}}); !ok || !strings.Contains(w.Reason, "time limit") {
+		t.Errorf("no timeline: %v %+v", ok, w)
+	}
+	if w, ok := of("job", "startup_failure"); ok {
+		t.Errorf("a job that did not start: %+v", w)
+	}
+}
+
+func TestJobPage(t *testing.T) {
+	r := events.Record{Repo: "acme/app", RunID: "7", JobID: "9"}
+	if s := JobPage("ghe.example.com", r); s != "https://ghe.example.com/acme/app/actions/runs/7/job/9" {
+		t.Error(s)
+	}
+	for _, bad := range []events.Record{{Repo: "acme/app\x1b[2J", RunID: "7", JobID: "9"}, {Repo: "acme/app", RunID: "x", JobID: "9"}, {Repo: "a/b/c", RunID: "7", JobID: "9"}, {Repo: "acme/app", RunID: "7"}} {
+		if s := JobPage("github.com", bad); s != "" {
+			t.Errorf("%+v: %s", bad, s)
+		}
+	}
+}

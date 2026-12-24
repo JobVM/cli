@@ -138,11 +138,18 @@ func defaultDisk(fam string) string {
 	return "pd-balanced"
 }
 
+// disk returns the price of a boot disk with no provisioned value in USD
+// per GiB-hour: the capacity, and for Hyperdisk Balanced the default
+// performance above the baseline (machine.HyperdiskDefaultPerfGBHour).
 func (b *Book) disk(region, t string) float64 {
-	if p, ok := b.Disks[region][t]; ok {
-		return p
+	p, ok := b.Disks[region][t]
+	if !ok {
+		p = b.Disks["us-central1"][t]
 	}
-	return b.Disks["us-central1"][t]
+	if t == "hyperdisk-balanced" && p > 0 {
+		p += machine.HyperdiskDefaultPerfGBHour
+	}
+	return p
 }
 
 // Shapes returns the predefined machine types of the JobVM families in a

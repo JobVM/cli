@@ -61,8 +61,14 @@ type HealthDNS struct {
 
 // HealthTCP is the TCP part of a report.
 type HealthTCP struct {
-	N            uint64  `json:"n"`
-	Fail         uint64  `json:"fail"`
+	N    uint64 `json:"n"`
+	Fail uint64 `json:"fail"`
+	// Superseded: connects that lost a race of connects to the same host.
+	// A plugin of 1.2.1 or older counts them in Fail.
+	Superseded uint64 `json:"superseded,omitempty"`
+	// IPv6Lost: no IPv6 connect of the job worked, and this many lost to
+	// an IPv4 connect. They are in Fail.
+	IPv6Lost     uint64  `json:"ipv6_lost,omitempty"`
 	Refused      uint64  `json:"refused,omitempty"`
 	Timeout      uint64  `json:"timeout,omitempty"`
 	Resets       uint64  `json:"resets,omitempty"`

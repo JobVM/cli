@@ -78,7 +78,7 @@ func TestImageStepUnknown(t *testing.T) {
 	}
 }
 
-// A folder with a space is quoted in each printed cd and -chdir command.
+// A folder with a space is quoted in each printed -chdir command.
 func TestNextStepsQuoteDir(t *testing.T) {
 	var out bytes.Buffer
 	dir := t.TempDir() + "/my install"
@@ -87,7 +87,7 @@ func TestNextStepsQuoteDir(t *testing.T) {
 		t.Fatalf("%d %v\n%s", code, err, out.String())
 	}
 	s := out.String()
-	for _, w := range []string{"cd '" + dir + "' && ", "-chdir='" + dir + "' output -raw setup_url", "--tf '" + dir + "'"} {
+	for _, w := range []string{"-chdir='" + dir + "' init && ", "-chdir='" + dir + "' plan ", "-chdir='" + dir + "' apply ", "-chdir='" + dir + "' output -raw setup_url", "--tf '" + dir + "'"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)
 		}

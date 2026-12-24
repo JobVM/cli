@@ -9,6 +9,929 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.3.0] - 2026-12-24
+
+### Highlights
+
+- The admin console (`enable_console = true`) has a new page with all
+  jobs, and the page of a job starts with the result, the cause and the
+  next step. Charts show the last 14 days, the start phases, the VM
+  sizes and the cache.
+- The `max_vms` of a fleet holds when many jobs start at the same time.
+  The limit is not absolute, for example when the state store fails. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#many-jobs-at-the-same-time).
+- Strict isolation: three security fixes. One applies to the default
+  settings of the eBPF plugin and needs a new runner image. The others
+  apply to the `jobvm-otelcol` collector and to your own image without
+  `nft`.
+- Out of memory: when the kernel stops a process of a job, the runner
+  continues, and usually only the step fails. `jobvm logs` tells the
+  reason. When the VM was full, the run page has a warning too.
+- `jobvm logs` tells why a job failed, when JobVM knows it, and why its
+  start was slow. The message of a wrong label has the nearest valid
+  label. `jobvm doctor` shows the problems first.
+- Slow VM starts: when a VM insert has no answer, the second insert
+  tries another disk type, zone or machine family, at most 3 options.
+- Cost: the estimate has the full price of a Hyperdisk boot disk, and
+  two new settings can lower the disk cost. The `max_usd_month` of a
+  warm pool counts more parts of the price, and only the hours of the
+  schedule.
+- `jobvm install` stops before the apply when the plan deletes or
+  replaces the data or the identity of an install.
+
+### Upgrade notes
+
+- Strict isolation (also each GitLab job): upgrade soon, and use a new
+  runner image. This version has three security fixes for it (see
+  Security). An image family gives you the new image without an action.
+  A fixed image name needs the new name, and your own image needs a new
+  build with `nftables`.
+- `insights = true` (the default): run `terraform apply` with the new
+  module version. A new controller image alone is not sufficient. The
+  table and the view `job_facts` get the new columns `runner_swap_ms`
+  and `oom_cause`. `job_ms` and `queue_to_start_ms` have a value only
+  for a job that ran. The view also corrects the days that are in the
+  table already. Without this apply, `jobvm insights` can still advise a
+  larger `ram=` for a job that reached the memory limit of a container.
+- Spend limits (`spend_limit_daily_usd`, `spend_limit_monthly_usd`,
+  `spend_limit_owners`): raise them if you want the same number of jobs
+  on c4, c4a, c4d, n4, n4a and n4d. The estimate of these jobs is
+  higher, so they reach a limit earlier. With a 75 GB disk, each VM hour
+  counts 0.0092 USD more. In us-central1, this is about 20 % for
+  `c4d-standard-2` spot and about 29 % for `n4a-standard-2` spot. The
+  bill does not change.
+- Warm pools with `max_usd_month`: calculate the new cost before the
+  upgrade, and raise the limit if necessary. Else a pool can get fewer
+  VMs, also 0, and its jobs get new VMs. The cost now has the higher
+  price of a Hyperdisk boot disk in each mode, and in mode `hot` also
+  the external IP and the Local SSD. A pool with a weekly schedule can
+  get more VMs, up to its size. About one hour after the upgrade, `jobvm
+  doctor` shows the smallest sufficient limit in `gcp.pool-advisor`.
+- Warm pools: a default hot pool (`pool_default`) with `hours = "0-24"`
+  now has VMs on each day of `days`, so it costs more than before.
+  Before, a fault gave it no VM from the second day in a row.
+- Fleets with `max_vms`: jobs can wait longer than before, because the
+  limit now holds in a burst. Raise `max_vms` of the fleet if you want
+  more VMs at the same time. While a controller of version 1.2.1 or
+  older runs, for example during the upgrade, the limit is not exact.
+- Terraform and OpenTofu versions: the module works again with Terraform
+  1.9 to 1.11 and with OpenTofu 1.9. Version 1.2.1 of the module needs
+  Terraform 1.12 or later, or OpenTofu 1.10 or later.
+- Terraform variables: `disk_default_iops` and `disk_default_mbps` are
+  new, and no action is necessary. The default does not change the
+  disks. No variable is removed or has a new name, and no older default
+  is different.
+- Alerts (`alerts` set): the apply changes the text of the alert
+  policies in place, and no action is necessary. No threshold is
+  different. Change a filter or a script of your own that reads the old
+  text.
+- Alerts of GitLab CI (preview) with `gitlab.launch = true` and `alerts`
+  set: you can get new alerts, because the launches of GitLab jobs now
+  count. The alerts are "JobVM: a job could not get a VM (no capacity)"
+  and "JobVM: launch error rate".
+- Alert on infrastructure failures: fewer jobs count, and no action is
+  necessary. When the kernel log shows a memory limit inside the job,
+  the job no longer has the failure class `oom_kill`. A failed test with
+  some failed connections to GitHub no longer has the class
+  `network_github`.
+- Billing data with instance templates (the default): `jobvm cost
+  --real`, `--billing-table` and your own reports by label show more
+  cost for some jobs, and no action is necessary. Some boot disks now
+  have the labels of the VM (see Fixed), and the others have none. The
+  labels do not change the bill.
+- eBPF plugin: use a new runner image also for the fixes of the security
+  events, the failed TCP connects and the health report.
+- Own image without `nft` and strict isolation: install `nftables` in
+  the image to keep IPv6. Else, when `ip6tables` fails on a VM with
+  IPv6, the job has no IPv6, also no `::1`.
+- Slow VM starts: an install with one zone can now start a second VM for
+  a slow start, when the job can use more than one machine family. In
+  all installs, the second VM can be an on-demand VM when no spot option
+  has free quota. To turn the second VM off, set `insert_hedge_after =
+  "0s"`. The default stays 30 s.
+- Savings: you can see other numbers after the upgrade, and no action is
+  necessary. The values for 30 days now use the days that have data (see
+  Changed).
+- The `jobvm` command: install the new version on each computer that you
+  use it on. An upgrade of the controller does not change the command.
+  - `jobvm install` can refuse a plan that it applied before (see
+    Changed). A refusal has exit code 2, and the JSON has no
+    `next_command`. A first install needs `iam.serviceAccounts.get`.
+  - `jobvm upgrade --dir DIR` stops when a flag has another value than
+    `DIR/main.tf`. When `main.tf` has an expression for the project, the
+    region or the name, give the flag.
+  - `jobvm cost`: the text line `saving:` is now `saving, VMs and boot
+    disks only:`. Change a script that reads it.
+  - `jobvm cache report` reads 14 days by default, not 7. Set `--since
+    7d` in a script that needs the old period.
+  - `jobvm doctor`: the text output is shorter and has another order. A
+    script must read `--json`, which has the same fields and the same
+    order. `-v` shows all details.
+  - `jobvm doctor`: the new check `gh.repo-access` can give FAIL for a
+    repository of `--repo`, and `gh.workflow-run-event` can give WARN.
+    `pre.gcp.installs` needs `iam.serviceAccounts.list` to check the
+    other regions. It can give WARN for an install whose env is not
+    known.
+  - `--repo` now filters the reports. A command that cannot filter gives
+    an error, for example `jobvm usage --repo`. Remove the flag there.
+- Console: the menu and some page names are different, and all addresses
+  are the same. For example, Right-sizing is now VM sizes, and Doctor is
+  Checks.
+- Your own queries and dashboards of the start times: after a runner
+  swap, `job.timeline` and `jobvm_job_phase_seconds` have the phase
+  `runner_swap` in place of `github_webhook`. A job that no runner took
+  has no phase `job`. The wait for a full fleet has the reason `fleet`
+  in `wait_ms_by_reason`, not `launch_error`.
+- Optimizer: an outcome can have the new verdict `not_measured`, and no
+  action is necessary. The upgrade removes old verdicts that used
+  another metric.
+- Rollback to 1.2.1: first remove `disk_default_iops` and
+  `disk_default_mbps` from `main.tf`. Else `terraform plan` stops,
+  because the 1.2.1 module does not have them. After the rollback, the
+  security fixes of the controller and of the VM agent are gone, and the
+  limit of a fleet does not hold in a burst. See
+  [docs/upgrade.md](https://jobvm.dev/docs/upgrade#rollback).
+
+### Security
+
+The AWS preview problems are in versions 1.1.0 to 1.2.1. The other
+problems are in versions 0.1.0 to 1.2.1.
+- Strict isolation (also each GitLab job) with the `jobvm-otelcol`
+  collector (`vm_otelcol_version` set; the default is off): a job could
+  read the access token of the VM service account from the process list.
+  The agent put the token on a `curl` command line, and a download can
+  still run when the job starts. The token now goes to `curl` on stdin,
+  and also the proxy URL. Without strict isolation, a job can get this
+  token from the metadata server, as before.
+- Strict isolation on your own image without `nft`: when `ip6tables`
+  failed, the job started with the IPv6 address of the metadata server
+  open. Now the agent turns IPv6 off in the VM, and the job has no
+  `::1`. A warning in the job log says so. When it cannot turn IPv6 off,
+  no runner starts. This had an effect only on a VM with IPv6; JobVM
+  does not turn on IPv6 for its VMs. The build of a JobVM image now
+  installs `nftables` and stops when `nft` does not work. See
+  [docs/security.md](https://jobvm.dev/docs/security#strict-isolation-isolationstrict).
+- Strict isolation (also each GitLab job) with the profile upload of the
+  eBPF plugin (on by default): the signed upload policy goes to `curl`
+  on stdin. Before, a process of the job that lived longer than the
+  runner could read it and write files in the profile folder of its own
+  VM. The fix needs a new runner image.
+- Security events: some reads of the runner process and of its
+  credential files gave no event. They now give one. The events are
+  detection, not protection. The fix needs a new runner image. A process
+  in a container that reads its own memory no longer gives
+  `process_memory_read`. See
+  [docs/ebpf.md](https://jobvm.dev/docs/ebpf#reads-of-the-runner-process).
+- AWS preview: the agent no longer puts the signed identity of the VM on
+  a command line when it sends the guest facts. With strict isolation, a
+  job could read it there and send false facts of its own VM.
+- AWS preview Terraform module: the controller role can add tags only at
+  a launch. Before, it could put the tag of the install on any instance
+  of the AWS account and then stop or delete it.
+
+### Added
+
+- The console has a page with all jobs (`/console/jobs`): waiting,
+  running, failed and slow jobs, each with the cause in plain words and
+  a link to GitHub or GitLab. A form filters by repository or opens a
+  job ID. When the page reads only a part of the data, it says so and
+  marks the numbers. See
+  [docs/events.md](https://jobvm.dev/docs/events#console-jobs-page).
+- Console, page Overview: charts of the last 14 days show the jobs, the
+  start time (p50 and p95) and the estimated cost of each day. A table
+  has the same numbers. A skipped job does not count. The page reads the
+  state store only, no BigQuery table. The job data comes from the last
+  rules run of the page Optimize, and the link "Read the jobs now"
+  starts a new one.
+- Console, page "Speed and failures": a bar for each phase shows the p50
+  and the p95. The page names the longest step in plain words, with the
+  limit that held the jobs, and marks a phase that is slower than its
+  usual time. The phases of GitLab jobs are on the page and in `jobvm
+  timeline`.
+- Console, page "VM sizes": a bar shows the CPU and the memory use of
+  each job against the VM, with the limit of the next smaller VM. A job
+  that keeps its size has the reason in words.
+- Console, page "Cache": charts show the cache lookups of each day for
+  the 4 key families with the most misses. You see the day when a cache
+  stopped working.
+- Console, page Optimize: bars show the saving of each change. The same
+  change in several repositories is one bar, with the findings inside. A
+  change with no measured saving says "not measured". The list fits on a
+  phone, and the evidence of a finding is closed at first. The page says
+  when the store keeps only a part of the findings.
+- `jobvm logs` with a job shows the start phases of this job, with the
+  slowest first, and one sentence that says why the start was slow.
+- `jobvm status` prints the address of the console and how to sign in,
+  and it has the flag `--json`. When it has no permission to read the
+  controller service, it says "Console: not read" with the reason
+  (`console_error` with `--json`).
+- New doctor check `gh.repo-access` (stage `github`): FAIL when the
+  GitHub App is on the owner but not on a repository of `--repo`. GitHub
+  sends no job of such a repository, so the job waits and no other check
+  sees it. The fix has the page where you add the repository. The check
+  makes one GitHub call for each `--repo` and needs no new App
+  permission.
+- `jobvm install` and `jobvm init` have the flag `--max-vcpus`. It
+  writes `max_vcpus` in `main.tf`. The `settings` of `jobvm install
+  --json` have `max_vcpus` too.
+- The Terraform settings `disk_default_iops` and `disk_default_mbps` set
+  the performance of the default Hyperdisk boot disk. The default does
+  not change the disks. 3000 and 140 select the part with no charge. A
+  slower disk can make jobs longer
+  ([docs/cost.md](https://jobvm.dev/docs/cost#performance-of-the-default-hyperdisk)).
+- Optimizer: the new rule `short_jobs` finds a workflow whose runs start
+  many jobs of 60 s or less, when their VMs run two times the job time
+  or more. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#rules).
+- The event `job.failure` has the run time of the job
+  (`details.job_ms`), and `webhook.received` with `completed` has the
+  result from GitHub (`details.conclusion`).
+
+### Changed
+
+- The `max_vms` of a fleet holds when many jobs start at the same time.
+  Before, a fleet with `max_vms = 1` had 3 VMs after 6 jobs started
+  together. A launch now takes a place, as for the `max_vms` of the
+  install. A hedge VM also counts. A VM that stops does not count. A job
+  of a full fleet waits in a delayed task and starts some seconds after
+  the end of a VM of the fleet. Its launch task gives no HTTP 500 and no
+  ERROR line any more. The limit is not exact while a controller of
+  version 1.2.1 or older runs, for example during the upgrade. A failed
+  call to the state store can also give one VM too many for a short
+  time. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#many-jobs-at-the-same-time).
+- Console: the page of a job starts with the result in one sentence, the
+  cause and the next step. Then it shows links to the job and the run on
+  GitHub or GitLab, the start time, the run time, the machine and an
+  estimate of the cost. The error and the steps come next, with the time
+  and the exit code of each step. The longest step and the slowest part
+  of the start have a mark. The other parts are closed and have a
+  summary of one line. A part with no data is not on the page.
+- Console: the page Overview starts with the checks that have FAIL or
+  WARN, with the reason, the fix and a link. The page Checks (then:
+  Doctor) shows FAIL and WARN first. With no GitHub credential, it shows
+  the next step with a link.
+- The console menu has 5 links and not 12: Overview, Jobs, Optimize,
+  Health and Install. The other pages are in a second row of links. All
+  addresses are the same. Health shows the count of failed checks of the
+  last run. The overview of an install with no finished job links to the
+  setup. The pages Doctor, Right-sizing, Cache health and Onboarding
+  have the names Checks, VM sizes, Cache and Setup. Events, Start time
+  and Capacity have the names Event log, Speed and failures and Spot
+  capacity. The new page Install > Version and license has both values,
+  and each page links to the telemetry page in its footer.
+- Console: the tables fit on a phone. A row of a table with many columns
+  is a block, and each value has the name of its column. Before, the
+  right side of a table could be cut with no sign. A table or a map that
+  still scrolls has a shadow at the side.
+- Console: each page starts with one sentence that says what it answers.
+  The details are in "About this page". Times have the form "2026-12-22
+  22:56 UTC", durations the form "14 min", and prices have the unit USD.
+  The addresses of the documentation on the pages are links.
+- The console and the setup pages have the look of the website: the
+  logo, the colors for light and dark, and the shape of the buttons,
+  tables and labels. WARN and FAIL are filled labels with a mark, and
+  PASS is quiet text. The pages still load no font, no file and no other
+  origin, and the content policy did not change.
+- The console is faster on a busy install:
+  - Speed and failures, Cache, VM sizes and Event log read up to 4 parts
+    of the period at the same time, and only the fields that they use.
+    The CLI commands `jobvm timeline`, `jobvm events` and `jobvm cache
+    report` use the same reader.
+  - When a page cannot read all events in 45 seconds, it shows the part
+    that it read and the time that this part covers. Before, it showed
+    an error.
+  - Jobs, Event log, Speed and failures, Cache, VM sizes and Quotas keep
+    their data for one minute. A reload and more viewers share one read,
+    and the page shows the time of the read.
+  - The overview shows the last check result at once with its age. The
+    link "Run again" runs the checks and shows this run. More clicks on
+    one link, and a reload of the page, start no new run.
+  - The quota check and the Quotas page search fewer log lines, and the
+    Telemetry page reads its records together.
+  - The pages are compressed with gzip. The page Setup is not, because
+    it shows a secret value of the setup form.
+- Savings for 30 days: the console, `jobvm optimize`, `jobvm rightsize`
+  and `jobvm cache report` show the same saving for the same change.
+  Each value uses the days that its own job has data, and tells the
+  number of days. Before, the optimizer used the whole window of 14
+  days. The page VM sizes (then: Right-sizing), `jobvm rightsize` and
+  `jobvm insights` divided by the full period. Thus the numbers of a new
+  install or a new job were too low. A new job with less than 3 days of
+  data counts as 3 days. A job with less than 10 runs uses the days of
+  the install, and the text tells it. When a read stops at its limit,
+  only the days of this read count. `jobvm insights` counts whole days,
+  so its values are only nearly equal. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#rules).
+- The console page Cache and `jobvm cache report` show the saved minutes
+  for 30 days, as the Optimizer does, not for the period. They read the
+  last 14 days, not 7. The JSON field `minutes_30d` is new. Without
+  `--since`, the JSON fields `minutes_saved`, the counts and the bytes
+  are now for 14 days. A script that needs the old period can set
+  `--since 7d`.
+- A wrong label: the message now has the nearest valid label and the
+  address of the label page, for example `unknown key "cpus"; did you
+  mean "cpu=4"?`. It also tells when a comma or a space is between the
+  parts. JobVM suggests nothing when no valid name is near. The job log,
+  `jobvm logs`, the console, the events and the controller log have the
+  same text. For GitLab, the text is in `details.detail` of the event
+  `gitlab.job`.
+- A label in an error message has only ASCII characters and at most
+  about 50 bytes. A message for an unknown `extras=` value is not cut
+  now.
+- Slow VM starts: the second insert after `insert_hedge_after` now uses
+  another disk type in the same zone first, when the job can use one.
+  Then it uses another zone or another machine family. When a full quota
+  or a stockout refuses the second insert, it tries the next option, at
+  most 3. An option without free quota in the quota view of the
+  controller does not count, so a full quota of one machine family no
+  longer stops the second insert. Before, the job waited for the slow
+  insert. An install with one zone now gets the second insert too, when
+  the job can use more than one machine family. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#hedge-of-a-slow-insert).
+  When no spot option has free quota, the second VM can be an on-demand
+  VM. The full job then runs at the on-demand price. A spot-only job
+  never gets an on-demand VM. When many VM starts are slow at the same
+  time, JobVM can start some more VMs that get no job.
+- A job VM on Google Cloud reads most settings with one request to the
+  metadata server, in place of one request for each setting. When that
+  request fails, the VM reads each setting as before.
+- Image warm-up: it now also warms the images of the aliases (`images`)
+  that jobs used in the last 4 days, also of the jobs of a pre-start.
+  Before, it had the default images only, and a job with `image=full` on
+  a `pd-balanced` machine family could wait 2 minutes or more for its VM
+  after a quiet hour. The aliases use one disk at a time, so they need
+  little of the disk quota. After a new image version, the next run (at
+  most 10 min later) warms the new image. Before, it could warm the old
+  image again. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#image-warm-up).
+- Start timeline: the wait after a runner swap has its own phase
+  `runner_swap`. GitHub can give the runner of a job to another job with
+  the same labels, and the first job then waits for a new runner.
+  Before, this wait was in the phase `github_webhook`, so a user saw a
+  slow webhook of GitHub. `jobvm timeline`, the console, the metric
+  `jobvm_job_phase_seconds` and the optimizer now name the swap. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#swaps).
+- Bursts of jobs: the controller uses fewer read requests of the Compute
+  Engine quota. When it knows the zone of a VM, it reads this VM only,
+  not the list of all zones. In a test with fake APIs, one job used 28
+  regional read requests (before: 40). The metric
+  `jobvm_gce_request_duration_seconds` has the new method `get`. See
+  [docs/quotas.md](https://jobvm.dev/docs/quotas#api-rate-limits-of-a-large-install).
+- `jobvm install` stops before the apply when the plan can damage an
+  install. This corrects the known issue of 1.2.1 for `jobvm install`.
+  Before, a copied folder or `backend` block with a new `name` or
+  `region` gave a plan that replaced the first install, and
+  `--approve-apply` applied it. A `terraform apply` that you run
+  yourself has no such check. To make such a change on purpose, run
+  Terraform yourself. The command stops when:
+  - the plan destroys or replaces a resource that holds the identity or
+    the data of an install (for example the controller, a bucket, a
+    dataset, a secret, a launch queue or the network);
+  - the plan replaces a tainted resource that can hold data, and the
+    controller exists already;
+  - the plan creates an install that the project has already;
+  - the plan does not show the name or the project of a new install;
+  - the CLI cannot read the plan.
+
+These refusals have exit code 2. For a new install, the command also
+needs `iam.serviceAccounts.get`. Without it, the command stops with exit
+code 1.
+- `jobvm install` gives a caution when the plan changes the env of an
+  existing controller. The text output also gives one when the plan only
+  takes a resource out of the state (`forget`). After a refusal, the
+  JSON has no `next_command`.
+- The check `pre.gcp.installs` finds an install with the same env in
+  each region of the project, when the account has
+  `iam.serviceAccounts.list`. Without it, the check says that it did not
+  check the other regions. Before, it read one region only.
+- `jobvm upgrade --dir DIR` reads the project, the region and the name
+  from `DIR/main.tf`. It stops when a flag has another value, and when
+  `main.tf` has an expression and the flag is missing. Before, it could
+  write the version of one install into the `main.tf` of another.
+- `jobvm cost` tells which parts of the bill are in the saving and which
+  parts are not. The line `saving:` is now `saving, VMs and boot disks
+  only:`. The JSON has `in_estimate` and `not_in_estimate`.
+- `jobvm doctor`: the text output is shorter and shows the problems
+  first: FAIL, WARN, SKIP, then PASS. A check shows 8 detail lines, and
+  each FAIL line and each read error also when there are more. The lines
+  that the fix names come first. The lines that say `ok` or `PASS` are
+  hidden, and a line tells how many. A PASS or a SKIP shows its read
+  errors, for example HTTP 403 for the list of the tasks. `-v` shows
+  everything. `gcp.quota-headroom` names 3 quotas and the number of the
+  others. The JSON output has the same fields and the same order.
+- The doctor check `gcp.tasks` reads each launch queue. Before, it read
+  only the first one, and the default is 4.
+- `jobvm` commands are not silent while they work. After 2 seconds with
+  no output, one line on the terminal tells what the command does, for
+  example `jobvm: reads job events, 2,400 so far (12 s)`. The line goes
+  away before the output. There is no line with `--json`, or when the
+  output goes to a pipe or a file. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#progress-line).
+- `jobvm usage` and the doctor check `gcp.job-usage` are faster. They
+  list the state bucket one time and read only the counts that exist.
+  Without the permission `storage.objects.list`, they read all keys as
+  before. When the bucket lists a count that the read does not find, the
+  command and the check say that the count is incomplete
+  (`counts_not_found` in the JSON).
+- `jobvm status` is faster: it reads the VMs, the task queues and the
+  repositories at the same time. A part that it cannot read does not
+  hide the other parts. Without `--repo`, it does not start `gh`. `jobvm
+  status` and the doctor check `gcp.vms` ask only for the VM fields that
+  they show.
+- `jobvm quota plan` is faster: it reads the regions at the same time,
+  and the global quotas one time. It sends at most 8 calls at the same
+  time.
+- When `gcloud` takes 2 seconds or more to give a token, `jobvm` prints
+  a note on the terminal: `gcloud auth application-default login` makes
+  each command faster.
+- `jobvm insights` reads up to 10000 rows of each view by default
+  (before: 1000). The query cost is the same. When a query reaches the
+  limit, the report says first that it has only a part of the jobs.
+- `jobvm logs --since` also takes days, for example `7d`.
+- Alert texts: each alert tells what occurred, if jobs stop, what to do
+  first and what to do then. With the console on, the first step is a
+  link to the correct console page; else it is a `jobvm` command. The
+  apply of this version updates the alert policies in place
+  ([docs/observability.md](https://jobvm.dev/docs/observability#the-text-of-an-alert)).
+- Your own builds of the full and slim arm64 images: the build VM is now
+  on-demand by default, so a build costs more. Set
+  `JOBVM_PREEMPTIBLE=true` for the spot price.
+
+### Fixed
+
+- Out of memory: when the kernel stopped a process of a job, systemd
+  also stopped the runner on Ubuntu 24.04 (systemd 253 and newer).
+  GitHub then showed only "The runner has received a shutdown signal",
+  and the last steps and the job summary did not run. Now the runner
+  continues, and usually only the step fails. When the VM was full, the
+  run page has a warning with the memory used, the memory of the VM and
+  a larger `ram=` value. With `job_summary = false`, there is no
+  warning. See
+  [docs/troubleshooting.md](https://jobvm.dev/docs/troubleshooting#the-job-needs-more-memory).
+- Out of memory at a memory limit inside the job, for example `docker
+  run --memory`: JobVM no longer makes a larger VM, and the job summary,
+  `jobvm optimize` and `jobvm insights` no longer advise one. The job
+  summary and `jobvm logs` name the limit. Before, such a kill made the
+  VMs of `ram=auto` and `cpu=auto` larger for the next 7 days. Now only
+  a kill on a full VM does, or a kill with a cause that is only probable
+  or not known. When the kernel log shows the limit, the job no longer
+  has the failure class `oom_kill`, so it does not count for the alert
+  on infrastructure failures. Without the log, the text says what is
+  probable. The event `job.failure` has the new detail `oom_cause`. See
+  [docs/job-summary.md](https://jobvm.dev/docs/job-summary#the-cause-of-an-oom-kill).
+- When GitHub sends no `completed` webhook, the controller now repairs
+  the job end. Sometimes its delivery list shows no failed delivery
+  either. The VM then stayed powered off for 15 to 25 minutes, and the
+  job had no `job.timeline`, no cost and no re-run after a preemption.
+  Now the controller asks GitHub for the job 2 to 3 minutes after the
+  power-off and does the normal job end. With a low GitHub API budget,
+  it does not ask. `webhook.received` has `details.repaired`, and
+  `job.timeline` has `details.completed_repaired`. See
+  [docs/architecture.md](https://jobvm.dev/docs/architecture#a-lost-completed-webhook).
+- A waiting job uses the second VM of a slow VM start. When a job took
+  the VM of another job, the other job waited for the VM of the first
+  job. When that VM start had no answer, the second VM started, but it
+  did not count for the waiting job. The job could wait more than 5
+  minutes.
+- Matrix with `strategy.max-parallel`: a job that waits for `max_vms` or
+  `max_vcpus` does not lose its launch any more. A late copy of an
+  earlier try took the place of the job in the wait list, and the next
+  launch of the job then ended with no VM and no new try. The job waited
+  until the reconciler found it. In a test with 30 jobs and a full
+  install for one hour, 1 to 4 jobs were lost in 37 of 60 runs.
+- A job whose spot VM is preempted before the job starts gets a new VM
+  in about 1 minute, also when the state store failed at the start of
+  the job. Before, a short store failure could lose the record of the
+  job. The job then waited for the scan of queued jobs, usually 5 to 10
+  minutes.
+- A new runner image that Google Cloud refuses (HTTP 403) for some
+  minutes no longer fails each job. The controller uses the last image
+  of the family, when this controller instance read it in the last 24
+  hours, can still read it, and its owner did not deprecate it. Else the
+  job waits up to about 5 minutes. After that time, the refusal is a
+  missing permission: the job fails with the same clear error as before,
+  and a later job can fail at once. New event reasons: `launch.fallback`
+  `older_image` and `launch.skip` `image_wait`. See
+  [docs/labels.md](https://jobvm.dev/docs/labels#a-refused-image).
+- A zone of Google Cloud that does not answer no longer fails the lookup
+  of a VM by its name in all zones. The lookup now tells which zones did
+  not answer, and a launch tries these zones last. A cache or token
+  request of a VM in such a zone is no longer refused as from a VM that
+  is gone: it can try again. The cleanup of a job tries again for about
+  5 minutes. Then the janitor deletes the VM later. When the zone
+  answers again, a launch replaces a VM that has no runner registration,
+  and the janitor keeps the registration of the new VM of the job. The
+  lists of all VMs (for the caps, the license count, the janitor and the
+  check of queued jobs) did not change, so jobs can still wait until the
+  zone answers.
+- `jobvm logs` of a failed job says the reason and the next step, when
+  JobVM knows them. Examples: JobVM stopped the job itself for a wrong
+  label, the job ran out of memory, or GitHub ended it at its
+  `timeout-minutes`. A process that the kernel stopped is the cause only
+  when its step failed. For a canceled job, for a job at its time limit
+  and for a process outside the job, the text gives it as an additional
+  fact. The command also gives the address of the job page on GitHub,
+  because only GitHub has the output of the steps. Before, it gave a
+  reason only for a job that waits. The page of a job in the console
+  uses the same rules.
+- `jobvm logs` with a job that ran on the VM of another job now prints
+  the log of that VM. Before, it printed only a command to run, or no
+  log.
+- `jobvm logs` and the console: a GitLab job with a VM does not say that
+  it has no runner. JobVM learns the start of a GitLab job only at its
+  end.
+- The cost estimate has the price of the Hyperdisk performance above
+  3,000 IOPS and 140 MiB/s. Google gives a disk with no set value more
+  than that and bills it: 0.0092 USD per hour for 75 GB. JobVM and its
+  docs said that this part is free. The estimate of a job on c4, c4a,
+  c4d, n4, n4a and n4d is now higher, and the spend limits count this
+  part. The bill does not change. The price tables have it too.
+- With instance templates (the default), some boot disks now have the
+  labels of the VM. These are the boot disks with another size, type,
+  image or disk performance than the template disk (for example the
+  Hyperdisk of a c4d VM), and the boot disk of a VM with a local SSD or
+  a sticky disk. All other boot disks still have no labels. `jobvm cost
+  --real`, `--billing-table` and the insights views leave out the cost
+  of a disk without labels.
+- Warm pools: `max_usd_month` now counts the price of a running pool VM
+  (mode `hot`) with its Local SSD, its external IP and its GPU machine
+  type. Before, a pool with one of these could cost more than its limit:
+  the Local SSD is 0.041 USD an hour for one on-demand disk in
+  us-central1, and the external IP is 0.005 (spot 0.0025). A region with
+  no price for the machine type now uses the us-central1 price; before,
+  only the disk counted. A T4 GPU (`gpu=t4`) still does not count. When
+  no price exists, the controller logs a warning. The advice of the pool
+  advisor uses the same prices, so GPU machine types and regions with no
+  own price get advice too.
+- Warm pools: `max_usd_month` now uses the hours in which the schedule
+  has VMs, not 730 hours. Before, a default hot pool (`pool_default`)
+  with a limit from 13 to 40 USD never had a VM, although one VM costs
+  about 13 USD a month in the working hours. When the limit makes a pool
+  smaller than its size, the controller logs a warning, and `jobvm
+  doctor` gives WARN in `gcp.pool-advisor`. Both show the smallest limit
+  that allows the size.
+- Warm pools: `pool_default` with `hours = "0-24"` had no VM from the
+  second day in a row, because the end of a day and the start of the
+  next day are at the same minute. The pool now keeps its VMs, so it
+  costs more than before.
+- API rate limits of Compute Engine: the controller now also tries a
+  call again after the answer HTTP 403 with the reason
+  `rateLimitExceeded`, at most 3 times. Before, it did this only after
+  HTTP 429 and 5xx, and a rate limit in a burst failed the try of the
+  launch or cleanup task. The waits before the retries are now random,
+  so the refused calls do not come back at the same time. A completed
+  webhook of a matrix with `max-parallel` waits at most 4 seconds for
+  the VM list and then leaves the work to a task, so GitHub gets its
+  answer in time.
+- Many jobs that wait for `max_vms` or `max_vcpus` use about half of the
+  GitHub API calls. Each waiting job reads its status on GitHub about
+  once in 8 minutes, not at each try. A job with a free place still
+  reads its status before its VM starts. The event `job.check` has the
+  new reason `cap_full_skip`.
+- `max_vms` and `max_vcpus`: a GitHub launch keeps its place when the
+  provider says that the VM exists and the check of the VM fails. The
+  place ends at most 3 minutes later. Before, it ended at once, and one
+  VM too many could start. GitLab launches did this already.
+- Warm pool: a job gets no second VM after a pool VM whose start gave an
+  error and that stayed. When a cap or a quota was full, the job waited
+  in a delayed task, and that task did not look for the pool VM. Before,
+  the job got a second VM when a place was free. This applies to GitHub
+  and GitLab jobs.
+- A VM with no job does not stay until its 6 h limit in this case: a job
+  of another VM ran on it for a few seconds, and Cloud Tasks delivered
+  its launch task two times. The janitor now deletes the second VM.
+- A new VM for a lost job keeps a job label with a line break as one
+  label. Before, the runner of the new VM got two labels, so the job did
+  not start on it.
+- A Hyperdisk boot disk that is too small for its IOPS setting no longer
+  stops the VM. Google allows at most 500 IOPS for each GiB and refuses
+  the VM above that, for example `disk=20/disk=fast` on c4d (15,000 IOPS
+  need 30 GB). JobVM now lowers the IOPS and the throughput of such a
+  disk to the limit.
+- Quota view: a Hyperdisk Balanced disk at the baseline (3,000 IOPS and
+  140 MiB/s) no longer counts in the usage of the IOPS and throughput
+  quotas. Google does not count it. With many such disks, the view could
+  skip a launch option that had enough quota. See
+  [docs/quotas.md](https://jobvm.dev/docs/quotas#hyperdisk-quotas-in-the-quota-view).
+- Warm pools: a schedule entry in the hour that does not exist at a
+  clock change did not run. A pool with an end in that hour stayed on
+  for 24 hours. The entry now runs at the change.
+- Pre-start: the VM of a pre-start now has the settings of a normal
+  launch. With `cpu=auto` or `ram=auto`, it has the size from the job
+  history; before, it had the default size. In the license degraded
+  mode, a pre-start makes no VM when 2 runners run; before, it could
+  start a third runner. The later job gets a normal launch. A pre-start
+  VM also has the license notice.
+- Worker pools: a worker with a provider that is not healthy claims no
+  offer. Before, each job that it took failed there and moved to the
+  next pool, also when another worker of the pool was free. The
+  controller also gets the "not healthy" heartbeat when the error text
+  is long.
+- Worker pools with Firecracker (prototype): without a ready pool, 3
+  failed boots in a row made the worker not healthy until a restart. It
+  now tries again after 1 minute.
+- A runner image with its own job-started or job-completed hook that has
+  no execute permission no longer fails the job. This occurred when
+  JobVM added a hook of its own, for example for the cache settings or
+  the job summary. The hook now runs with `bash -e`, as the runner does
+  it. Its exit code has the same effect as before.
+- Strict isolation on an image without `nft`: the agent waits up to 5 s
+  for the lock of `iptables`. Before, a busy lock stopped the start of
+  the runner.
+- A job VM that gets no connection for a bundle download at boot tries
+  again after 3 s in place of 11 s. The first three tries wait 2, 3 and
+  5 s for the connection. The total time limit is the same. With an HTTP
+  proxy, each try waits 10 s as before.
+- Failure class `network_github`: a job with a failed test no longer
+  gets this class only because 3 connections to GitHub failed. The first
+  error line of the failed step must also tell about a connection.
+  Network errors of the runner itself still give the class. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#failure-classes).
+- A job that no runner took has no run time now. Before, the phase `job`
+  of `job.timeline` and `job_ms` in the insights were its time in the
+  queue, so a sum of the run times was too high. `jobvm insights`, the
+  optimizer and the insights views also leave out this time for the jobs
+  of older releases. In the views, `queue_to_start_ms` also has no value
+  for such a job.
+- `job.timeline`: `wait_ms_by_reason` has the correct waits of a job. It
+  keeps the earlier waits when a runner swap starts a second launch;
+  before, it had only the waits after the swap. The wait for a fleet at
+  its `max_vms` has the reason `fleet`, not `launch_error`. The wait for
+  a refused image has the new reason `image_wait`.
+- Console: a link to a page opens this page after the login, also from
+  GitHub or from a chat. Before, the login always went to the Overview.
+  The session cookie stays `SameSite=Strict`, and only an address of a
+  console page is accepted. When a session ends before you send a form,
+  the login page tells that the change was not saved. The login page
+  shows the command with the real name of the secret, and the role that
+  you need to read it.
+- Console: a failed read shows "No data: the read failed." on the pages
+  Speed and failures, VM sizes, Cache, Event log, Checks, Telemetry and
+  Optimize. Before, the page could show "0.00 %", "0.00 USD" or "No
+  failed or cancelled jobs" after a failed read.
+- Console: the page of a job that runs now shows its state, its VM and
+  its start steps. Before, it was a plain "404 page not found". A wrong
+  or old link now gives a console page with the reason and a link.
+- Console: with a list of excluded repositories, a job with no
+  repository in its events gives the page "Not found", also for its
+  flame graph. Before, the page showed the VM and the steps of the job.
+- Console: an install that uses only GitLab does not ask for a GitHub
+  App. The Setup page has the GitLab steps, and the check of the GitHub
+  credential is SKIP. It stays FAIL when a setting names GitHub (for
+  example `allowed_owners`) or a GitHub webhook came.
+- Console: a fault (panic) in a parallel read of a page no longer stops
+  the controller. The page shows an error for that read and keeps the
+  other data, and the log has one ERROR line with the stack.
+- Console: the footer of the finding page does not say "Read-only": the
+  page has forms.
+- Console and CLI: correct words for one job, one finding and one
+  action.
+- A saving that is not known says "not measured" in the console, in
+  `jobvm cache report`, `jobvm rightsize` and `jobvm optimize`. Before,
+  it was "0.0 minutes" or "0.00 USD". This includes a saving with no
+  known list price (basis `no_data` in the JSON).
+  - The tables of `jobvm optimize` and `jobvm insights` show `-` for it.
+  - A saving that is only partly known says "at least". A total says "at
+    least" only when that is sure. Else it says "about" and "Some
+    savings are only partly measured". The new JSON field is
+    `partly_known`.
+  - A measured cache saving of zero says "no saving in the measured
+    times". A miss that was not slower has no negative cost.
+  - Without a suggestion, VM sizes and `jobvm rightsize` say "No
+    suggestion".
+  - The texts of a finding name only the parts of a saving that have a
+    value, for example "40 minutes" and not "0.00 USD and 40 minutes". A
+    finding about CO2e shows its value.
+- Optimize: the finding page tells the result of a status change. A new
+  reason for the same status is saved as a row of the history. Before,
+  it was lost.
+- Optimize: a double click on "Open draft PR" gives the pull request,
+  not a conflict error. The page names the repository and the file next
+  to the button.
+- Cache report and the console page Cache: the finding about keys with
+  the same content shows a readable size, for example 210 MB, and one
+  key. The console has the list of the keys in a closed part. The new
+  JSON fields `keys` (at most 50) and `key_count` have them too.
+- `jobvm cache report`, `jobvm rightsize` and `jobvm optimize`: a line
+  feed in a cache key, a job name or another name does not make a new
+  line.
+- Cache report and optimizer: `slow_restore` no longer tells you to
+  remove a good cache. It compared all jobs with a hit to all jobs with
+  a miss, so a job that got longer over some days made its cache look
+  bad. It now compares successful jobs near in time, needs 5 misses at
+  different times, and ignores a restore of less than 5 s. The title no
+  longer says that a cache costs more than it saves when a hit does save
+  time. The confidence is `medium` at most. The miss cost of the report
+  uses the same comparison.
+- Optimizer, outcome check: a good change could get the verdict
+  `regressed` or `no_effect`, because most rules compared the p50 job
+  time. Now each rule has a metric that a good change makes smaller:
+  `short_jobs` the VM time of each run, a smaller VM the vCPU time, a
+  launch hold the time on hold, spot preemption the rate of preempted
+  jobs. The baseline of a regression has only the jobs since the first
+  slow commit. A rule with no such metric (for example `path_filter`)
+  gives the new verdict `not_measured` with the reason. No rule gives
+  `verified` when the share of failed jobs grows clearly. For a smaller
+  VM, the verdict also shows the job time. A finding that a person marks
+  `fixed` after `accepted` keeps the time of the change. Old wrong
+  verdicts go away at the upgrade
+  ([docs/optimize.md](https://jobvm.dev/docs/optimize#outcome-check)).
+- Optimizer: a draft pull request changes only the text of the values
+  that it names. Before, it wrote the full workflow file again, so the
+  change could also show new indentation, line ends, folded text or
+  emoji in other lines. A change of a value with a YAML anchor also
+  changed each job that uses the anchor, and a new text for a numeric
+  cache `key` got a number tag, which is not valid YAML. The Optimizer
+  now refuses such an anchor with the check `changes_other_values`. A
+  value that it cannot change in this way gets the check
+  `yaml_form_not_supported`, and a job without `runs-on` gets the check
+  `yaml_path_missing`. An edit of a step with an empty `with:` now
+  works.
+- Optimizer: `same_error` no longer says that one fix can remove all
+  errors when the error line names no cause, for example `exited with
+  code 1` or the line that Docker, Gradle, npm or make adds around the
+  error. Such a finding has the confidence `low`.
+- Failed TCP connects (`tcp_fail_pct`, the finding `tcp_failures`): a
+  connect that a program closed because a parallel connect to the same
+  host was faster is not a failure. Before, many repositories got the
+  finding. A connect with no answer before a retry is still a failure,
+  and so is IPv6 that never works (`tcp.ipv6_lost` in the health
+  report). The network probes of the agent before the runner start do
+  not count. This fix needs a new runner image. See
+  [docs/ebpf.md](https://jobvm.dev/docs/ebpf#failed-and-superseded-connects).
+- Health report of the eBPF plugin: most jobs with 13 or more steps lost
+  the list of the processes with the most CPU time, and some lost the
+  list of the tools. The insights views `process_facts` and `tool_facts`
+  then had no rows for them. The report keeps its limit of 8 KiB, but it
+  now first drops the pressure and disk values of the short steps, and
+  then the last entries of the lists. In the reports of one day of our
+  CI, 99.8% of the jobs keep processes (before: 47%) and all jobs keep
+  tools (before: 74%). In exchange, 36% of the steps have no pressure
+  and disk values (before: 22%). This fix needs a new runner image. Old
+  and new images work with old and new controllers. See
+  [docs/ebpf.md](https://jobvm.dev/docs/ebpf#job-facts).
+- The event `job.security` has no warning for the apt hook of
+  `needrestart`. After each `apt install` of a job, this Ubuntu tool
+  reads the environment of all processes, on Ubuntu 24.04 and 26.04 two
+  times. These reads now have the severity `info`. Each other start of
+  the tool stays a warning. This fix needs a new runner image. See
+  [docs/ebpf.md](https://jobvm.dev/docs/ebpf#security-notable-events).
+- `--repo` had no effect in `jobvm events`, `timeline`, `rightsize`,
+  `cache report` and `optimize`: the report had the jobs of all
+  repositories. Now these commands filter. A command that cannot filter,
+  for example `jobvm usage`, gives an error. A report with no data for
+  the repository says which data it did not find. `--repo ""` is an
+  error.
+- `--since` refuses more than 3650 days. Before, a very large number of
+  days gave a wrong time.
+- Logs: an HTTP 429 of Cloud Logging (more than 60 reads in one minute
+  for a project) no longer ends a report or a doctor check with an
+  error. The reader waits, at most 75 seconds in total for a command or
+  a page, and reads the same page again. The console and the CLI also
+  count their own reads and stay below the limit. A command prints a
+  line on stderr when it waits longer than 3 seconds for this.
+- Quotas: a request to the controller with `QUOTA_EXCEEDED` in its URL
+  no longer counts as a quota error.
+- `jobvm doctor`: the check `gcp.quota-headroom` uses only the last 7
+  days. The controller deleted the older days, and then the write of the
+  state brought them back. An old peak thus gave WARN for weeks. The new
+  controller cleans the stored state at its first janitor run. The new
+  CLI also ignores the old days of an older controller.
+- `jobvm doctor`: the fix of `gcp.quota-headroom` solves each quota of
+  the WARN. The details have one `ask for` line with the `gcloud`
+  command for each of them, also for a peak above the threshold. A
+  request that waits for Google is not sent again. Before, the fix was
+  `jobvm quota request`, which asks for the planned peak only.
+- `jobvm doctor` and the console page **Quotas**: a quota gets a request
+  command only when its present limit is known and is less than the
+  value of the request. Before, a command could ask for less than the
+  present limit.
+- `jobvm doctor`: the fix of `gcp.quota` no longer names open requests
+  that do not exist, or the doctor flag `--max-vms`. It says when no
+  action is necessary, and it names a request that waits or that Google
+  denied.
+- `jobvm doctor`: `gcp.quota-headroom` tells when it cannot read the
+  quota view of the controller. Before, it gave PASS with no word about
+  it.
+- `jobvm doctor`: `gh.stuck` gives WARN `cannot read OWNER/REPO: HTTP
+  404` for a repository that your GitHub token cannot read. Before, it
+  gave PASS with "0 jobvm jobs queued". `gh.latency` names the same
+  cause. Its fix no longer tells you to run a job.
+- Doctor: a GitHub App without the event `workflow_run` has its own
+  WARN, `gh.workflow-run-event`, with the effect (no data in the view
+  `run_paths`) and the link to the App settings. Before, it was a part
+  of `gh.auth`, and another problem of the App could hide it.
+- `jobvm spend`, `control`, `usage`, `license` and `telemetry`: when the
+  connection ends before the end of an answer of the state bucket, the
+  command gives an error. Before, it used the part that it had: `jobvm
+  spend resume` could say that no stop is active, `jobvm usage` could
+  show too few jobs, and `jobvm control set-mode` could lose the
+  history.
+- The module works again with Terraform 1.9 to 1.11 and OpenTofu 1.9.
+  Before, `terraform validate` and `terraform plan` failed with "Attempt
+  to get attribute from null value" in `gitlab.tf`, also with no GitLab
+  setting. With a release up to 1.2.1, use Terraform 1.12 or later, or
+  OpenTofu 1.10 or later.
+- `jobvm install` checks the version of Terraform or OpenTofu before the
+  first change. Before, it turned on the APIs and wrote `main.tf`, and
+  then `init` failed.
+- The next steps of `jobvm init` use `-chdir=DIR` in each `terraform`
+  command. Before, one step had `cd DIR`, and the later steps failed in
+  that folder.
+- Each `jobvm` command that finds no Google login names the fix: `gcloud
+  auth application-default login`. Before, only `jobvm install` named
+  it.
+- A wrong `--project` gives the form of a project ID and the command
+  that finds it. A computer with no `git` gets the fix for `git`, not a
+  hint about the network.
+- `jobvm help COMMAND` shows the help of that command. Before, it showed
+  the list of all commands. `-h` gives exit code 0 also for `license`,
+  `spend`, `control`, `cache`, `telemetry` and `setup`.
+- `jobvm init` gives a warning when the region is not in its region
+  list, for example `us-centrl1`. `jobvm uninstall` without a Google
+  login gives exit code 2, as the other commands do. Before, it gave 1.
+- Messages of the CLI, the doctor, the optimizer and the job log named
+  docs pages that are not on the site. They now give the URL of the
+  public page of the topic, or plain words. The CLI text for a wrong
+  `--region` or `--name` no longer has two points in `does not exist..
+  Check --region`.
+- GitLab CI (preview): the launch metrics (`jobvm_launches_total`,
+  `jobvm_launch_duration_seconds` and `jobvm_launch_fallbacks_total`)
+  now count the launches of GitLab jobs. The alerts "no capacity" and
+  "launch error rate" use these metrics, so an install with GitLab jobs
+  can get new alerts.
+- GitLab CI (preview): the launch events have the same data as those of
+  a GitHub job. The `launch.skip` events of a job that waits or that a
+  spend limit refuses, and the events `launch.advice` `quota_skip` and
+  `launch.fallback` `older_image`, have `details.forge`,
+  `details.job_key` and `details.project_id`. A launch that finds the VM
+  of a parallel try at its insert writes `launch.skip` with the reason
+  `exists`; before, it wrote only a log line.
+- GitLab CI (preview): JobVM reads the lists of jobs, projects and
+  runners completely, or it gives an error. It follows the `Link` header
+  when GitLab sends no `X-Next-Page`; the GitLab documentation says that
+  GitLab.com can leave out some pagination headers. A next link with no
+  page number is an error, not a short list. A list of more than 1000
+  runners is an error too; before, JobVM could make a second runner with
+  the same name.
+- GitLab CI (preview): an answer that ends too early is an error.
+  Before, `jobvm setup gitlab` could read a part of `.gitlab-ci.yml` as
+  the complete file.
+- GitLab CI (preview): the job read of a webhook has a limit of 5 s, not
+  10 s. GitLab.com waits 10 s for the answer and disables a webhook
+  after 4 failures in a row.
+- GitLab CI (preview): the repair poll stops when GitLab answers with a
+  rate limit, and the next poll starts with the other projects. A
+  project of a group stays in the poll list until GitLab answers one
+  poll of it, at most 7 days. With more than 20 projects, the projects
+  in `gitlab.projects` come first, and the others get at least 5 places
+  in turn. Before, a long limit or more than 20 projects could hide a
+  waiting job. The jobs that GitLab sent before an error now count.
+- GitLab CI (preview): JobVM does not take a job when its JobVM tag has
+  a control character, for example a line break. The event is
+  `gitlab.job` `ignored` with `why` `bad_label`. Before, the tag went
+  into the VM metadata as it was.
+- AWS preview (off by default, never used in an AWS account): three
+  faults that could make a second VM or leave a VM.
+  - The retry of an unclear `CreateFleet` answer uses the same launch
+    template version, so EC2 accepts the client token and makes no
+    second VM. This includes an answer that ends in the middle. A retry
+    after a temporary fleet error uses a new token.
+  - A delete of two VMs with one name also deletes the second VM when
+    the first one is already gone.
+  - A page token of `DescribeInstances` that comes back is an error, not
+    a short list. A list of more than 200 pages is an error too.
+- AWS preview: a VM no longer loses its job when the answer of one state
+  write is lost. The controller marked the runner configuration of the
+  VM as used, but the VM got HTTP 410 and powered off. Each
+  configuration still goes to one VM, at most one time.
+- AWS preview: the root volume override uses `/dev/sda1`, as the launch
+  templates do, and asks for encryption. In the Terraform module, the
+  controller role can create and delete launch template versions, read
+  the image parameter, and launch without a tag on the network
+  interface. Use an AWS account with no other instance profile.
+
+### Documentation
+
+- Quotas: the table of the API rate limits has the counts of a test
+  install, not of a load test with fake APIs. One job uses about 3.5
+  GitHub requests (before: 1.7). The regional read and write quotas of
+  Compute Engine are the first limits in a short time. The page tells
+  which of them comes first for a burst and for a steady load.
+- Troubleshooting: the errors of the Google guest agent in Cloud Logging
+  (`ssh.service is masked` and 2 more for each VM) need no action. The
+  page has a query that hides them.
+- Telemetry cost: a job sends about 1,600 spans (the mean of a bill of
+  December 2026), not 465. The telemetry defaults thus cost about 0.41
+  to 0.54 USD for 1,000 jobs. The defaults did not change. See
+  [docs/telemetry-cost.md](https://jobvm.dev/docs/telemetry-cost#the-span-cap).
+- [docs/knobs.md](https://jobvm.dev/docs/knobs#start-here), "Start
+  here": each setting has a link to its page. The part has the daily
+  spend limit and the alerts now. `overflow_regions` and
+  `default_isolation` are in the reference of the same page only. The
+  `main.tf` of `jobvm init` and `jobvm install` links to this part.
+
 ## [1.2.1] - 2026-12-22
 
 ### Upgrade notes
@@ -6056,6 +6979,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.3.0]: https://github.com/jobvm/cli/releases/tag/v1.3.0
 [1.2.1]: https://github.com/jobvm/cli/releases/tag/v1.2.1
 [1.2.0]: https://github.com/jobvm/cli/releases/tag/v1.2.0
 [1.1.0]: https://github.com/jobvm/cli/releases/tag/v1.1.0

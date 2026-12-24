@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/span30"
 )
 
 func withHealth(r events.Record, kv map[string]float64) events.Record {
@@ -36,7 +37,7 @@ func TestFindings(t *testing.T) {
 				"psi_cpu_some_p95": 5, "dns_p95_ms": 180, "dns_fail_pct": 0, "dns_lookups": 100,
 				"tcp_connect_p95_ms": 20, "tcp_fail_pct": 0, "tcp_retrans_pct": 4, "tcp_connections": 50}))
 	}
-	rep := Analyze(rs, 14*24*time.Hour, fakePrices)
+	rep := Analyze(rs, span30.Last(until, 14*24*time.Hour), fakePrices)
 	s := rep.Suggestions[0]
 	got := codes(s.Findings)
 	for _, want := range []string{FindMemoryPressure, FindIOWait, FindDNSSlow, FindTCPRetransmits} {
@@ -68,7 +69,7 @@ func TestNoFindingsWithoutHealth(t *testing.T) {
 	for range 10 {
 		rs = append(rs, rec("acme/web", "build", "n2d-standard-8", 8, 32768, 150, 5120, 3_600_000, false))
 	}
-	s := Analyze(rs, 14*24*time.Hour, fakePrices).Suggestions[0]
+	s := Analyze(rs, span30.Last(until, 14*24*time.Hour), fakePrices).Suggestions[0]
 	if len(s.Findings) != 0 || s.SuggestCPU != 2 {
 		t.Fatalf("%+v", s)
 	}
@@ -78,7 +79,7 @@ func TestNoFindingsWithoutHealth(t *testing.T) {
 		rs = append(rs, withHealth(rec("acme/web", "build", "n2d-standard-8", 8, 32768, 150, 5120, 3_600_000, false),
 			map[string]float64{"dns_fail_pct": 50, "dns_lookups": 2}))
 	}
-	s = Analyze(rs, 14*24*time.Hour, fakePrices).Suggestions[0]
+	s = Analyze(rs, span30.Last(until, 14*24*time.Hour), fakePrices).Suggestions[0]
 	if len(s.Findings) != 0 {
 		t.Fatalf("findings %+v", s.Findings)
 	}

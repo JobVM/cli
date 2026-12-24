@@ -15,6 +15,7 @@ import (
 	"github.com/jobvm/cli/internal/bundlecheck"
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
 )
@@ -88,6 +89,7 @@ func controllerInfo(ctx context.Context, hc *http.Client, base string) (versionA
 	if err != nil {
 		return versionAnswer{}, err
 	}
+	progress.Say(ctx, "asks the controller")
 	resp, err := hc.Do(req)
 	if err != nil {
 		return versionAnswer{}, err
@@ -214,7 +216,9 @@ func ObjectExists(ctx context.Context, api API, bucket, name string) (bool, erro
 // versions is the check gcp.versions: the controller, the module, the
 // cache bundle and the collector bundle have the same release version,
 // and the collector bundle exists (gcp.cache checks the cache bundle).
-func (c *Checker) versions(ctx context.Context) provider.Result {
+func (c *Checker) versions(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller service unknown")
 	}
@@ -224,7 +228,7 @@ func (c *Checker) versions(ctx context.Context) provider.Result {
 		details = append(details, p[0]+": "+p[1])
 	}
 	if v.ControllerErr != "" {
-		details = append(details, "controller: "+v.ControllerErr)
+		details = append(details, readErrs.Line("controller: "+v.ControllerErr))
 	}
 	if v.Image != "" {
 		details = append(details, "image: "+v.Image)
@@ -255,7 +259,7 @@ func (c *Checker) versions(ctx context.Context) provider.Result {
 			ok, err := ObjectExists(ctx, c.API, o[1], o[2])
 			switch {
 			case err != nil:
-				details = append(details, o[0]+": "+core.Trunc(err.Error(), 80))
+				details = append(details, readErrs.Line(o[0]+": "+core.Trunc(err.Error(), 80)))
 			case !ok:
 				details = append(details, o[0]+": missing gs://"+o[1]+"/"+o[2])
 				if r.Status == provider.Pass {

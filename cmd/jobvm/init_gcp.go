@@ -23,6 +23,7 @@ import (
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
+	"github.com/jobvm/cli/providers/gcp/machine"
 )
 
 // lsRemoteArgs are the git arguments that check a module source. "--"
@@ -53,6 +54,9 @@ var (
 		if errors.As(err, &ee) && ee.ExitCode() == 2 {
 			return fmt.Errorf("the repository has no ref %q (no tag or branch)", ref)
 		}
+		if errors.Is(err, exec.ErrNotFound) {
+			return errNoGit
+		}
 		msg := strings.TrimSpace(string(b))
 		if msg == "" {
 			msg = err.Error()
@@ -61,9 +65,16 @@ var (
 	}
 )
 
+// errNoGit is the error of gitLsRemote when the computer has no git.
+var errNoGit = errors.New("git is not on PATH")
+
 // gcpChecks runs the Google Cloud steps before jobvm init writes a file.
 // With --no-doctor, jobvm init calls no Google API.
 func (o *initOpts) gcpChecks(ctx context.Context, out io.Writer) error {
+	if !machine.PriceRegion(o.Region) {
+		// Not an error: Google adds regions between two price updates.
+		fmt.Fprintf(out, "WARNING: --region %q is not in the region list of this CLI. Check the spelling, or see the regions: gcloud compute regions list --project %s\n", o.Region, o.Project)
+	}
 	if o.NoDoctor {
 		o.apisCmd = gcpdoctor.EnableCommand(o.Project, gcpdoctor.InitAPIs)
 		return nil
@@ -392,7 +403,9 @@ func (o *initOpts) checkModuleSource(ctx context.Context, out io.Writer) error {
 		fmt.Fprintf(out, "module source: %s (not checked; terraform init reads it)\n", src)
 		return nil
 	}
-	if err := gitLsRemote(ctx, url, ref); err != nil {
+	if err := gitLsRemote(ctx, url, ref); errors.Is(err, errNoGit) {
+		return fmt.Errorf("cannot read the module source %s: %w. Fix: install git (https://git-scm.com/downloads), then run the same command again; %s init needs git too", src, err, o.IaC)
+	} else if err != nil {
 		return fmt.Errorf("the module source %s is not reachable: %v. Fix: check the network access to the module host and that the CLI is a release (jobvm version); or clone the module repository at the tag of this version and run jobvm init with --module-source PATH: the clone folder, relative to --dir.%s See %s, step 1.", src, err, hint, docsurl.URL("docs/ai/gcp.md"))
 	}
 	fmt.Fprintf(out, "module source: %s (reachable)\n", src)

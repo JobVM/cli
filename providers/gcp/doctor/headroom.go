@@ -22,6 +22,7 @@ import (
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/internal/quotaforecast"
+	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
 	"github.com/jobvm/cli/providers/gcp/machine"
 )
@@ -191,36 +192,161 @@ func (c *Checker) quotaHeadroom(ctx context.Context) provider.Result {
 			"no JOBVM_STATE_BUCKET: the doctor cannot read the quota forecast of the controller")
 	}
 	st := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}
-	r := c.headroomOf(ctx, st)
-	c.burstHints(ctx, st, &r) // the quota view of the launcher (quotaview.go)
+	r, low, fc := c.headroomOf(ctx, st)
+	hs, view := c.burstHints(ctx, st, &r) // the quota view of the launcher (quotaview.go)
+	c.askLines(ctx, &r, headroomRequests(low, hs), fc, view, len(low) > 0)
 	return r
 }
 
-// headroomOf is the forecast part of gcp.quota-headroom.
-func (c *Checker) headroomOf(ctx context.Context, st apiState) provider.Result {
+// headroomRequests returns one quota request for each quota of the hints
+// and of the forecast lines above the threshold. A quota in both lists
+// gets the larger value.
+func headroomRequests(low []QuotaRequest, hs []quotawire.Hint) []QuotaRequest {
+	var out []QuotaRequest
+	at := map[QuotaKey]int{}
+	for _, h := range hs {
+		q := BurstRequest(h)
+		at[q.Key] = len(out)
+		out = append(out, q)
+	}
+	for _, q := range low {
+		i, ok := at[q.Key]
+		switch {
+		case !ok:
+			out = append(out, q)
+		case q.Value > out[i].Value:
+			out[i] = q
+		}
+	}
+	return out
+}
+
+// lowRequest is the request that brings the forecast of a line to the
+// threshold of the warning.
+func lowRequest(l quotaforecast.Line, threshold float64) QuotaRequest {
+	k := KeyForMetric(l.Region, l.Metric)
+	unit := quotawire.Hint{Metric: l.Metric}.Unit()
+	v := math.Ceil(l.Forecast/threshold - 1e-9)
+	return QuotaRequest{Key: k, Unit: unit, PrefID: newPrefID(k), Current: l.Limit, Value: v,
+		Justification: fmt.Sprintf("JobVM self-hosted CI runners (one VM per job) in %s: the peak use of 7 days is %s %s of the limit %s.",
+			l.Region, num(l.Forecast), unit, num(l.Limit))}
+}
+
+// askLines adds the detail line of each request (PresentLimits.Decide) and
+// the fix: the gcloud command, or why there is none. replace: the fix of r
+// is about the same quotas, so the new fix replaces it.
+func (c *Checker) askLines(ctx context.Context, r *provider.Result, reqs []QuotaRequest, fc quotaforecast.Snapshot, view quotawire.Snapshot, replace bool) {
+	if len(reqs) == 0 {
+		return
+	}
+	prefs, err := ListQuotaPrefs(ctx, c.API, c.F.Project)
+	if err != nil {
+		r.Details = append(r.Details, r.ReadErrors.Line(prefErrLine(err)))
+	}
+	present := NewPresentLimits(prefs, err, fc, view, c.now())
+	asks := 0
+	var pending, unknown []string
+	for _, q := range reqs {
+		switch d := present.Decide(q); {
+		case d.Print:
+			asks++
+			r.Details = append(r.Details, askLine(d.Request, c.F.Project))
+		case d.Unknown:
+			unknown = append(unknown, q.Key.String())
+		default:
+			if d.Pending != "" {
+				pending = append(pending, d.Pending)
+			}
+			r.Details = append(r.Details, d.Note)
+		}
+	}
+	if len(unknown) > 0 {
+		r.Details = append(r.Details, r.ReadErrors.Line(unknownLimit+": "+strings.Join(unknown, ", ")))
+	}
+	r.Details = append(r.Details, "console: "+QuotaConsoleURL(c.F.Project))
+	const lower = ", or lower the peak (max_vms, fleet max_vms)"
+	var do []string
+	if asks > 0 {
+		do = append(do, `run the gcloud command of each "ask for" line for the quotas that you need (jobvm quota request does not cover them: it asks for the planned peak)`+lower)
+	}
+	if len(pending) > 0 {
+		w := waitFix(pending)
+		if asks == 0 {
+			w += lower
+		}
+		do = append(do, w)
+	}
+	if len(unknown) > 0 {
+		do = append(do, "look at the quotas with a limit that is not known in the Cloud console ("+QuotaConsoleURL(c.F.Project)+")")
+	}
+	if len(do) == 0 {
+		do = append(do, "no action: each limit is already large enough, and the WARN ends 24 h after the last skipped launch")
+	}
+	fix := strings.Join(do, "; ") + docsurl.Links("; docs/quotas.md")
+	if r.Fix != "" && !replace {
+		fix += "; " + r.Fix
+	}
+	r.Fix = fix
+}
+
+// askLine is the detail line of a quota request.
+func askLine(q QuotaRequest, project string) string {
+	return fmt.Sprintf("ask for %s = %s: %s", q.Key, num(q.Value), q.Command(project, ""))
+}
+
+// prefErrLine is the detail line for a failed read of the quota requests.
+func prefErrLine(err error) string {
+	return "cannot read the quota requests: " + core.Trunc(err.Error(), 80) + ". One can exist already: jobvm quota status"
+}
+
+// waitFix is the fix for requests that Google did not answer yet.
+func waitFix(ids []string) string {
+	return "wait for the answer of Google to the request " + strings.Join(ids, ", ") + " (jobvm quota status)"
+}
+
+// headroomOf is the forecast part of gcp.quota-headroom. It also returns
+// the requests for the quotas above the threshold, and the stored forecast.
+func (c *Checker) headroomOf(ctx context.Context, st apiState) (provider.Result, []QuotaRequest, quotaforecast.Snapshot) {
 	raw, _, err := st.Get(ctx, quotaforecast.StateKey(c.F.Get("JOBVM_ENV", "production")))
 	if err != nil {
 		r := apiErr("quota forecast state", err)
 		r.Status = provider.Warn
-		return r
+		return r, nil, quotaforecast.Snapshot{}
 	}
 	if len(raw) == 0 {
-		return skip("no quota forecast yet: the janitor writes it (controller version with the quota headroom forecast)")
+		return skip("no quota forecast yet: the janitor writes it (controller version with the quota headroom forecast)"), nil, quotaforecast.Snapshot{}
 	}
 	var s quotaforecast.Snapshot
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return warn("delete the quota forecast object in the state bucket; the janitor writes it again (gcp.janitor)", "bad quota forecast state: %v", err)
+		return warn("delete the quota forecast object in the state bucket; the janitor writes it again (gcp.janitor)", "bad quota forecast state: %v", err), nil, quotaforecast.Snapshot{}
 	}
-	return HeadroomResult(s, c.F.Project, c.now())
+	s = s.Current(c.now())
+	var low []QuotaRequest
+	for _, l := range s.Lines {
+		if l.Warn && s.Threshold > 0 {
+			low = append(low, lowRequest(l, s.Threshold))
+		}
+	}
+	return HeadroomResult(s, c.now()), low, s
+}
+
+// firstNames lists at most 3 quota names: "A, B, C and 1 more".
+func firstNames(names []string) string {
+	const n = 3
+	if len(names) <= n {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:n], ", ") + fmt.Sprintf(" and %d more", len(names)-n)
 }
 
 // HeadroomResult turns a stored forecast into the doctor result.
-func HeadroomResult(s quotaforecast.Snapshot, project string, now time.Time) provider.Result {
-	var warns []string
+func HeadroomResult(s quotaforecast.Snapshot, now time.Time) provider.Result {
+	var warns, names []string
 	low := 2.0
 	for _, l := range s.Lines {
 		if l.Warn {
 			warns = append(warns, fmt.Sprintf("%s %s (%.0f%%)", l.Region, l.Metric, 100*l.Ratio()))
+			names = append(names, l.Metric+" "+l.Region)
 		}
 		low = math.Min(low, l.Headroom)
 	}
@@ -229,8 +355,13 @@ func HeadroomResult(s quotaforecast.Snapshot, project string, now time.Time) pro
 	case len(s.Lines) == 0:
 		r = skip("the quota forecast has no limits yet (read error: %s)", cmp.Or(s.Error, "none"))
 	case len(warns) > 0:
-		r = warn(docsurl.Links("ask for more quota (jobvm quota request) or lower the peak (max_vms, fleet max_vms); docs/quotas.md"),
+		r = warn(docsurl.Links("ask for more quota or lower the peak (max_vms, fleet max_vms); docs/quotas.md"),
 			"the peak of the last %s would use more than %.0f%% of: %s", s.Window, 100*s.Threshold, strings.Join(warns, ", "))
+		window := s.Window
+		if d, err := time.ParseDuration(s.Window); err == nil {
+			window = core.Short(d)
+		}
+		r.Brief = fmt.Sprintf("the peak of the last %s would use more than %.0f%% of %s", window, 100*s.Threshold, firstNames(names))
 	default:
 		r = pass("the peak of the last %s fits all %d quotas; lowest headroom %.0f%%", s.Window, len(s.Lines), 100*low)
 	}
@@ -238,7 +369,7 @@ func HeadroomResult(s quotaforecast.Snapshot, project string, now time.Time) pro
 		r.Details = append(r.Details, fmt.Sprintf("limits read %s ago", core.Short(now.Sub(s.Read))))
 	}
 	if s.Error != "" {
-		r.Details = append(r.Details, "last limit read failed: "+core.Trunc(s.Error, 160))
+		r.Details = append(r.Details, r.ReadErrors.Line("last limit read failed: "+core.Trunc(s.Error, 160)))
 	}
 	for _, l := range s.Lines {
 		mark := "ok  "
@@ -246,9 +377,6 @@ func HeadroomResult(s quotaforecast.Snapshot, project string, now time.Time) pro
 			mark = "WARN"
 		}
 		r.Details = append(r.Details, mark+" "+l.Text())
-	}
-	if len(warns) > 0 {
-		r.Details = append(r.Details, "console: "+QuotaConsoleURL(project))
 	}
 	return r
 }

@@ -26,9 +26,9 @@ Ask the user for these values. Ask one question at a time.
 Do not ask about other settings. They have safe defaults. The settings
 that most installs decide are at the top of
 [../knobs.md](../knobs.md#start-here). Change a setting only when the
-user asks for it. For a new install, use the flags `--env`, `--max-vms`
-and `--egress` of `jobvm install` and `jobvm init`. When the user asks
-for a production setup, show the user [../golden-setup.md](../golden-setup.md)
+user asks for it. For a new install, use the flags `--env`, `--max-vms`,
+`--max-vcpus` and `--egress` of `jobvm install` and `jobvm init`. When
+the user asks for a production setup, show the user [../golden-setup.md](../golden-setup.md)
 and change only the knobs that the user selects.
 
 ## Tools that must exist
@@ -85,8 +85,8 @@ after the plan. Ask one time. After a yes:
    goes to stderr.
    Add `--fit-quotas` when the user selects it, and
    `--state-bucket BUCKET` for a production install. When the user asks
-   for a limit of runner VMs or for another egress mode, add
-   `--max-vms N` or `--egress MODE`.
+   for a limit of runner VMs or vCPUs, or for another egress mode, add
+   `--max-vms N`, `--max-vcpus N` or `--egress MODE`.
 2. The command stops with exit code 3 before the apply. `--yes` does
    not approve the apply. The JSON has `"status": "approval_required"`.
    Show the user `plan.summary` (the number of resources to add, change,
@@ -353,6 +353,8 @@ job.
 `gh.checks-permission` WARN on an older App: tell the user to open the
 link in `fix` or `details` and accept "checks: write". Do not block the
 install on it.
+`gh.workflow-run-event` WARN on an older App: tell the user to open the
+link in `fix` and select "Workflow run". Do not block the install on it.
 
 If the setup page says that the token expired, or that the page is off,
 ask the user first (it is an apply). Then run
@@ -499,8 +501,9 @@ Rules for an agent:
 
 ## A second install in the same project
 
-When the project already has a JobVM install, read the README section
-"Several installs in one project" first. Then do these steps:
+When the project already has a JobVM install, read
+[Several installs in one project](../architecture.md#several-installs-in-one-project)
+first. Then do these steps:
 
 1. Ask the user for a new install name. `--name` and the
    Terraform module take a lower case letter first, then lower case
@@ -516,11 +519,16 @@ When the project already has a JobVM install, read the README section
      --dir NAME --name NAME --env ENV --max-vms 2
    ```
    `--max-vms 2` keeps a test install small. Ask the user for the number.
-   Read `settings` in the JSON and tell the user the env, `max_vms` and
-   egress before the approval. The command stops when the project has an
-   install with this name (exit code 2), or when another install of the
-   region has this env (the check `pre.gcp.installs`, exit code 1). For
-   the manual path, `jobvm init --yes` has the same flags.
+   `--max-vcpus N` limits the vCPUs in the same way.
+   Read `settings` in the JSON and tell the user the env, `max_vms`,
+   `max_vcpus` and egress before the approval. The command stops when the
+   project has an install with this name (exit code 2), or when another
+   install of the project has this env, in any region (the check
+   `pre.gcp.installs`, exit code 1). For the manual path, `jobvm init
+   --yes` has the same flags.
+   CAUTION: do not copy the folder, the state or the `backend` block of
+   the first install. When `reason` starts with `refused:`, do not run
+   `terraform apply` by hand. Tell the user the reason.
    Do not set `billing_export_dataset` to the dataset of the other
    install.
 4. After the apply, run
@@ -528,6 +536,19 @@ When the project already has a JobVM install, read the README section
    The check `gcp.installs` must not be FAIL.
 5. Tell the user to add `env=ENV` (the env of step 2) to the `runs-on` labels of the
    workflows that use the new install.
+
+## A second install in another project
+
+Use the same command with the other `--project` and a new `--dir`. The
+name can be the same. Ask the user if the GitHub Apps of the two installs
+will be on the same repositories:
+
+- Yes: give the new install its own `--env`, and add `env=ENV` to the
+  labels of its workflows. With the same env, each install makes a VM for
+  each job.
+- No: the env can be the same.
+
+The CLI reads one project only, so it does not find this problem.
 
 ## Common failures
 
@@ -542,4 +563,4 @@ When the project already has a JobVM install, read the README section
 | a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; [security.md](../security.md)). |
 | a job stays queued after its VM ran | A JIT runner took another job with the same labels. Rerun the job. |
 | `terraform destroy` | Never run it without an explicit request. Show `terraform plan -destroy` first. |
-| `gcp.installs` or `pre.gcp.installs` FAIL: another install has the same env | Two installs take the same jobs. Give the new install another env: `--env ENV`. See README "Several installs in one project". |
+| `gcp.installs` or `pre.gcp.installs` FAIL: another install has the same env | Two installs take the same jobs. Give the new install another env: `--env ENV`. See "A second install in the same project" above. |

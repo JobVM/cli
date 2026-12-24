@@ -55,6 +55,8 @@ type initOpts struct {
 	MaxVMs       int
 	maxVMsSet    bool // --max-vms is on the command line
 	maxVMsFlag   int  // the value of --max-vms, before --fit-quotas
+	MaxVCPUs     int  // --max-vcpus (module max_vcpus); 0 is no cap
+	maxVCPUsSet  bool // --max-vcpus is on the command line
 	Egress       string
 	DiskGB       int
 	FitQuotas    bool // set the settings that fit the quotas of the project
@@ -197,6 +199,7 @@ func initCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs.StringVar(&o.ModuleSource, "module-source", "", "gcp: the Terraform module source (default: the JobVM git repository at this version)")
 	fs.StringVar(&o.IaC, "iac", "", "gcp: terraform or tofu (OpenTofu), the tool in the next steps (default: the first on PATH, terraform first)")
 	fs.IntVar(&o.MaxVMs, "max-vms", defaultMaxVMs, maxVMsUsage)
+	fs.IntVar(&o.MaxVCPUs, "max-vcpus", 0, maxVCPUsUsage)
 	fs.StringVar(&o.Egress, "egress", "", egressUsage)
 	fs.IntVar(&o.DiskGB, "disk-gb", 0, "gcp: the boot disk GB of a job without disk= (module disk_default_gb; 0: 75 GB)")
 	fs.Var(fitQuotasFlag{&o}, "fit-quotas", docsurl.Links("gcp: read the quotas and set max_vms and disk_default_gb to values that fit them; the runner VMs keep their external IPs (a first run in a new project; docs/quotas.md). --fit-quotas=nat: Cloud NAT when the IP addresses are the limit"))
@@ -319,7 +322,7 @@ func (o *initOpts) complete() error {
 		return errors.New("--project is required: the Google Cloud project ID (or set JOBVM_PROJECT)")
 	}
 	if !reProject.MatchString(o.Project) {
-		return fmt.Errorf("--project %q: want a Google Cloud project ID", o.Project)
+		return errProjectID("--project", o.Project)
 	}
 	if !reRegion.MatchString(o.Region) {
 		return fmt.Errorf("--region %q: want a region such as us-central1", o.Region)
@@ -329,6 +332,9 @@ func (o *initOpts) complete() error {
 	}
 	if o.MaxVMs < 0 {
 		return fmt.Errorf("--max-vms %d: want 0 (no cap) or more", o.MaxVMs)
+	}
+	if o.MaxVCPUs < 0 {
+		return fmt.Errorf("--max-vcpus %d: want 0 (no cap) or more", o.MaxVCPUs)
 	}
 	if o.DiskGB != 0 && (o.DiskGB < 10 || o.DiskGB > 65536) {
 		return fmt.Errorf("--disk-gb %d: want 0 (75 GB) or 10 to 65536", o.DiskGB)
@@ -655,15 +661,18 @@ func (o *initOpts) nextSteps() []string {
 	if name, _ := egressValue(o.Egress); name != "" {
 		s = append(s, fmt.Sprintf("Set %s in %s (egress = %q needs it)", name, core.ShellQuote(filepath.Join(o.Dir, "main.tf")), o.Egress))
 	}
+	// Each command has -chdir, not "cd DIR": the later steps name the
+	// folder too, and they must work in the same shell.
+	iac := o.IaC + " -chdir=" + core.ShellQuote(o.Dir)
 	s = append(s,
-		"cd "+core.ShellQuote(o.Dir)+" && "+o.IaC+" init && "+o.IaC+" plan -out tfplan. Read the plan, then: "+o.IaC+" apply tfplan",
+		iac+" init && "+iac+" plan -out tfplan. Read the plan, then: "+iac+" apply tfplan",
 		o.doctorCmd("deployed", "--tf", core.ShellQuote(o.Dir)),
 		o.bundleStep(),
 	)
 	if o.Auth == "app" {
-		s = append(s, "Open the setup page: "+o.IaC+" -chdir="+core.ShellQuote(o.Dir)+" output -raw setup_url in a browser within 24 h of the apply. The page selects the owner from allowed_owners. Create the App, then install it on the repositories (private repositories: the install refuses public ones by default).")
+		s = append(s, "Open the setup page: "+iac+" output -raw setup_url in a browser within 24 h of the apply. The page selects the owner from allowed_owners. Create the App, then install it on the repositories (private repositories: the install refuses public ones by default).")
 	} else {
-		s = append(s, "Add a repository webhook: URL from "+o.IaC+" -chdir="+core.ShellQuote(o.Dir)+" output -raw webhook_url, event Workflow jobs, secret from the webhook_secret_id secret.")
+		s = append(s, "Add a repository webhook: URL from "+iac+" output -raw webhook_url, event Workflow jobs, secret from the webhook_secret_id secret.")
 	}
 	return append(s,
 		o.doctorCmd("github", repo),
@@ -969,7 +978,7 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 		w("\n  # controller_image is not set: the module uses the public JobVM image\n")
 		w("  # (ghcr.io, pinned by digest; release.tf of the module). Set it to use your image.\n")
 	}
-	if o.MaxVMs > 0 || o.Egress != "" || o.DiskGB > 0 {
+	if o.MaxVMs > 0 || o.MaxVCPUs > 0 || o.Egress != "" || o.DiskGB > 0 {
 		switch {
 		case o.fitted:
 			w("\n  # jobvm init --fit-quotas: these values fit the quotas of the project.\n")
@@ -984,6 +993,10 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 	if o.MaxVMs > 0 {
 		w("  max_vms          = %d\n", o.MaxVMs)
 		set["max_vms"] = true
+	}
+	if o.MaxVCPUs > 0 {
+		w("  max_vcpus        = %d\n", o.MaxVCPUs)
+		set["max_vcpus"] = true
 	}
 	if o.Egress != "" {
 		w("  egress           = %s\n", hcl(o.Egress))
@@ -1016,7 +1029,7 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 		}
 		w("\n%s", lines)
 	} else {
-		w("\n  # --- Knobs: the most used settings (all: %s) ---\n\n", docsurl.URL("docs/knobs.md"))
+		w("\n  # --- Knobs: start here (%s) ---\n\n", docsurl.URL("docs/knobs.md#start-here"))
 		for _, l := range knobLines(knobs, mainTFKnobs, set, "  ") {
 			w("%s\n", l)
 		}
@@ -1053,7 +1066,7 @@ var homelabKnobs = []homelabKnob{
 	{"JOBVM_QUEUE_WORKERS", "4", "Tasks in parallel."},
 	{"JOBVM_JANITOR_INTERVAL", "1m", "Janitor and maximum-run-time check."},
 	{"JOBVM_IDLE_LIMIT", "15m", "Delete a runner that has no busy runner after this time."},
-	{"JOBVM_GITHUB_HOST", "github.com", "The GitHub host: github.com, a GHES host name (ghe.example.com) or SUBDOMAIN.ghe.com. Host name only, no https:// (docs/ghes.md)."},
+	{"JOBVM_GITHUB_HOST", "github.com", "The GitHub host: github.com, a GHES host name (ghe.example.com) or SUBDOMAIN.ghe.com. Host name only, no https://."},
 	{"JOBVM_RUNNER_SCOPE", "repo", "repo: one registration per repository. org: organization runners. auto: organization runners for an organization, repository runners for a personal account."},
 	{"JOBVM_ALLOWED_PUBLIC_REPOS", "", "Public repositories (owner/name, comma list) that may use the runners. Empty: none. Fork pull requests stay refused."},
 	{"JOBVM_RUNNER_VERSION", "2.338.2", "The actions/runner version."},
@@ -1062,7 +1075,7 @@ var homelabKnobs = []homelabKnob{
 	{"JOBVM_STRICT_EGRESS", "open", "open, or allowlist: strict jobs reach only GitHub, the registry mirrors and JOBVM_STRICT_EGRESS_ALLOW."},
 	{"JOBVM_STRICT_EGRESS_ALLOW", "", "More hosts for strict_egress = allowlist (comma list: host, *.domain, host:port)."},
 	{"JOBVM_CACHE_BIND_WRITE_REF", "true", docsurl.Links("true: the cache of a VM writes only to the ref of its job (docs/security.md).")},
-	{"JOBVM_VM_ZRAM", "auto", "zram swap in the VM: auto (8 GiB RAM or less), on, off or a percent of RAM (docs/zram.md)."},
+	{"JOBVM_VM_ZRAM", "auto", "zram swap in the VM: auto (8 GiB RAM or less), on, off or a percent of RAM."},
 	{"JOBVM_WEBHOOK_SECRET", "", "Webhook intake through a tunnel. Without it, /webhook answers 401."},
 	{"JOBVM_HTTP_PROXY", "", "An HTTP proxy for the runners."},
 	{"JOBVM_INCUS_SOCKET", "/var/lib/incus/unix.socket", "The local Incus daemon."},

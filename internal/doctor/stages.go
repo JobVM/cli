@@ -65,7 +65,7 @@ func ParseStages(s string) ([]Stage, error) {
 // githubStage holds the check IDs of the github stage (the forge stage:
 // GitHub, and GitLab in preview). Other gh.* checks belong to first-job.
 var githubStage = map[string]bool{
-	"gh.cli-token": true, "gh.host": true, "gh.auth": true, "gh.checks-permission": true, "gh.runner-scope": true, "gh.webhook": true, "gh.deliveries": true,
+	"gh.cli-token": true, "gh.host": true, "gh.auth": true, "gh.checks-permission": true, "gh.workflow-run-event": true, "gh.runner-scope": true, "gh.repo-access": true, "gh.webhook": true, "gh.deliveries": true,
 	// The GitLab checks (gitlab.go, preview): the forge credential and the
 	// webhook, as gh.auth and gh.webhook; the runner rules and tokens.
 	"gitlab.api": true, "gitlab.webhook": true, "gitlab.protected": true, "gitlab.tokens": true,

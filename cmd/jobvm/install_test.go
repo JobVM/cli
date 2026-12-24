@@ -59,6 +59,11 @@ func (f *fakeRunner) Run(_ context.Context, dir string, env []string, stdout, st
 		} else {
 			fmt.Fprintln(stdout, "Plan: 3 to add, 0 to change, 0 to destroy.")
 		}
+		if f.planExit == 2 {
+			if err := os.WriteFile(filepath.Join(dir, "tfplan"), []byte("plan"), 0o600); err != nil {
+				return 1, err
+			}
+		}
 		return f.planExit, nil
 	case "show":
 		fmt.Fprint(stdout, f.showJSON)
@@ -89,7 +94,7 @@ func (f *fakeRunner) count(prefix string) int {
 const planJSON = `{"resource_changes":[
  {"address":"module.jobvm.google_cloud_run_v2_service.controller","change":{"actions":["create"]}},
  {"address":"module.jobvm.google_storage_bucket.artifacts","change":{"actions":["create"]}},
- {"address":"module.jobvm.google_service_account.controller","change":{"actions":["create"]}},
+ {"address":"module.jobvm.google_service_account.controller","change":{"actions":["create"],"after":{"project":"acme-ci-123","account_id":"jobvm-controller"}}},
  {"address":"module.jobvm.data.google_project.this","change":{"actions":["read"]}}
 ]}`
 
@@ -159,6 +164,9 @@ func installFakes(t *testing.T, input string) (*initFake, *fakeRunner, *fakeDoct
 	// Only tofu: the tests below count tofu calls. TestInstallIaC
 	// tests the tool choice.
 	onPath(t, "tofu")
+	oldV := iacVersion
+	t.Cleanup(func() { iacVersion = oldV })
+	iacVersion = func(context.Context, string) string { return "1.13.10" }
 	return f, r, d
 }
 
@@ -596,13 +604,13 @@ func TestInstallApprovePlanChanged(t *testing.T) {
 	if code, _ := run(context.Background(), installArgs(dir, "--yes"), &out); code != exitApproval {
 		t.Fatalf("run 1: exit %d:\n%s", code, out.String())
 	}
-	r.showJSON = `{"resource_changes":[{"address":"module.jobvm.google_storage_bucket.artifacts","change":{"actions":["delete"]}}]}`
+	r.showJSON = `{"resource_changes":[{"address":"module.jobvm.google_cloud_scheduler_job.janitor","change":{"actions":["delete"]}}]}`
 	out.Reset()
 	code, _ := run(context.Background(), installArgs(dir, "--yes", "--approve-apply"), &out)
 	if code != exitApproval || r.count("tofu apply") != 0 || !strings.Contains(out.String(), "differs from the plan of the last run") {
 		t.Fatalf("run 2: exit %d calls %v:\n%s", code, r.calls, out.String())
 	}
-	if !strings.Contains(out.String(), "CAUTION: module.jobvm.google_storage_bucket.artifacts (destroy)") {
+	if !strings.Contains(out.String(), "CAUTION: module.jobvm.google_cloud_scheduler_job.janitor (destroy)") {
 		t.Errorf("no caution line:\n%s", out.String())
 	}
 	// Run 3: the same plan as run 2 shows; now --approve-apply applies it.

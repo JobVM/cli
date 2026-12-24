@@ -4,8 +4,12 @@
 package doctor
 
 import (
+	"strings"
 	"testing"
 
+	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/quotaforecast"
+	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -83,4 +87,37 @@ func TestOverflowCheck(t *testing.T) {
 	}})
 	r = runCheck(t, checker(t, f, srv, map[string]string{"max-vms": "10", "vm-cpus": "2"}), "gcp.overflow-regions")
 	want(t, r, provider.Warn, "N2D-CPUS us-west1: need 20 vCPU")
+}
+
+// The text output shows each read error: of a WARN with many lines, and of
+// a PASS.
+func TestReadErrorsInText(t *testing.T) {
+	srv := statusServer(t, 200)
+	denied := &HTTPError{Code: 403, Msg: "denied"}
+	text := func(r provider.Result) string {
+		var b strings.Builder
+		core.WriteText(&b, "", []core.Report{{ID: "x", Result: r}}, false)
+		return b.String()
+	}
+	f := overflowFake(srv.URL, westJSON)
+	f.set("GET", computeAPI+westSub, denied)
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.overflow-regions")
+	if len(r.ReadErrors) == 0 || !strings.Contains(r.ReadErrors[0], "WARN us-west1: subnet: ") || !strings.Contains(text(r), r.ReadErrors[0]) {
+		t.Errorf("subnet: %q\n%s", r.ReadErrors, text(r))
+	}
+
+	f = healthy(srv.URL)
+	f.set("GET", tasksAPI+queue+"/tasks", denied)
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.tasks")
+	if r.Status != provider.Pass || !strings.Contains(text(r), "list tasks: ") {
+		t.Errorf("tasks:\n%s", text(r))
+	}
+
+	f, c := poolChecker(t, envKV("JOBVM_STATE_BUCKET", "ab"))
+	setHeadroom(f, []quotaforecast.Line{{Region: reg, Metric: "INSTANCES", Limit: 100, Peak: 10, Forecast: 10, Headroom: 0.9}}, nil)
+	f.set("GET", stateURL(quotawire.StateKey("production")), denied)
+	r = runCheck(t, c, "gcp.quota-headroom")
+	if r.Status != provider.Pass || !strings.Contains(text(r), "cannot read the quota view of the launcher") {
+		t.Errorf("quota view:\n%s", text(r))
+	}
 }

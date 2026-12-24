@@ -31,7 +31,9 @@ func TestAgentLines(t *testing.T) {
 // Until 2026-11-27 most commands gave "flag: help requested" and code 2.
 func TestHelpExitCode(t *testing.T) {
 	for _, args := range [][]string{{"cost", "-h"}, {"events", "-h"}, {"doctor", "-h"}, {"status", "-h"},
-		{"timeline", "--help"}, {"rightsize", "-h"}, {"insights", "-h"}, {"version", "-h"}, {"install", "-h"}} {
+		{"timeline", "--help"}, {"rightsize", "-h"}, {"insights", "-h"}, {"version", "-h"}, {"install", "-h"},
+		{"license", "-h"}, {"spend", "--help"}, {"control", "-h"}, {"cache", "-h"}, {"telemetry", "-h"}, {"setup", "-h"},
+		{"help", "install"}, {"help", "quota", "plan"}, {"help", "license"}} {
 		var out bytes.Buffer
 		if code, err := run(context.Background(), args, &out); code != 0 || err != nil {
 			t.Errorf("%v: code %d, err %v", args, code, err)
@@ -115,5 +117,34 @@ func TestDoctorAWSPreview(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `"provider": "aws"`) || !strings.Contains(b.String(), `"pre.aws.credentials"`) {
 		t.Fatalf("unexpected json output: %s", b.String())
+	}
+}
+
+// TestHelpCommand: "jobvm help COMMAND" is "jobvm COMMAND -h", not the
+// list of all commands. An unknown command is an error.
+func TestHelpCommand(t *testing.T) {
+	for _, tc := range []struct {
+		help, dash []string
+	}{
+		{[]string{"help", "install"}, []string{"install", "-h"}},
+		{[]string{"help", "cache", "report"}, []string{"cache", "report", "-h"}},
+		{[]string{"help"}, []string{"-h"}},
+		{[]string{"help", "-h"}, []string{"-h"}},
+		{[]string{"help", "help"}, []string{"-h"}},
+	} {
+		var a, b bytes.Buffer
+		if code, err := run(context.Background(), tc.help, &a); code != 0 || err != nil {
+			t.Errorf("%v: code %d, err %v", tc.help, code, err)
+		}
+		if _, err := run(context.Background(), tc.dash, &b); err != nil {
+			t.Fatal(err)
+		}
+		if a.String() != b.String() || a.Len() == 0 {
+			t.Errorf("%v differs from %v:\n%s", tc.help, tc.dash, a.String())
+		}
+	}
+	var out bytes.Buffer
+	if code, err := run(context.Background(), []string{"help", "nope"}, &out); code != 2 || err == nil {
+		t.Errorf("help nope: code %d, err %v", code, err)
 	}
 }

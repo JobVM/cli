@@ -46,6 +46,17 @@ func productionKey(p string) string {
 	return m[1]
 }
 
+// productionValue returns the value that --production sets for a
+// variable with a one-line value, or "" when it does not set the variable.
+func productionValue(name string) string {
+	for _, l := range strings.Split(productionBlock, "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok && strings.TrimSpace(k) == name {
+			return strings.TrimSpace(stripComment(v))
+		}
+	}
+	return ""
+}
+
 // productionLines returns the production settings for the module block
 // of main.tf. It leaves out a paragraph whose variable the CLI already
 // wrote (in set), for example egress after --egress, so that no variable

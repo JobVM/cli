@@ -325,6 +325,11 @@ type Sizer struct {
 	// DefaultFastMBps.
 	FastIOPS int
 	FastMBps int
+	// DefaultIOPS and DefaultMBps are the provisioned IOPS and
+	// throughput (MiB/s) of each other Hyperdisk Balanced boot disk
+	// (fastdisk.go). Both 0: Google selects them by the disk size.
+	DefaultIOPS int
+	DefaultMBps int
 }
 
 // Candidates implements provider.Sizer.
@@ -444,16 +449,24 @@ func (z Sizer) candidates(s labels.Spec, region string) ([]Candidate, error) {
 			c.DiskType = s.DiskType
 		}
 		c.Price, c.SpotPrice = price(region, *c)
-		if s.DiskClass == labels.DiskFast && c.LocalSSDs == 0 && c.DiskType == "hyperdisk-balanced" {
-			// Provisioned performance has no spot price: the same
-			// price is in both (fastdisk.go).
-			c.DiskIOPS, c.DiskMBps = z.fastPerf()
+		if c.DiskType == "hyperdisk-balanced" {
+			c.DiskIOPS, c.DiskMBps = z.defaultPerf()
+			if s.DiskClass == labels.DiskFast && c.LocalSSDs == 0 {
+				c.DiskIOPS, c.DiskMBps = z.fastPerf()
+			}
 			if c.Price > 0 {
+				// Provisioned performance has no spot price: the same
+				// price is in both (fastdisk.go).
 				p := HyperdiskPerfHour(c.DiskIOPS, c.DiskMBps)
 				c.Price, c.SpotPrice = c.Price+p, c.SpotPrice+p
 			}
 		}
 		c.DiskGBHour = DiskPrice(region, c.DiskType)
+		if c.DiskType == "hyperdisk-balanced" && c.DiskIOPS == 0 {
+			// Google selects the performance by the size and bills the
+			// part above the baseline.
+			c.DiskGBHour += HyperdiskDefaultPerfGBHour
+		}
 	}
 	key := func(c Candidate) float64 { return WorkPrice(c, s.Spot) }
 	sort.SliceStable(out, func(i, j int) bool {
@@ -958,9 +971,9 @@ func defaultDisk(f Family) string {
 
 // DiskGBHour is the price of the boot disk types in USD per GiB-hour in
 // us-central1 (capacity only). DiskPrice has the price of a region.
-// Hyperdisk Balanced includes 3,000 IOPS and 140 MBps; JobVM provisions
-// more only for disk=fast on a shape without a local SSD, and adds that
-// price to the candidate price (fastdisk.go). pd-standard is free up to 30 GB-month per account; the
+// Hyperdisk Balanced includes 3,000 IOPS and 140 MiB/s. A disk with no
+// provisioned value gets more, and Google bills it: BootDiskHour and the
+// candidate price have that part (fastdisk.go). pd-standard is free up to 30 GB-month per account; the
 // estimate does not use that free tier.
 var DiskGBHour = diskRates["us-central1"]
 
@@ -971,6 +984,20 @@ func DiskPrice(region, diskType string) float64 {
 		return p
 	}
 	return DiskGBHour[diskType]
+}
+
+// BootDiskHour returns the price in USD per hour of a boot disk: the
+// capacity, and the Hyperdisk performance above the baseline. iops 0:
+// the create call has no value (Google selects by the size).
+func BootDiskHour(region, diskType string, gb, iops, mbps int) float64 {
+	usd := float64(gb) * DiskPrice(region, diskType)
+	if diskType != "hyperdisk-balanced" {
+		return usd
+	}
+	if iops == 0 {
+		return usd + float64(gb)*HyperdiskDefaultPerfGBHour
+	}
+	return usd + HyperdiskPerfHour(iops, mbps)
 }
 
 // LocalSSDPrice returns the local SSD price of a family in a region in USD
@@ -1059,6 +1086,34 @@ func TypePrice(region, machineType string) (od, spot float64) {
 	}
 	return price(region, c)
 }
+
+// HomePrice returns the on-demand and the spot price of a machine type
+// with its local SSDs in USD per hour. ssds is the number of attached
+// disks; an -lssd type has its own disks. A region with no price for the
+// type gives the us-central1 price. 0, 0: no price in both regions.
+func HomePrice(region, machineType string, ssds int) (od, spot float64) {
+	for _, r := range []string{region, "us-central1"} {
+		if p, ok := typePrices[r][machineType]; ok {
+			od, spot = p[0], cmp.Or(p[1], p[0])
+		} else {
+			od, spot = TypePrice(r, machineType)
+		}
+		if od > 0 {
+			ssdOD, ssdSpot := LocalSSDPrice(r, FamilyOf(machineType))
+			gb := float64((ssds + lssdParts[machineType]) * LocalSSDGB)
+			return od + gb*ssdOD, spot + gb*ssdSpot
+		}
+	}
+	return 0, 0
+}
+
+// The price of the external IP of a running VM in USD per hour (Cloud
+// Billing Catalog API; docs/cost.md, "Other unit prices"). A stopped or
+// suspended VM has no ephemeral IP.
+const (
+	ExternalIPHour     = 0.005
+	ExternalIPSpotHour = 0.0025
+)
 
 // RateTable returns a copy of the family rates: region -> family ->
 // {vCPU, GB, spot vCPU, spot GB} per hour. The price generator compares
@@ -1158,4 +1213,9 @@ func fastOnly(s labels.Spec, in []Candidate) []Candidate {
 		best = min(best, fastTier(c))
 	}
 	return slices.DeleteFunc(in, func(c Candidate) bool { return fastTier(c) != best })
+}
+
+// PriceRegion tells if the price data has the region.
+func PriceRegion(region string) bool {
+	return familyRates[region] != nil || typePrices[region] != nil
 }

@@ -42,7 +42,8 @@ type CalcRun struct {
 
 // CalcRegion has the prices of a region: rates {vCPU, GB, spot vCPU, spot
 // GB}, custom rates {vCPU, GB, ext GB, spot vCPU, spot GB, spot ext GB},
-// boot disks per GiB-hour.
+// boot disks per GiB-hour (Book.disk: Hyperdisk with its default
+// performance).
 type CalcRegion struct {
 	Rates  map[string][4]float64 `json:"rates"`
 	Custom map[string][6]float64 `json:"custom"`
@@ -117,8 +118,8 @@ func NewCalcData(b *Book) CalcData {
 			continue
 		}
 		for _, t := range []string{"pd-balanced", "hyperdisk-balanced"} {
-			if v, ok := b.Disks[r][t]; ok {
-				cr.Disk[t] = v
+			if _, ok := b.Disks[r][t]; ok {
+				cr.Disk[t] = b.disk(r, t)
 			}
 		}
 		if rr, ok := b.Run[r]; ok && rr.RequestCPU > 0 {

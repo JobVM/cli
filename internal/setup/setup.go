@@ -398,15 +398,18 @@ func (h *Handler) manifestFor(n int, perms PermOptions) map[string]any {
 // styleText is the text of the inline style element of the setup pages:
 // the shared stylesheet and the rules of the setup pages.
 const styleText = pagestyle.Base + `h1{margin-top:1rem}
-.steps li{margin:.6rem 0}.choices{list-style:none;padding:0}.choices a{display:flex;align-items:center;min-height:var(--target);padding:.6rem .8rem;margin:.4rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);font-weight:600}
+.steps li{margin:.6rem 0}.choices{list-style:none;padding:0}.choices a{display:flex;align-items:center;min-height:var(--target);padding:.6rem .8rem;margin:.4rem 0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);font-weight:600}
 form p{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}form label{flex:1 1 14rem}form label input{margin-top:.25rem}
 .perms th{white-space:nowrap}.perms code{color:var(--fg)}.perms td{overflow-wrap:anywhere}
-pre{overflow-x:auto;white-space:pre-wrap;word-break:break-all;background:#8882;padding:.6rem .8rem;border-radius:6px;margin:.5rem 0}pre code{background:none;padding:0}
-@media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--line)}.perms :is(th,td){display:block;border:0;padding:.1rem 0}.perms th{white-space:normal}
+pre{overflow-x:auto;white-space:pre-wrap;word-break:break-all;background:var(--surface);padding:.6rem .8rem;border:1px solid var(--border);border-radius:var(--radius);margin:.5rem 0}pre code{background:none;border:0;padding:0}
+@media (max-width:36rem){.perms tr{display:block;padding:.5rem 0;border-bottom:1px solid var(--border)}.perms :is(th,td){display:block;border:0;padding:.1rem 0}.perms th{white-space:normal}
 form button,a.button{width:100%}}
 `
 
 const style = `<style>` + styleText + `</style>`
+
+// logo is the brand logo above the main part of each setup page.
+const logo = `<div class="logo" role="img" aria-label="JobVM">` + pagestyle.Logo + `</div>`
 
 // unlockScript is the text of the inline script of the unlock page. It
 // moves the token from the URL fragment into the form and sends it.
@@ -445,7 +448,7 @@ func (h *Handler) csp() string {
 var page = template.Must(template.New("p").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
-<body><main><h1>JobVM setup</h1>
+<body>` + logo + `<main><h1>JobVM setup</h1>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Warn}}<p class="warn">{{.Warn}}</p>{{end}}
 {{if .Help}}<p>{{.Help}}</p>{{end}}
@@ -503,7 +506,7 @@ Two JobVM installs on the same repository both start a VM for the same job. One 
 var unlock = template.Must(template.New("u").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>JobVM setup</title>` + style + `</head>
-<body><main><h1>JobVM setup</h1>
+<body>` + logo + `<main><h1>JobVM setup</h1>
 {{if .}}<p class="warn" id="error" role="alert">{{.}}</p>{{end}}
 <form id="f" method="post" action="/setup/session">
 <p><label>Setup token <input type="password" name="token" autocomplete="off"{{if .}} aria-invalid="true" aria-describedby="error"{{end}} required></label>

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +51,13 @@ type Harness struct {
 	// at boot (GitLab, the one-time fetch). Then no AgentConfig value may
 	// have the secret. False: one value must give the secret to the agent.
 	Fetched bool
+	// Fail makes the fake forge answer each request with this HTTP status.
+	// 0 ends it. Nil: the test does not check API errors.
+	Fail func(status int)
+	// FailDelete is Fail for the delete of a runner only. It is necessary
+	// when Fail is set: Fail stops Cleanup at the list call, before the
+	// delete.
+	FailDelete func(status int)
 }
 
 // MetadataPrefix is the prefix of each metadata key of AgentConfig (the VM
@@ -63,6 +71,10 @@ func Run(t *testing.T, h Harness) {
 		t.Fatal("forgetest: Harness.Forge is nil")
 	}
 	t.Run("webhook", func(t *testing.T) { webhook(t, h) })
+	t.Run("duplicate webhook", func(t *testing.T) { duplicateWebhook(t, h) })
+	if h.Fail != nil {
+		t.Run("api errors", func(t *testing.T) { apiErrors(t, h) })
+	}
 	t.Run("credential", func(t *testing.T) { credential(t, h) })
 	if pf, ok := h.Forge.(provider.PoolForge); ok {
 		t.Run("pool", func(t *testing.T) { poolMetadata(t, h, pf) })
@@ -105,6 +117,61 @@ func webhook(t *testing.T, h Harness) {
 
 	if ev, err := f.ParseWebhook(h.OtherWebhook.Header, h.OtherWebhook.Body, h.Secret); !errors.Is(err, provider.ErrNotJobEvent) || ev != nil {
 		t.Errorf("other webhook: event %v, error %v; want ErrNotJobEvent", ev, err)
+	}
+}
+
+// duplicateWebhook: a forge can send one webhook two times. ParseWebhook
+// keeps no state, so both give the same event. The server drops the second
+// one.
+func duplicateWebhook(t *testing.T, h Harness) {
+	var evs []provider.JobEvent
+	for range 2 {
+		ev, err := h.Forge.ParseWebhook(h.JobWebhook.Header, h.JobWebhook.Body, h.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs = append(evs, *ev)
+	}
+	if !reflect.DeepEqual(evs[0], evs[1]) {
+		t.Errorf("two events of one webhook differ: %+v and %+v", evs[0], evs[1])
+	}
+}
+
+// apiErrors: a refusal, a rate limit or a server error is an error. It is
+// never a credential, a missing runner or a done cleanup: the caller would
+// delete a VM or leave a registration.
+func apiErrors(t *testing.T, h Harness) {
+	f, ctx, r := h.Forge, context.Background(), h.Request
+	defer h.Fail(0)
+	for _, status := range []int{401, 403, 429, 500, 503} {
+		h.Fail(status)
+		if c, err := f.RunnerCredential(ctx, r); err == nil || c != nil {
+			t.Errorf("status %d: RunnerCredential gives %v, error %v", status, c, err)
+		}
+		if got, err := f.Runner(ctx, r.Target, r.Name); err == nil || got != nil {
+			t.Errorf("status %d: Runner gives %+v, error %v", status, got, err)
+		}
+		if err := f.Cleanup(ctx, r.Target, r.Name); err == nil {
+			t.Errorf("status %d: Cleanup gives no error", status)
+		}
+	}
+	h.Fail(0)
+	if h.FailDelete == nil {
+		t.Fatal("forgetest: Harness.FailDelete is nil")
+	}
+	defer h.FailDelete(0)
+	if _, err := f.RunnerCredential(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{401, 403, 429, 500, 503} {
+		h.FailDelete(status)
+		if err := f.Cleanup(ctx, r.Target, r.Name); err == nil {
+			t.Errorf("status %d of the runner delete: Cleanup gives no error", status)
+		}
+	}
+	h.FailDelete(0)
+	if err := f.Cleanup(ctx, r.Target, r.Name); err != nil {
+		t.Errorf("cleanup after the failures: %v", err)
 	}
 }
 

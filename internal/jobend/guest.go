@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jobvm/cli/internal/events"
 )
 
 // The guest attributes that the agent writes (startup.sh, block "jobvm
@@ -22,7 +24,8 @@ const (
 	// tar_wrapper, zstdmt_wrapper and unzstd_wrapper are the state of the
 	// actions/cache wrappers (Guest.CacheWrappers).
 	AttrTimeline = "jobvm/timeline"
-	// AttrFacts holds the signals for the failure class: oom, enospc,
+	// AttrFacts holds the signals for the failure class: oom, oom_full
+	// (the OOM kills on a full VM, from the kernel log), enospc,
 	// disk_free_mb, disk_used_pct, net, ghfail, preempt, rc, deprecated
 	// (GitHub refused the runner version) and done.
 	AttrFacts = "jobvm/facts"
@@ -132,8 +135,14 @@ type Usage struct {
 type Guest struct {
 	Kernel, Agent, RunnerStart, Registered, JobStart, JobEnd time.Time
 
-	// OOMKills is the oom_kill count of the kernel (/proc/vmstat).
+	// OOMKills is the oom_kill count of the kernel (/proc/vmstat) since the
+	// runner start (an older agent: since the boot).
 	OOMKills int64
+	// OOMFull is the part of OOMKills that the kernel log shows as a kill on
+	// a full VM (the fact oom_full). OOMLog is false when it is not known: an
+	// older agent, or a log that is not readable or not complete.
+	OOMFull int64
+	OOMLog  bool
 	// ENOSPC is the count of "No space left on device" lines in the
 	// runner logs.
 	ENOSPC int64
@@ -341,6 +350,9 @@ func ParseGuest(attrs map[string]string) Guest {
 	if v, ok := attrs[AttrFacts]; ok {
 		p := pairs(v)
 		g.OOMKills, g.ENOSPC = clampFact(p["oom"]), clampFact(p["enospc"])
+		if full, ok := p["oom_full"]; ok && full >= 0 {
+			g.OOMLog, g.OOMFull = true, clampFact(full)
+		}
 		g.NetErrors, g.GitHubConnFails = clampFact(p["net"]), clampFact(p["ghfail"])
 		if n, ok := p["disk_free_mb"]; ok && n >= 0 {
 			g.DiskFreeMB = min(n, 1<<40)
@@ -487,4 +499,15 @@ const (
 // on device" line, or almost no free space at the end.
 func (g Guest) DiskFull() bool {
 	return g.ENOSPC > 0 || (g.DiskFreeMB >= 0 && g.DiskFreeMB < DiskFullFreeMB) || g.DiskUsedPct >= DiskFullPct
+}
+
+// OOMCause is the cause of the OOM kills of the VM (events.OOM). The kernel
+// log comes from the agent. Without it, the counts of the job cgroup come from
+// the job profile of the eBPF plugin.
+func (g Guest) OOMCause() events.OOMCause {
+	o := events.OOM{Log: g.OOMLog, Full: g.OOMFull, UsedMB: g.Usage.MemMaxMB, TotalMB: g.Usage.MemTotalMB}
+	if g.Profile != nil && g.Profile.Cg != nil && g.Profile.Cg.Usage != nil {
+		o.Kills, o.Limits = int64(g.Profile.Cg.Usage.OOMKill), int64(g.Profile.Cg.Usage.OOM)
+	}
+	return o.Cause()
 }

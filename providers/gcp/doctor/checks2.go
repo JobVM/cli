@@ -20,6 +20,9 @@ import (
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/gitlab"
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/progress"
+	"github.com/jobvm/cli/internal/quotaforecast"
+	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
 	"github.com/jobvm/cli/providers/gcp/machine"
 )
@@ -142,7 +145,7 @@ func (c *Checker) gitlabImage(ctx context.Context) provider.Result {
 	switch {
 	case r.Status == provider.Fail:
 		r.Reason = "gitlab.launch is true, but a runner image has no gitlab-runner: its GitLab VMs power off at once"
-		r.Fix = "build the lite image with JOBVM_GITLAB_RUNNER=1 ./build.sh (images/, docs/gitlab.md \"The image\"), or set gitlab.launch = false"
+		r.Fix = "build the lite image with JOBVM_GITLAB_RUNNER=1 ./build.sh in images/, or set gitlab.launch = false"
 	case r.Status == provider.Warn && tagsUnknown:
 		r.Reason = "the arm64 runner image has no gitlab-runner, and the doctor cannot read the GitLab runner tags: a GitLab job with arch=arm64 gets no runner"
 		r.Fix = "build the arm64 lite image with JOBVM_GITLAB_RUNNER=1 ./build.sh, or run the doctor with access to the GitLab token secret"
@@ -248,18 +251,18 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 		err := c.API.Get(ctx, computeAPI+imagePath(x.ref), &im)
 		if c.selfDenied(err) {
 			r.Status, project = provider.Fail, strings.TrimPrefix(imageProject(x.ref, c.F.Project), "projects/")
-			r.Details = append(r.Details, fmt.Sprintf("%s: %s: the controller has no permission to read the image (%v)", x.arch, lastPart(x.ref), err))
+			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %s: the controller has no permission to read the image (%v)", x.arch, lastPart(x.ref), err)))
 			continue
 		}
 		if IsDenied(err) {
 			unread++
 			r.Status = core.Worse(r.Status, provider.Skip)
-			r.Details = append(r.Details, fmt.Sprintf("%s: %s: not checked, no permission to read the image (%v)", x.arch, lastPart(x.ref), err))
+			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %s: not checked, no permission to read the image (%v)", x.arch, lastPart(x.ref), err)))
 			continue
 		}
 		if err != nil {
 			r.Status = provider.Fail
-			r.Details = append(r.Details, fmt.Sprintf("%s: %s: %v", x.arch, lastPart(x.ref), err))
+			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %s: %v", x.arch, lastPart(x.ref), err)))
 			continue
 		}
 		age := c.now().Sub(im.CreationTimestamp)
@@ -319,6 +322,8 @@ func QuotaConfigOf(f *Facts) QuotaConfig {
 	sz := machine.Sizer{Fallback: fb, FamiliesX64: splitList(f.Get("JOBVM_DEFAULT_FAMILIES_X64", "")),
 		FamiliesArm64: splitList(f.Get("JOBVM_DEFAULT_FAMILIES_ARM64", ""))}
 	sz.FastIOPS, sz.FastMBps = fastPerf(f)
+	sz.DefaultIOPS, _ = strconv.Atoi(strings.TrimSpace(f.Get("JOBVM_DISK_DEFAULT_IOPS", "0")))
+	sz.DefaultMBps, _ = strconv.Atoi(strings.TrimSpace(f.Get("JOBVM_DISK_DEFAULT_MBPS", "0")))
 	disk := f.IntParam("vm-disk-gb", 0)
 	if disk == 0 {
 		// disk_default_gb of the install (JOBVM_DISK_DEFAULT_GB).
@@ -345,7 +350,7 @@ func QuotaReportOf(ctx context.Context, api API, f *Facts, now func() time.Time,
 	if err != nil {
 		return nil, err
 	}
-	r := &QuotaReader{API: api, Project: f.Project, Now: now}
+	r := &QuotaReader{API: ShareReads(api, QuotaReadParallel), Project: f.Project, Now: now}
 	if events {
 		r.Service = f.ServiceName()
 	}
@@ -383,8 +388,8 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 		}
 	}
 	if rep.InfoErr != nil {
-		r.Details = append(r.Details, "Cloud Quotas API: "+core.Trunc(rep.InfoErr.Error(), 120)+
-			" (limits of vm_family and Hyperdisk quotas not read; fix: gcloud services enable cloudquotas.googleapis.com --project="+project+")")
+		r.Details = append(r.Details, r.ReadErrors.Line("Cloud Quotas API: "+core.Trunc(rep.InfoErr.Error(), 120)+
+			" (limits of vm_family and Hyperdisk quotas not read; fix: gcloud services enable cloudquotas.googleapis.com --project="+project+")"))
 	}
 	exceeded, pinned := 0, map[string]bool{}
 	for _, e := range rep.Events {
@@ -397,7 +402,7 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 		}
 	}
 	if rep.EventsErr != nil {
-		r.Details = append(r.Details, "QUOTA_EXCEEDED events: "+core.Trunc(rep.EventsErr.Error(), 100))
+		r.Details = append(r.Details, r.ReadErrors.Line("QUOTA_EXCEEDED events: "+core.Trunc(rep.EventsErr.Error(), 100)))
 	}
 	keys := map[QuotaKey]bool{}
 	for _, l := range rep.Lines {
@@ -412,9 +417,13 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 			r.Details = append(r.Details, d)
 		}
 	}
-	reqs := rep.Requests()
+	if rep.PrefErr != nil {
+		r.Details = append(r.Details, r.ReadErrors.Line(prefErrLine(rep.PrefErr)))
+	}
+	reqs, notes := rep.requests()
+	r.Details = append(r.Details, notes...)
 	for _, q := range reqs {
-		r.Details = append(r.Details, fmt.Sprintf("ask for %s = %s: %s", q.Key, num(q.Value), q.Command(project, "")))
+		r.Details = append(r.Details, askLine(q, project))
 	}
 	if len(reqs) > 0 {
 		r.Details = append(r.Details, "console: "+QuotaConsoleURL(project))
@@ -440,7 +449,14 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 	if rep.HasGPULimit && rep.GPUsAllRegions == 0 {
 		q := QuotaRequest{Key: QuotaKey{ID: "GPUS-ALL-REGIONS-per-project"}, Unit: unitGPU, Value: 4, PrefID: newPrefID(QuotaKey{ID: "GPUS-ALL-REGIONS-per-project"}),
 			Justification: "JobVM self-hosted CI runners: GPU jobs (one VM per job)."}
-		r.Details = append(r.Details, "INFO GPUS-ALL-REGIONS: limit 0: no gpu= job can start. Only if you need GPU jobs: "+q.Command(project, ""))
+		line := "INFO GPUS-ALL-REGIONS: limit 0: no gpu= job can start."
+		d := rep.Present(quotaforecast.Snapshot{}, quotawire.Snapshot{}, now).Decide(q)
+		if d.Print {
+			line += " Only if you need GPU jobs: " + d.Request.Command(project, "")
+		} else {
+			line += " " + d.Note
+		}
+		r.Details = append(r.Details, line)
 	}
 	if exceeded > 0 && r.Status != provider.Pass && len(short) > 0 {
 		r.Reason += fmt.Sprintf("; %d QUOTA_EXCEEDED in %s", exceeded, core.Short(rep.Since))
@@ -450,13 +466,58 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 	}
 	switch {
 	case len(reqs) > 0:
-		r.Fix = fmt.Sprintf("jobvm quota request --project %s --region %s (shows the plan and asks first), or run the gcloud commands above", project, region)
+		r.Fix = fmt.Sprintf("jobvm quota request --project %s --region %s (shows the plan and asks first), or run the gcloud command of each \"ask for\" line", project, region)
 	case r.Status == provider.Warn && exceeded == 0 && len(short) == 0 && len(pinned) > 0:
 		r.Fix = "ask for more quota in the region of the label (jobvm quota plan), use a smaller shape, or remove region= so that overflow_regions can take the job"
 	case r.Status != provider.Pass:
-		r.Fix = "set --max-vms to your real peak, use other families (family=), or wait for the open requests"
+		r.Fix = quotaFix(rep, r.Status == provider.Fail, exceeded > 0)
 	}
 	return r
+}
+
+// quotaFix is the fix of a quota result with no new request to send. It
+// names an open or a denied request only when the report has one.
+func quotaFix(rep *QuotaReport, failed, exceeded bool) string {
+	keys := map[QuotaKey]bool{}
+	for _, l := range rep.Lines {
+		keys[l.Key] = true
+	}
+	for _, e := range rep.Events {
+		k := QuotaKey{ID: e.Quota, Region: e.Region}
+		if e.Family != "" {
+			k.DimName, k.DimValue = vmFamily, e.Family
+		}
+		keys[k] = true
+	}
+	var pending, denied, do []string
+	for _, p := range rep.Prefs {
+		switch {
+		case !keys[p.Key()]:
+		case p.State() == "pending":
+			pending = append(pending, p.ID)
+		case p.State() == "denied":
+			denied = append(denied, p.ID)
+		}
+	}
+	if len(pending) > 0 {
+		do = append(do, waitFix(pending))
+	}
+	if failed {
+		do = append(do, "use other families (default_families_x64, default_families_arm64 in main.tf)")
+	} else {
+		do = append(do, "lower max_vms in main.tf")
+	}
+	switch {
+	case len(denied) > 0:
+		do = append(do, "ask again for the denied quota (request "+strings.Join(denied, ", ")+")")
+	case exceeded:
+		do = append(do, "ask for more of the quota in the QUOTA_EXCEEDED lines")
+	}
+	fix := strings.Join(do, ", or ")
+	if failed {
+		return fix
+	}
+	return "no action if the jobs start in time: JobVM tries other machines first. Else " + fix
 }
 
 func grantedText(p QuotaPref) string {
@@ -564,7 +625,7 @@ func (c *Checker) cache(ctx context.Context) provider.Result {
 					r.Reason = "cache bundle missing for " + arch
 				}
 			case err != nil:
-				r.Details = append(r.Details, "bundle "+arch+": "+err.Error())
+				r.Details = append(r.Details, r.ReadErrors.Line("bundle "+arch+": "+err.Error()))
 			default:
 				r.Details = append(r.Details, fmt.Sprintf("bundle %s: %s bytes, %s old", arch, o.Size, core.Short(c.now().Sub(o.Updated))))
 			}
@@ -609,9 +670,15 @@ type Runner struct {
 	Install string
 }
 
+// runnerFields are the fields of a VM list that ListRunners reads. Without
+// this mask, each VM comes with its metadata: about 160 KB, compressed.
+// The page token and the marks of an answer that is not complete stay.
+const runnerFields = "nextPageToken,unreachables,warning,items/*/warning/code," +
+	"items/*/instances(name,zone,status,creationTimestamp,machineType,labels,scheduling/provisioningModel,networkInterfaces/subnetwork)"
+
 // ListRunners returns the JobVM VMs (labels jobvm=runner or jobvm=pool) in the region.
 func ListRunners(ctx context.Context, api API, project, region string) ([]Runner, error) {
-	insts, err := listInstances(ctx, api, project, `labels.jobvm:*`)
+	insts, err := listInstanceFields(ctx, api, project, `labels.jobvm:*`, runnerFields)
 	if err != nil {
 		return nil, err
 	}
@@ -811,6 +878,20 @@ type logKey struct {
 	at      int64
 }
 
+// listBody is the body of one entries:list call.
+func listBody(project, filter, tok string, size int) map[string]any {
+	b := map[string]any{
+		"resourceNames": []string{"projects/" + project},
+		"filter":        filter,
+		"orderBy":       "timestamp desc",
+		"pageSize":      size,
+	}
+	if tok != "" {
+		b["pageToken"] = tok
+	}
+	return b
+}
+
 // ReadLogs lists entries that match filter, newest first (at most max).
 func ReadLogs(ctx context.Context, api API, project, filter string, max int) ([]LogEntry, error) {
 	var all []LogEntry
@@ -835,6 +916,8 @@ func ReadLogs(ctx context.Context, api API, project, filter string, max int) ([]
 // more line for each page, also the cost total. So a page after the first
 // one asks for one entry more.
 func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, pageSize int, fn func([]LogEntry) error) error {
+	ctx = core.WithQuotaWait(ctx, nil) // the limit of the caller, or one for this read
+	ctx, lines := progress.Reading(ctx, "reads log lines")
 	pageSize = min(max(pageSize, 1), 1000)
 	tok := ""
 	var before map[logKey]bool // the entries of the page before
@@ -843,20 +926,11 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 		if tok != "" {
 			size = min(size+1, 1000)
 		}
-		body := map[string]any{
-			"resourceNames": []string{"projects/" + project},
-			"filter":        filter,
-			"orderBy":       "timestamp desc",
-			"pageSize":      size,
-		}
-		if tok != "" {
-			body["pageToken"] = tok
-		}
 		var out struct {
 			Entries []LogEntry `json:"entries"`
 			Next    string     `json:"nextPageToken"`
 		}
-		if err := api.Post(ctx, loggingAPI+"entries:list", body, &out); err != nil {
+		if err := postLogs(ctx, api, listBody(project, filter, tok, size), &out); err != nil {
 			return err
 		}
 		page := make(map[logKey]bool, len(out.Entries))
@@ -874,6 +948,7 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 			delete(e.JSONPayload, events.OriginField) // no report or archive shows it
 		}
 		n += len(out.Entries)
+		lines.Add(len(out.Entries))
 		if err := fn(out.Entries); err != nil {
 			return err
 		}

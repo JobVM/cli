@@ -40,7 +40,7 @@ func TestRunOrderTimeoutPanic(t *testing.T) {
 	if rs[1].Status != provider.Fail || !strings.Contains(rs[1].Reason, "timeout") {
 		t.Errorf("b: %+v", rs[1])
 	}
-	if rs[2].Status != provider.Fail || !strings.Contains(rs[2].Reason, "boom") {
+	if rs[2].Status != provider.Fail || !strings.Contains(rs[2].Reason, "a fault in JobVM (panic: string)") {
 		t.Errorf("c: %+v", rs[2])
 	}
 	c := Counts(rs)
@@ -57,7 +57,7 @@ func TestWriteTextAndJSON(t *testing.T) {
 	}
 	var b bytes.Buffer
 	WriteText(&b, "head", rs, false)
-	want := "head\nPASS x.ok: fine\nFAIL x.bad: broken\n  - why\n  fix: do this\nSKIP x.skip: no repo\n  fix: give --repo\n1 pass, 0 warn, 1 fail, 1 skip\n"
+	want := "head\nFAIL x.bad: broken\n  - why\n  fix: do this\nSKIP x.skip: no repo\n  fix: give --repo\nPASS x.ok: fine\n1 pass, 0 warn, 1 fail, 1 skip\n"
 	if b.String() != want {
 		t.Errorf("text:\n%s\nwant:\n%s", b.String(), want)
 	}
@@ -218,14 +218,11 @@ func TestAuthAppWebhookDeliveries(t *testing.T) {
 	expect(t, check(t, gc, "gh.deliveries"), provider.Pass, "INFO: 1 webhooks were delivered again")
 
 	// An App of an older release has no workflow_run event: the jobs run,
-	// the run records (run.state) are missing.
+	// so gh.auth passes. TestWorkflowRunEvent has the WARN.
 	app := g.routes["/app"].(map[string]any)
 	app["events"] = []string{"workflow_job"}
 	r := check(t, gc, "gh.auth")
-	expect(t, r, provider.Warn, "App has no workflow_run event")
-	if !strings.Contains(r.Fix, "Workflow run") {
-		t.Errorf("fix %q", r.Fix)
-	}
+	expect(t, r, provider.Pass, "App jobvm-x, 1 installations")
 	app["events"] = []string{"workflow_job", "workflow_run"}
 
 	// No "contents: read": the runners work; the features that read
@@ -332,6 +329,45 @@ func TestAuthAppAutoScope(t *testing.T) {
 	expect(t, r, provider.Fail, "administration:write")
 	if strings.Contains(r.Reason, "organization_self_hosted_runners") {
 		t.Errorf("a user owner needs no organization permission: %q", r.Reason)
+	}
+}
+
+// The missing event workflow_run has its own WARN with the effect and the
+// fix, also when gh.auth fails for another reason.
+func TestWorkflowRunEvent(t *testing.T) {
+	const id = "gh.workflow-run-event"
+	app := map[string]any{"slug": "jobvm-x", "owner": map[string]any{"login": "acme", "type": "Organization"},
+		"events":      []string{"workflow_job"},
+		"permissions": map[string]string{"actions": "write", "administration": "write", "metadata": "read", "contents": "read"}}
+	g := &fakeGitHub{routes: map[string]any{
+		"/app":               app,
+		"/app/installations": []any{map[string]any{"id": 1, "account": map[string]any{"login": "acme"}}},
+	}}
+	gc := ghSetup(t, g, provider.Credential{Kind: "app", AppID: 7, PrivateKey: testKey(t)}, nil)
+	gc.Install.Owners = []string{"other"}
+	expect(t, check(t, gc, "gh.auth"), provider.Fail, "not installed on allowed owner other")
+	r := check(t, gc, id)
+	for _, want := range []string{"no event workflow_run", "run_paths", "run_facts", "path_filter"} {
+		expect(t, r, provider.Warn, want)
+	}
+	for _, want := range []string{`"Workflow run"`, "https://github.com/organizations/acme/settings/apps/jobvm-x/permissions"} {
+		if !strings.Contains(r.Fix, want) {
+			t.Errorf("fix %q, want %s", r.Fix, want)
+		}
+	}
+	app["events"] = []string{"workflow_job", "workflow_run"}
+	expect(t, check(t, gc, id), provider.Pass, "has the event workflow_run")
+	delete(g.routes, "/app")
+	expect(t, check(t, gc, id), provider.Skip, "GET /app")
+	for _, c := range []struct {
+		cred provider.Credential
+		want string
+	}{
+		{provider.Credential{Kind: "token", Token: "x"}, "not a GitHub App"},
+		{provider.Credential{Kind: "none"}, "no GitHub credential"},
+		{provider.Credential{Kind: "none", AppPending: true}, "App setup is not done"},
+	} {
+		expect(t, check(t, ghSetup(t, g, c.cred, nil), id), provider.Skip, c.want)
 	}
 }
 

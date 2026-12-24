@@ -96,6 +96,7 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 	}
 	inFence, inCommands := false, false
 	rows := map[string]string{}
+	section := "" // the command of a heading "## `jobvm C`" or "### `jobvm C`"
 	for i, line := range strings.Split(string(raw), "\n") {
 		n := i + 1
 		if strings.HasPrefix(line, "```") {
@@ -108,11 +109,26 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 		if strings.HasPrefix(line, "## ") {
 			inCommands = line == "## Commands"
 		}
+		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+			section = ""
+			if _, h, ok := strings.Cut(line, "# `jobvm "); ok {
+				section = strings.Fields(strings.Trim(h, "`"))[0]
+				if byCmd[section] == nil {
+					t.Errorf("cli.md:%d: the CLI has no command %q", n, section)
+				}
+			}
+		}
+		if section != "" {
+			rows[section] += line + "\n"
+		}
 		// The sections of real runs quote the output of old builds.
 		if strings.HasPrefix(line, "## Real run") {
 			break
 		}
 		allowed := all
+		if section != "" {
+			allowed = byCmd[section]
+		}
 		if inCommands && strings.HasPrefix(line, "| `jobvm ") {
 			col := line[3:]
 			col = col[:strings.Index(col, "`")]
@@ -142,8 +158,8 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 			}
 		}
 	}
-	// Each flag of a command is in the row of the command. The commands
-	// with an own section list their flags there.
+	// Each flag of a command is in the row or in the section of the
+	// command. The commands below list their flags in a table.
 	shared := map[string]bool{"project": true, "region": true, "name": true, "repo": true, "provider": true, "h": true, "help": true}
 	for _, c := range cmds {
 		if c == "doctor" || c == "init" || c == "migrate" {
@@ -151,7 +167,7 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 		}
 		for f := range byCmd[c] {
 			if !shared[f] && !strings.Contains(rows[c], "--"+f) {
-				t.Errorf("cli.md: the row of %q does not name the flag --%s", c, f)
+				t.Errorf("cli.md: the row and the section of %q do not name the flag --%s", c, f)
 			}
 		}
 	}

@@ -308,3 +308,25 @@ func TestCSV(t *testing.T) {
 		t.Errorf("csv: %.300s", buf.String())
 	}
 }
+
+// TestHyperdiskBootDisk: the boot disk price of a Hyperdisk-only family
+// has the default performance above the baseline. A 75 GB disk gets
+// 3,450 IOPS and 252.5 MiB/s: 450 x 0.005 + 112.5 x 0.04 = 6.75 USD a
+// month. The capacity price of the book does not change.
+func TestHyperdiskBootDisk(t *testing.T) {
+	b := NewBook()
+	b.Families["us-central1"] = map[string]Rate{"c4d": {CPU: 0.03, GB: 0.003}, "c3d": {CPU: 0.03, GB: 0.003}}
+	b.Disks["us-central1"] = map[string]float64{"hyperdisk-balanced": 0.0001, "pd-balanced": 0.0002}
+	for _, s := range b.Shapes("us-central1", "standard") {
+		want := 75 * 0.0002
+		if s.Family == "c4d" {
+			want = 75*0.0001 + 6.75/730
+		}
+		if d := s.DiskHour - want; d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s: boot disk %v USD/h, want %v", s.Type, s.DiskHour, want)
+		}
+	}
+	if b.Disks["us-central1"]["hyperdisk-balanced"] != 0.0001 {
+		t.Error("the capacity price changed")
+	}
+}

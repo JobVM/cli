@@ -47,7 +47,7 @@ func TestStageSelection(t *testing.T) {
 	ids := map[string]Stage{
 		"pre.gcp.iam": Preflight, "pre.hl.kvm": Preflight,
 		"gcp.apis": Deployed, "gcp.quota": Deployed, "hl.controller": Deployed,
-		"gh.cli-token": GitHub, "gh.auth": GitHub, "gh.checks-permission": GitHub, "gh.runner-scope": GitHub, "gh.webhook": GitHub, "gh.deliveries": GitHub,
+		"gh.cli-token": GitHub, "gh.auth": GitHub, "gh.checks-permission": GitHub, "gh.workflow-run-event": GitHub, "gh.runner-scope": GitHub, "gh.repo-access": GitHub, "gh.webhook": GitHub, "gh.deliveries": GitHub,
 		"gh.latency": FirstJob, "gh.stuck": FirstJob, "gh.run-test": FirstJob,
 	}
 	var checks []provider.Check
@@ -58,7 +58,7 @@ func TestStageSelection(t *testing.T) {
 		checks = append(checks, provider.Check{ID: id})
 	}
 	sel := SelectStages(checks, []Stage{GitHub})
-	if len(sel) != 6 {
+	if len(sel) != 8 {
 		t.Errorf("github stage: %d checks", len(sel))
 	}
 	if n := len(SelectStages(checks, DefaultStages)); n != len(ids)-2 {

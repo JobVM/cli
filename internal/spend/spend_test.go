@@ -307,3 +307,34 @@ func TestBuildStatus(t *testing.T) {
 		t.Fatalf("status %+v", s)
 	}
 }
+
+func TestDaySums(t *testing.T) {
+	ctx := context.Background()
+	l := &Ledger{Store: &provider.MemState{}}
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for i, at := range []time.Time{now, now.AddDate(0, 0, -1), now.AddDate(0, 0, -1), now.AddDate(0, 0, -5)} {
+		if err := l.Add(ctx, at, "acme", 1.5, int64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, at, err := l.DaySums(ctx, now, 14)
+	want := map[string]float64{"2026-12-03": 1.5, "2026-12-02": 3, "2026-11-28": 1.5}
+	if err != nil || !at.Equal(now) || len(got) != len(want) {
+		t.Fatalf("%v %v %v", got, at, err)
+	}
+	for d, v := range want {
+		if got[d] != v {
+			t.Errorf("%s: %v, want %v", d, got[d], v)
+		}
+	}
+	// The memory gives the old sum, and the time of its read.
+	if err := l.Add(ctx, now, "acme", 1, 9); err != nil {
+		t.Fatal(err)
+	}
+	if got, at, _ := l.DaySums(ctx, now.Add(time.Minute), 14); got["2026-12-03"] != 1.5 || !at.Equal(now) {
+		t.Errorf("memory: %v %v", got, at)
+	}
+	if got, _, _ := l.DaySums(ctx, now.Add(DaysTTL), 14); got["2026-12-03"] != 2.5 {
+		t.Errorf("after the TTL: %v", got)
+	}
+}

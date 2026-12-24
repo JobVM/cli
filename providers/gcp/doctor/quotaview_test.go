@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/internal/quotaforecast"
 	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
@@ -214,10 +215,10 @@ func TestRegionalSourceHyperdisk(t *testing.T) {
 	if l := got["us-central1/HDB_TOTAL_GB"]; l.Limit != 500 || l.Usage != 6*75 || !l.HasUsage {
 		t.Errorf("HDB_TOTAL_GB %+v (all %+v)", l, ls)
 	}
-	if l := got["us-central1-b/HDB_TOTAL_IOPS"]; l.Limit != 30000 || l.Usage != 15000+3*3000 || !l.HasUsage {
+	if l := got["us-central1-b/HDB_TOTAL_IOPS"]; l.Limit != 30000 || l.Usage != 15000 || !l.HasUsage {
 		t.Errorf("us-central1-b HDB_TOTAL_IOPS %+v", l)
 	}
-	if l := got["us-central1-a/HDB_TOTAL_IOPS"]; l.Limit != 6000000 || l.Usage != 6000 {
+	if l := got["us-central1-a/HDB_TOTAL_IOPS"]; l.Limit != 6000000 || l.Usage != 0 || !l.HasUsage {
 		t.Errorf("us-central1-a HDB_TOTAL_IOPS %+v", l)
 	}
 	if _, ok := got["us-east1-b/HDB_TOTAL_IOPS"]; ok {
@@ -243,6 +244,34 @@ func TestRegionalSourceHyperdisk(t *testing.T) {
 	}
 	if disks != 1 {
 		t.Errorf("%d disk lists, want 1", disks)
+	}
+}
+
+// TestHyperdiskUsageBaseline: a disk at or below the baseline counts only
+// on HDB-TOTAL-GB. A disk above it in one value counts with both values,
+// as in RequestNeeds.
+func TestHyperdiskUsageBaseline(t *testing.T) {
+	for _, c := range []struct{ iops, mbps, wantIOPS, wantMBps int }{
+		{3000, 140, 0, 0},
+		{2000, 100, 0, 0},
+		{3450, 252, 3450, 252}, // the default performance of 75 GB
+		{3000, 200, 3000, 200},
+		{6000, 140, 6000, 140},
+	} {
+		f := quotaFake()
+		f.set("GET", computeAPI+"projects/p1/aggregated/disks", map[string]any{"items": map[string]any{
+			"zones/us-central1-a": map[string]any{"disks": []any{map[string]any{
+				"type":   computeAPI + "projects/p1/zones/us-central1-a/diskTypes/hyperdisk-balanced",
+				"sizeGb": "75", "provisionedIops": strconv.Itoa(c.iops), "provisionedThroughput": strconv.Itoa(c.mbps)}}},
+		}})
+		used, err := (&RegionalSource{API: f, Project: proj, Regions: []string{reg}}).hyperdiskUsage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used["us-central1/HDB_TOTAL_GB"] != 75 || used["us-central1-a/HDB_TOTAL_IOPS"] != float64(c.wantIOPS) ||
+			used["us-central1-a/HDB_TOTAL_THROUGHPUT"] != float64(c.wantMBps) {
+			t.Errorf("%d IOPS %d MiB/s: usage %v, want 75 GB, %d IOPS, %d MiB/s", c.iops, c.mbps, used, c.wantIOPS, c.wantMBps)
+		}
 	}
 }
 
@@ -410,6 +439,29 @@ func TestRequestNeedsHyperdisk(t *testing.T) {
 	if _, ok := got["HDB_TOTAL_IOPS"]; ok || got["HDB_TOTAL_GB"].Amount != 75 {
 		t.Errorf("needs %+v", got)
 	}
+	// disk_default_iops = 3000 and disk_default_mbps = 140: Google does not
+	// count the baseline on the quotas.
+	r.DiskIOPS, r.DiskMBps = 3000, 140
+	got = needsOf(RequestNeeds(r, false))
+	if _, ok := got["HDB_TOTAL_IOPS"]; ok {
+		t.Errorf("baseline: IOPS need %+v", got)
+	}
+	if _, ok := got["HDB_TOTAL_THROUGHPUT"]; ok {
+		t.Errorf("baseline: throughput need %+v", got)
+	}
+	// The quota table of the doctor has the same rule.
+	for _, c := range []struct{ iops, mbps, want int }{{0, 0, 0}, {3000, 140, 0}, {3000, 200, 2}, {6000, 300, 2}} {
+		n := 0
+		for _, u := range uses(provider.Candidate{Family: "c4d", CPU: 2, DiskType: "hyperdisk-balanced", DiskIOPS: c.iops, DiskMBps: c.mbps},
+			labels.Spec{DiskGB: 75}, "us-central1", false, false, true) {
+			if strings.HasPrefix(u.Key.ID, hdbIOPS) || strings.HasPrefix(u.Key.ID, hdbThroughput) {
+				n++
+			}
+		}
+		if n != c.want {
+			t.Errorf("%d IOPS %d MiB/s: %d performance quotas, want %d", c.iops, c.mbps, n, c.want)
+		}
+	}
 	// A pd-balanced sticky disk on a pd-balanced boot disk.
 	r = provider.VMRequest{Region: "us-central1", MachineType: "c3d-standard-4", Family: "c3d", CPU: 4, DiskGB: 75, DiskType: "pd-balanced",
 		Sticky: &provider.StickyDisk{SizeGB: 100}}
@@ -458,7 +510,7 @@ func TestQuotaHeadroomCheckBursts(t *testing.T) {
 	for _, n := range []string{"jobvm-1", "jobvm-2", "jobvm-3"} {
 		names[n] = quotawire.SkipName{Need: 4, At: now.Add(-time.Hour / 2)}
 	}
-	view := quotawire.Snapshot{Read: now.Add(-time.Minute), Skips: map[string]*quotawire.Skip{reg + "/C4D_CPUS": {
+	view := quotawire.Snapshot{Read: now.Add(-time.Minute), Limits: []quotaforecast.Limit{{Region: reg, Metric: "C4D_CPUS", Limit: 24}}, Skips: map[string]*quotawire.Skip{reg + "/C4D_CPUS": {
 		Region: reg, Metric: "C4D_CPUS", Limit: 24, PerVM: 4, Count: 5, First: now.Add(-time.Hour), Last: now.Add(-time.Hour / 2), Names: names}}}
 	b, _ = json.Marshal(view)
 	f.set("GET", stateURL(quotawire.StateKey("production")), string(b))

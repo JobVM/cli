@@ -14,8 +14,12 @@
 package optimizewire
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"time"
+
+	"github.com/jobvm/cli/internal/plural"
 )
 
 // The confidence levels.
@@ -68,8 +72,84 @@ type Saving struct {
 	// carbon_region only; internal/carbon).
 	CO2eG30d float64 `json:"co2e_g_30d,omitempty"`
 	Basis    string  `json:"basis"`
+	// DataDays are the days of data that the numbers come from
+	// (internal/span30). 0: not known (no number, or a finding of an
+	// older version).
+	DataDays float64 `json:"data_days,omitempty"`
+	// FewRuns: the job has less than 10 runs in the data, so DataDays are
+	// the days of the install and not of the job.
+	FewRuns bool `json:"few_runs,omitempty"`
+	// PartlyKnown: the basis is no_data, but the numbers have a part that
+	// is known, so the saving is at least this value (AtLeast).
+	PartlyKnown bool `json:"partly_known,omitempty"`
 	// Method says how the numbers were computed, in one sentence.
 	Method string `json:"method"`
+}
+
+// NotMeasured tells that the saving is not known: a text shows no number
+// then, because 0.00 USD looks like a result.
+func (s Saving) NotMeasured() bool {
+	return s.Basis == "no_data" && s.CO2eG30d == 0 && !s.AtLeast()
+}
+
+// AtLeast tells that only a part of the saving is known. It reads the
+// numbers, so it is also true for a finding of a version that did not
+// have PartlyKnown.
+func (s Saving) AtLeast() bool { return PartlyKnown(s.Basis, s.USD30d, s.Minutes30d) }
+
+// PartlyKnown is the one rule for a saving with a known part: the basis
+// is no_data, and a text shows the known USD (0.01 or more) or minutes
+// (0.1 or more). The cache report (internal/cachehealth) uses it too.
+func PartlyKnown(basis string, usd30d, minutes30d float64) bool {
+	return basis == "no_data" && (usd30d >= minUSD || math.Round(100*minutes30d) >= 100*minMinutes)
+}
+
+// The least values that a text with "at least" shows.
+const (
+	minUSD     = 0.005
+	minMinutes = 0.06
+)
+
+// Text is the saving in one line: "at least 12 minutes per 30 days",
+// "0.14 USD and 214 minutes per 30 days" or "not measured".
+func (s Saving) Text() string {
+	if s.NotMeasured() {
+		return "not measured"
+	}
+	return AmountText(s.USD30d, s.Minutes30d, s.CO2eG30d, s.AtLeast()) + " per 30 days"
+}
+
+// AmountText is a saving without the period. It names only the parts that
+// have a value: a zero next to a value looks like a result. atLeast: a part
+// of the saving is not known.
+func AmountText(usd, minutes, co2eG float64, atLeast bool) string {
+	var parts []string
+	switch {
+	case usd >= minUSD:
+		parts = append(parts, fmt.Sprintf("%.2f USD", usd))
+	case usd > 0 && !atLeast:
+		parts = append(parts, "under 0.01 USD")
+	}
+	switch {
+	case atLeast && minutes < 10:
+		if minutes >= minMinutes {
+			parts = append(parts, fmt.Sprintf("%.1f minutes", minutes))
+		}
+	case minutes >= 1:
+		parts = append(parts, plural.N(int(math.Round(minutes)), "minute", "minutes"))
+	case minutes > 0:
+		parts = append(parts, "under 1 minute")
+	}
+	if co2eG > 0 {
+		parts = append(parts, fmt.Sprintf("%.0f g CO2e", co2eG))
+	}
+	switch {
+	case len(parts) == 0:
+		return "0.00 USD and 0 minutes"
+	case atLeast:
+		return "at least " + strings.Join(parts, " and ")
+	}
+	return strings.Join(parts, " and ")
 }
 
 // Change is the suggested change.
@@ -124,13 +204,15 @@ type HistoryItem struct {
 type Baseline struct {
 	Metric string    `json:"metric"`
 	At     time.Time `json:"at"`
+	// Since is the start of the values. Zero: a release before the field.
+	Since  time.Time `json:"since,omitzero"`
 	Values []float64 `json:"values"`
 }
 
 // Outcome is the result of the outcome check.
 type Outcome struct {
 	Metric    string    `json:"metric"`
-	CheckedAt time.Time `json:"checked_at"`
+	CheckedAt time.Time `json:"checked_at,omitzero"`
 	BeforeP50 float64   `json:"before_p50"`
 	AfterP50  float64   `json:"after_p50"`
 	BeforeN   int       `json:"before_n"`
@@ -140,6 +222,29 @@ type Outcome struct {
 	Low     float64 `json:"low"`
 	High    float64 `json:"high"`
 	Verdict string  `json:"verdict"`
+	// Why is the reason of the verdict not_measured, and the change of the
+	// job time or of the failed jobs for another verdict.
+	Why string `json:"why,omitempty"`
+}
+
+// Text is the outcome in one line, for the CLI and the console.
+func (o Outcome) Text() string {
+	if o.Metric == "none" {
+		return fmt.Sprintf("%s: %s", o.Verdict, o.Why)
+	}
+	stat, of := "p50", "jobs"
+	if MeanMetric(o.Metric) {
+		stat = "mean"
+	}
+	if RunMetric(o.Metric) {
+		of = "runs"
+	}
+	s := fmt.Sprintf("%s. %s %s %g before (%d %s), %g after (%d %s); 90 %% interval of the change %g to %g",
+		o.Verdict, o.Metric, stat, o.BeforeP50, o.BeforeN, of, o.AfterP50, o.AfterN, of, o.Low, o.High)
+	if o.Why != "" {
+		s += "; " + o.Why
+	}
+	return s
 }
 
 // Record is one finding in the store with its state.

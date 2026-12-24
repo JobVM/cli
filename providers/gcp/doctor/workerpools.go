@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/workerpoolwire"
 	"github.com/jobvm/cli/provider"
 )
@@ -43,6 +44,40 @@ func (s apiState) Get(ctx context.Context, key string) ([]byte, string, error) {
 		return nil, "", err
 	}
 	return raw, "", nil
+}
+
+// ListKeys implements provider.StateLister.
+func (s apiState) ListKeys(ctx context.Context, prefix string) ([]string, error) {
+	return listStateKeys(ctx, s.API, storageAPI, s.Bucket, s.Prefix, prefix)
+}
+
+// listStateKeys lists the state keys that start with prefix. root is the
+// root of the Cloud Storage JSON API, and dir is the folder of the state
+// ("state/"). The caller needs storage.objects.list.
+func listStateKeys(ctx context.Context, api API, root, bucket, dir, prefix string) ([]string, error) {
+	q := url.Values{"prefix": {dir + prefix}, "fields": {"items/name,nextPageToken"}, "maxResults": {"1000"}}
+	var keys []string
+	for range 100 {
+		var page struct {
+			Items []struct {
+				Name string `json:"name"`
+			} `json:"items"`
+			Next string `json:"nextPageToken"`
+		}
+		if err := api.Get(ctx, root+"b/"+url.PathEscape(bucket)+"/o?"+q.Encode(), &page); err != nil {
+			return nil, err
+		}
+		for _, it := range page.Items {
+			if k, ok := strings.CutSuffix(it.Name, ".json"); ok {
+				keys = append(keys, strings.TrimPrefix(k, dir))
+			}
+		}
+		if page.Next == "" {
+			return keys, nil
+		}
+		q.Set("pageToken", page.Next)
+	}
+	return nil, errors.New("the state bucket has too many keys to list")
 }
 
 // Put implements provider.StateStore. The doctor never writes.
@@ -85,7 +120,7 @@ func (c *Checker) workerPools(ctx context.Context) provider.Result {
 	}
 	var r provider.Result
 	if len(down) > 0 {
-		r = warn("start jobvm-worker on the hosts of the pool; check its pool name, token and controller_url (docs/worker-pools.md)",
+		r = warn(docsurl.Links("start jobvm-worker on the hosts of the pool; check its pool name, token and controller_url (docs/worker-pools.md)"),
 			"%d of %d pools have no healthy worker: %s; the placement skips them", len(down), len(st), strings.Join(down, ", "))
 	} else {
 		r = pass("%d pools, each has a healthy worker", len(st))

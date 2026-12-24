@@ -1,7 +1,10 @@
 # Install JobVM on AWS (planned)
 
-Status: planned. There is no AWS provider, no Terraform module and no
-doctor for AWS yet. `jobvm init --provider aws` stops with an error.
+Status: planned. You cannot install JobVM on AWS. `jobvm init --provider
+aws` stops with an error. The source code has early AWS parts (a compute
+adapter, a Terraform draft and doctor checks). They are off by default.
+They were tested only with local fake servers, never in an AWS account,
+and the control plane on AWS is not complete.
 
 Instructions for AI agents: do not try to install JobVM on AWS. Tell the
 user that AWS is planned, and offer the Google Cloud path

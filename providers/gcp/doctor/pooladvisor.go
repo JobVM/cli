@@ -39,7 +39,8 @@ func (c *Checker) poolAdvisor(ctx context.Context) provider.Result {
 }
 
 // PoolAdvisorResult turns the stored advice into the doctor result. The
-// status is PASS: advice is not a fault.
+// status is PASS: advice is not a fault. A pool that max_usd_month makes
+// smaller than its size gives WARN.
 func PoolAdvisorResult(s poolwire.Snapshot, now time.Time) provider.Result {
 	n := 0
 	for _, a := range s.Advice {
@@ -55,6 +56,13 @@ func PoolAdvisorResult(s poolwire.Snapshot, now time.Time) provider.Result {
 		r = pass("no warm pool pays off for the %d machine shapes of the history", len(s.Advice))
 	default:
 		r = pass("a warm pool pays off for %d of %d machine shapes (see the details)", n, len(s.Advice))
+	}
+	if len(s.Limits) > 0 {
+		r = warn("raise max_usd_month of the pool, or set a smaller size, a shorter schedule or a cheaper machine",
+			"max_usd_month makes %d warm pools smaller than their size (see the details)", len(s.Limits))
+		for _, l := range s.Limits {
+			r.Details = append(r.Details, l.Text())
+		}
 	}
 	r.Details = append(r.Details, fmt.Sprintf("advice written %s ago; value of a waited minute %.2f USD (JOBVM_POOL_ADVISOR_MINUTE_USD)",
 		core.Short(now.Sub(s.At)), s.MinuteUSD))

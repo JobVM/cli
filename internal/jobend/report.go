@@ -4,6 +4,7 @@
 package jobend
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/jobvm/cli/internal/events"
@@ -67,6 +68,9 @@ type Report struct {
 	StepsCutJobs int `json:"steps_cut_jobs,omitempty"`
 	// StepsCut has the newest of these jobs, at most MaxStepsCutList.
 	StepsCut []StepsCutJob `json:"steps_cut,omitempty"`
+	// Holds are the causes of a hold longer than a usual queue_task, the
+	// largest sum first.
+	Holds []HoldStat `json:"-"`
 }
 
 // MaxStepsCutList limits the list Report.StepsCut.
@@ -96,7 +100,15 @@ func number(v any) (int64, bool) {
 	return 0, false
 }
 
-// PhasesOf reads the phases of a job.timeline record.
+// NoRun tells if a job.timeline record with this reason is of a job that
+// no runner took. The job did not run.
+func NoRun(reason string) bool {
+	return reason == string(events.NoRunner) || reason == string(events.TimelineSkipped)
+}
+
+// PhasesOf reads the phases of a job.timeline record. A controller of
+// 1.2.1 or older wrote the time in the queue of a job with no runner as
+// the phase job: PhasesOf leaves it out.
 func PhasesOf(r events.Record) map[string]int64 {
 	out := map[string]int64{}
 	switch m := r.Details[DetailPhases].(type) {
@@ -113,8 +125,32 @@ func PhasesOf(r events.Record) map[string]int64 {
 			}
 		}
 	}
+	if NoRun(r.Reason) {
+		delete(out, PhaseJob)
+	}
 	return out
 }
+
+// detailWaits is the details key of job.timeline with the holds of a job
+// (server.DetailWaitByReason).
+const detailWaits = "wait_ms_by_reason"
+
+// HoldStat is one cause that held the launch of jobs. The time is a part of
+// Phase: queue_task, or runner_swap for a job that waited before the swap.
+type HoldStat struct {
+	Phase string
+	Text  string // the cause in words, as "jobvm logs" shows it
+	Jobs  int    // the jobs with this cause as their longest hold
+	SumMS int64
+	MaxMS int64
+}
+
+// ReportDetails are the details of job.timeline that Summarize uses. A
+// reader of the events needs no others.
+var ReportDetails = []string{DetailPhases, DetailHealth, detailWaits}
+
+// StartDetails are the details for the phases and the holds only.
+var StartDetails = []string{DetailPhases, detailWaits}
 
 // Summarize makes the report from job.timeline and job.failure records,
 // newest first.
@@ -125,6 +161,7 @@ func Summarize(rs []events.Record) Report {
 	vals := map[string][]int64{}
 	hvals := map[string][]float64{}
 	classes := map[string]int{}
+	holds := map[[2]string]*HoldStat{}
 	for _, r := range rs {
 		switch events.Name(r.Event) {
 		case events.JobTimeline:
@@ -135,8 +172,21 @@ func Summarize(rs []events.Record) Report {
 			if r.Reason == string(events.Complete) {
 				rep.Complete++
 			}
-			for k, v := range PhasesOf(r) {
+			ph := PhasesOf(r)
+			for k, v := range ph {
 				vals[k] = append(vals[k], v)
+			}
+			if cause, ms := longestHold(r); ms > usualMS[PhaseQueueTask] {
+				phase := PhaseQueueTask
+				if ph[PhaseRunnerSwap] > 0 && ms > ph[PhaseQueueTask] {
+					phase = PhaseRunnerSwap // queue_task starts after the swap
+				}
+				h := holds[[2]string{phase, cause}]
+				if h == nil {
+					h = &HoldStat{Phase: phase, Text: holdText[cause]}
+					holds[[2]string{phase, cause}] = h
+				}
+				h.Jobs, h.SumMS, h.MaxMS = h.Jobs+1, h.SumMS+ms, max(h.MaxMS, ms)
 			}
 			if h, ok := HealthOf(r); ok {
 				rep.HealthJobs++
@@ -154,7 +204,7 @@ func Summarize(rs []events.Record) Report {
 			classes[r.Reason]++
 		}
 	}
-	for _, p := range Phases {
+	for _, p := range timelinePhases {
 		v := vals[p]
 		if len(v) == 0 {
 			continue
@@ -162,6 +212,12 @@ func Summarize(rs []events.Record) Report {
 		slices.Sort(v)
 		rep.Phases = append(rep.Phases, PhaseStat{Phase: p, N: len(v), P50MS: Quantile(v, 0.50), P95MS: Quantile(v, 0.95)})
 	}
+	for _, h := range holds {
+		rep.Holds = append(rep.Holds, *h)
+	}
+	slices.SortFunc(rep.Holds, func(a, b HoldStat) int {
+		return cmp.Or(cmp.Compare(b.SumMS, a.SumMS), cmp.Compare(a.Phase, b.Phase), cmp.Compare(a.Text, b.Text))
+	})
 	rep.Health = summarizeHealth(hvals)
 	seen := map[string]bool{}
 	add := func(c string, n int) {

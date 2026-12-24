@@ -24,7 +24,9 @@ import (
 // adviceFix is the fix for a denied advice call.
 const adviceFix = "grant roles/compute.viewer (it has compute.advice.capacity) to the controller service account: terraform apply with capacity_advice = true"
 
-func (c *Checker) capacityAdvice(ctx context.Context) provider.Result {
+func (c *Checker) capacityAdvice(ctx context.Context) (out provider.Result) {
+	var readErrs provider.ReadErrors
+	defer func() { out.ReadErrors = append(out.ReadErrors, readErrs...) }()
 	if c.F.Service == nil {
 		return skip("controller env unknown")
 	}
@@ -66,7 +68,7 @@ func (c *Checker) capacityAdvice(ctx context.Context) provider.Result {
 	case s.Status == "denied":
 		res = warn(adviceFix, "the advice API denied the call (missing permission compute.advice.capacity); refreshed %s ago; the launcher uses no advice", age)
 		if s.Error != "" {
-			details = append([]string{"error: " + s.Error}, details...)
+			details = append([]string{readErrs.Line("error: " + s.Error)}, details...)
 		}
 	case age > 3*interval:
 		res = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for \"capacity advice\"; check the janitor schedule (gcp.janitor)",

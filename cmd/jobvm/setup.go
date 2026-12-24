@@ -31,11 +31,16 @@ import (
 
 func setupCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] != "gitlab" {
-		return 2, errors.New("usage: jobvm setup gitlab [--tag T] [--max-projects N] [--no-scan] [--rotate] [--yes] [--json]")
+		const usage = "usage: jobvm setup gitlab [--tag T] [--max-projects N] [--no-scan] [--rotate] [--yes] [--json]"
+		if len(args) == 1 && slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+			fmt.Fprintln(out, usage)
+			return 0, nil
+		}
+		return 2, errors.New(usage)
 	}
 	fs := flag.NewFlagSet("setup gitlab", flag.ContinueOnError)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	var tags tagList
 	fs.Var(&tags, "tag", "a JobVM tag for a runner in each group and project of the setting, for example jobvm/cpu=4 (repeat or comma-separate)")
 	maxProjects := fs.Int("max-projects", gitlab.DefaultScanProjects, "scan at most this many projects")
@@ -61,7 +66,7 @@ func setupCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return 2, err
 	}
 	if inst.GitLab == nil {
-		return 2, errors.New("GitLab is off for this install (Terraform gitlab = null); see docs/gitlab.md")
+		return 2, errors.New("GitLab is off for this install (Terraform gitlab = null)")
 	}
 	o := setupOptions{Tags: tags, MaxProjects: *maxProjects, Scan: !*noScan, Yes: *yes, Rotate: *rotate, Wait: *wait, Poll: 5 * time.Second, JSON: *asJSON, Doctor: c.cmd("jobvm doctor")}
 	return setupGitLab(ctx, inst.GitLab, o, out)

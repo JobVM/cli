@@ -17,8 +17,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/textcut"
 )
 
 // secureURL tells if u is a GitLab URL that keeps the API token safe:
@@ -50,7 +52,8 @@ const (
 	// TagMore: a JobVM tag and other tags. A runner takes a job only when
 	// it has all tags of the job, and a JobVM runner has one tag.
 	TagMore = "more_tags"
-	// TagBad: the JobVM tag does not parse (internal/labels).
+	// TagBad: the JobVM tag does not parse (internal/labels), or it has a
+	// control character. The tag goes into the VM metadata as it is.
 	TagBad = "bad_label"
 )
 
@@ -77,10 +80,26 @@ func MapTags(tags []string) (jobLabels []string, why string) {
 	case len(vm) > 1 || len(other) > 0:
 		return nil, TagMore
 	}
-	if _, err := labels.Parse(vm); err != nil {
+	if _, err := labels.Parse(vm); err != nil || strings.ContainsFunc(vm[0], unicode.IsControl) {
 		return nil, TagBad
 	}
 	return vm, ""
+}
+
+// TagError tells what is wrong with the tags of a job that MapTags
+// refuses, in the text of a GitHub job (internal/labels), or "". The text
+// is one safe line of at most 300 bytes. why is the reason of MapTags.
+func TagError(tags []string, why string) string {
+	switch why {
+	case TagMore:
+		return "a JobVM job has exactly one tag; put all parts in it, for example jobvm/cpu=4/ram=16"
+	case TagBad:
+		if _, err := labels.Parse(tags); err != nil {
+			return textcut.Bytes(textcut.Printable(err.Error()), 300)
+		}
+		return "the tag has a control character"
+	}
+	return ""
 }
 
 // RunnerName returns the earlier JobVM runner name of one tag in an

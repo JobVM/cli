@@ -80,7 +80,7 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	}
 	fs := flag.NewFlagSet("control "+sub, flag.ContinueOnError)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "status: print JSON")
 	reason := fs.String("reason", "", "set-mode: why the mode changes (necessary; the controller log shows it)")
 	by := fs.String("by", "", "set-mode: the operator name in the state (default: $USER); a claim that nothing checks")

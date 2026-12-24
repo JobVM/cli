@@ -45,6 +45,7 @@ func TestFeaturesDefaults(t *testing.T) {
 		"debug_max_minutes = 60",
 		"spot_history = true",
 		"insights_run_paths = true",
+		"App event workflow_run",
 		"Contents: read",
 		"docker_layer_cache_auto = false",
 		"setup_page = auto",
@@ -114,7 +115,7 @@ func TestFeaturesOBISmall(t *testing.T) {
 	r := runCheck(t, checker(t, f, srv, nil), "gcp.features")
 	want(t, r, provider.Warn, "obi_default on the default job shape (2 vCPU)")
 	want(t, r, provider.Warn, "obi_default = true: OpenTelemetry eBPF Instrumentation on each Linux job")
-	for _, w := range []string{"23 %", "obi_default = false", "extras=obi with cpu=4 or more", "obi.md"} {
+	for _, w := range []string{"23 %", "obi_default = false", "extras=obi with cpu=4 or more"} {
 		if !strings.Contains(r.Fix, w) {
 			t.Errorf("fix %q, want %q", r.Fix, w)
 		}

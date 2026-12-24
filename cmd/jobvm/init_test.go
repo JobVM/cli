@@ -186,7 +186,7 @@ func TestKnobsInMainTF(t *testing.T) {
 			t.Errorf("%s is not a main.tf knob, but main.tf lists it", k.Name)
 		}
 	}
-	for _, want := range []string{"\n  vendor_telemetry = true\n", "license.jobvm.dev", "https://jobvm.dev/docs/knobs", "\n  max_vms          = 4\n"} {
+	for _, want := range []string{"\n  vendor_telemetry = true\n", "license.jobvm.dev", "https://jobvm.dev/docs/knobs (or", "https://jobvm.dev/docs/knobs#start-here", "\n  max_vms          = 4\n"} {
 		if !strings.Contains(tf, want) {
 			t.Errorf("main.tf has no %q", want)
 		}

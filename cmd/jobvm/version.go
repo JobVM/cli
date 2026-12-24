@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jobvm/cli/internal/docsurl"
@@ -22,7 +23,7 @@ import (
 func versionCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	project := false
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
@@ -56,7 +57,12 @@ func versionCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 func noService(f *gcpdoctor.Facts, c common) error {
 	hint := ""
 	if noInstall(f) {
-		hint = fmt.Sprintf(". Check --region (now %s) and --name (now %s); main.tf has the values", c.region, c.name)
+		// The text of Google can end with a point.
+		sep := "."
+		if strings.HasSuffix(f.ServiceErr.Error(), ".") {
+			sep = ""
+		}
+		hint = sep + fmt.Sprintf(" Check --region (now %s) and --name (now %s); main.tf has the values", c.region, c.name)
 	}
 	return fmt.Errorf("read the Cloud Run service %s: %w%s", f.ServiceName(), f.ServiceErr, hint)
 }

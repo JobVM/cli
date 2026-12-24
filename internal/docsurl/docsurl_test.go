@@ -17,7 +17,7 @@ func TestURL(t *testing.T) {
 		"docs/github-apps.md":           "https://jobvm.dev/docs/github-apps",
 		"docs/migrate/labels.md":        "https://jobvm.dev/docs/migrate/labels",
 		"docs/quotas.md#first-run":      "https://jobvm.dev/docs/quotas#first-run",
-		"docs/rightsizing.md":           "docs/rightsizing.md", // not a page of the site
+		"docs/ghes.md":                  "docs/ghes.md", // not a page of the site
 		"docs/research/study4.md":       "docs/research/study4.md",
 		"docs/design/zz-example.md":     "docs/design/zz-example.md",
 		"docs/ai/claude-skill/x.md":     "docs/ai/claude-skill/x.md",
@@ -56,10 +56,31 @@ func TestSrc(t *testing.T) {
 }
 
 func TestLinks(t *testing.T) {
-	in := "See docs/telemetry.md and docs/egress.md, \"Private jobs\"; not docs/rightsizing.md or ../../../docs/knobs.md."
-	want := "See https://jobvm.dev/docs/telemetry and https://jobvm.dev/docs/egress, \"Private jobs\"; not docs/rightsizing.md or ../../../docs/knobs.md."
+	in := "See docs/telemetry.md and docs/egress.md, \"Private jobs\"; not docs/ghes.md or ../../../docs/knobs.md."
+	want := "See https://jobvm.dev/docs/telemetry and https://jobvm.dev/docs/egress, \"Private jobs\"; not docs/ghes.md or ../../../docs/knobs.md."
 	if got := Links(in); got != want {
 		t.Errorf("Links:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestPrivatePages: a page that is not public gives the public page of the
+// same topic, or no remark.
+func TestPrivatePages(t *testing.T) {
+	for in, want := range map[string]string{
+		"start it again (docs/scale-sets.md#labels)":     "start it again (https://jobvm.dev/docs/architecture#fleets-presets-pull-intake-warm-pools)",
+		"see docs/cache-health.md.":                      "see https://jobvm.dev/docs/cache.",
+		"use a newer version (docs/ghes.md).":            "use a newer version.",
+		"use a newer version (docs/ghes.md, Versions).":  "use a newer version.",
+		"use a newer version (docs/ghes.md; no proxy).":  "use a newer version (docs/ghes.md; no proxy).",
+		"two pages (docs/ghes.md, docs/egress.md).":      "two pages (docs/ghes.md, https://jobvm.dev/docs/egress).",
+		"a section (docs/quotas.md#first-run) of a page": "a section (https://jobvm.dev/docs/quotas#first-run) of a page",
+	} {
+		if got := Links(in); got != want {
+			t.Errorf("Links(%q)\n got %q\nwant %q", in, got, want)
+		}
+	}
+	if Public("docs/warm-pool.md") {
+		t.Error("docs/warm-pool.md is public")
 	}
 }
 

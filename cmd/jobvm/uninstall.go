@@ -88,7 +88,7 @@ func uninstallCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	fs.SetOutput(out)
 	var c common
-	c.bind(fs)
+	c.bindInstall(fs)
 	dry := fs.Bool("dry-run", false, "list the leftovers and the delete commands; delete nothing (the only mode)")
 	repo := fs.String("image-repo", "jobvm", docsurl.Links("the Artifact Registry repository of the controller image (docs/ai/gcp.md, step 3)"))
 	fs.Usage = func() { fmt.Fprint(out, uninstallUsage); fs.PrintDefaults() }
@@ -113,7 +113,7 @@ func uninstallCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	defer cancel()
 	api, err := uninstallAPI(ctx, c.project)
 	if err != nil {
-		return 1, err
+		return 2, err
 	}
 	id := provider.InstallID(c.name)
 

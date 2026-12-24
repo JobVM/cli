@@ -53,7 +53,20 @@ type Report struct {
 	// the rows, but they are not jobs and have no GitHub-hosted price.
 	UnusedVMs int    `json:"unused_vms,omitempty"`
 	Note      string `json:"note,omitempty"`
+	// InEstimate and NotInEstimate tell the parts of the bill that
+	// estimate_usd and saving_usd have, and the parts that they leave out.
+	InEstimate    []string `json:"in_estimate"`
+	NotInEstimate []string `json:"not_in_estimate"`
 }
+
+// The parts of the bill in the estimate, and the parts that it leaves
+// out (docs/cost-reporting.md, "What the estimate leaves out").
+var (
+	InEstimate = []string{"the runner VMs", "their boot disks", "the local SSDs of the machine shape"}
+
+	NotInEstimate = []string{"external IPs", "network data and NAT", "sticky disks and images", "GPUs attached to N1",
+		"the shared part of the install (controller, logs, metrics, traces, storage)", "the JobVM license"}
+)
 
 // Key returns the group key of a record.
 func Key(by string, r provider.CostRecord) string {
@@ -109,7 +122,8 @@ func Build(recs []provider.CostRecord, billing []provider.BillingRow, by, repo s
 	default:
 		return Report{}, fmt.Errorf("cost: --by must be repo, workflow or day, not %q", by)
 	}
-	rep := Report{Since: since, Until: until, By: by, Repo: repo, Billing: billing != nil, Rows: []Row{}}
+	rep := Report{Since: since, Until: until, By: by, Repo: repo, Billing: billing != nil, Rows: []Row{},
+		InEstimate: InEstimate, NotInEstimate: NotInEstimate}
 	rows := map[string]*Row{}
 	get := func(k string) *Row {
 		if rows[k] == nil {
@@ -202,6 +216,10 @@ func (r Report) WriteText(w io.Writer) error {
 	if r.Note != "" {
 		fmt.Fprintln(w, "note: "+r.Note)
 	}
+	if r.Repo != "" && len(r.Rows) == 0 {
+		_, err := fmt.Fprintf(w, "No job data of %s in this time. Check the name (OWNER/REPO), or use a longer --since.\n", r.Repo)
+		return err
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	head := "group\tjobs\tVM hours\testimate USD\tGitHub-hosted USD\tsaving USD\t"
 	if r.Billing {
@@ -229,7 +247,15 @@ func (r Report) WriteText(w io.Writer) error {
 		return err
 	}
 	if t.GitHubUSD > 0 {
-		fmt.Fprintf(w, "saving: %.0f%% of the GitHub-hosted price (list prices; GitHub prices of %s)\n", 100*t.SavingUSD/t.GitHubUSD, GitHubPriceDate)
+		fmt.Fprintf(w, "saving, VMs and boot disks only: %.0f%% of the GitHub-hosted price (list prices; GitHub prices of %s)\n", 100*t.SavingUSD/t.GitHubUSD, GitHubPriceDate)
+	}
+	if t.USD > 0 {
+		fmt.Fprintf(w, "in the estimate: %s\n", strings.Join(r.InEstimate, ", "))
+		fmt.Fprintf(w, "not in the estimate: %s\n", strings.Join(r.NotInEstimate, ", "))
+		fmt.Fprintln(w, "the saving on your bill is lower; the billing export has the full cost of the project")
+	}
+	if r.Billing {
+		fmt.Fprintln(w, "billing column: only resources with the labels of a runner; the shared part of the install is not in it")
 	}
 	if r.NoEquivalent > 0 {
 		fmt.Fprintf(w, "%d job(s) have no GitHub-hosted equivalent; their GitHub-hosted price is 0\n", r.NoEquivalent)
@@ -247,19 +273,29 @@ func orUSD(c string) string {
 	return c
 }
 
+// maxSinceDays is the longest period: Cloud Logging keeps a log for 3650
+// days at most.
+const maxSinceDays = 3650
+
 // ParseSince reads a --since value: a Go duration (36h) or days (7d).
 func ParseSince(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if d, ok := strings.CutSuffix(s, "d"); ok {
 		var n int
 		if _, err := fmt.Sscanf(d, "%d", &n); err != nil || n <= 0 || fmt.Sprint(n) != d {
-			return 0, fmt.Errorf("cost: --since %q: want a number of days (7d) or a duration (36h)", s)
+			return 0, fmt.Errorf("--since %q: want a number of days (7d) or a duration (36h)", s)
+		}
+		if n > maxSinceDays {
+			return 0, fmt.Errorf("--since %q: the longest period is %dd", s, maxSinceDays)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("cost: --since %q: want a number of days (7d) or a duration (36h)", s)
+		return 0, fmt.Errorf("--since %q: want a number of days (7d) or a duration (36h)", s)
+	}
+	if d > maxSinceDays*24*time.Hour {
+		return 0, fmt.Errorf("--since %q: the longest period is %dd", s, maxSinceDays)
 	}
 	return d, nil
 }

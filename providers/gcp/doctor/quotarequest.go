@@ -13,6 +13,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/jobvm/cli/internal/quotaforecast"
+	"github.com/jobvm/cli/internal/quotawire"
 )
 
 // QuotaRequest is one planned quota preference (an increase request).
@@ -29,27 +33,47 @@ type QuotaRequest struct {
 // Requests returns the requests for the quotas that are below the need.
 // It never plans a change of a pending request.
 func (r *QuotaReport) Requests() []QuotaRequest {
-	var out []QuotaRequest
+	out, _ := r.requests()
+	return out
+}
+
+// Present returns the live limits of the report and the stored limits.
+func (r *QuotaReport) Present(fc quotaforecast.Snapshot, view quotawire.Snapshot, now time.Time) *PresentLimits {
+	p := NewPresentLimits(r.Prefs, r.PrefErr, fc, view, now)
+	for _, l := range r.Lines {
+		if l.HasLimit {
+			p.AddLive(l.Key, l.Limit)
+		}
+	}
+	if r.HasGPULimit {
+		p.AddLive(QuotaKey{ID: "GPUS-ALL-REGIONS-per-project"}, r.GPUsAllRegions)
+	}
+	return p
+}
+
+// requests returns the requests to send, and a note for each quota that is
+// below the need and has no request (PresentLimits.Decide).
+func (r *QuotaReport) requests() (out []QuotaRequest, notes []string) {
+	present := r.Present(quotaforecast.Snapshot{}, quotawire.Snapshot{}, time.Time{})
 	for _, l := range r.Lines {
 		if l.Ask <= 0 || l.Ask <= l.Limit {
 			continue
 		}
-		if l.Pref != nil && l.Pref.State() == "pending" {
-			continue
-		}
 		q := QuotaRequest{Key: l.Key, Unit: l.Unit, Current: l.Limit, Value: l.Ask, PrefID: newPrefID(l.Key)}
-		if l.Pref != nil {
-			q.PrefID, q.Existing = l.Pref.ID, true
-		}
 		where := "in " + l.Key.Region
 		if l.Key.Region == "" {
 			where = "in all regions"
 		}
 		q.Justification = fmt.Sprintf("JobVM self-hosted CI runners (one VM per job) %s: the planned peak of %d concurrent jobs needs %s %s.",
 			where, r.Need.Config.PeakJobs, num(l.Ask), l.Unit)
-		out = append(out, q)
+		switch d := present.Decide(q); {
+		case d.Print:
+			out = append(out, d.Request)
+		case d.Pending == "": // the details have a line for each request
+			notes = append(notes, d.Note)
+		}
 	}
-	return out
+	return out, notes
 }
 
 var notID = regexp.MustCompile(`[^a-z0-9-]+`)

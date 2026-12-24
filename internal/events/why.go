@@ -5,6 +5,7 @@ package events
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -27,6 +28,9 @@ type Why struct {
 	// (docs/events.md, "Origin of an event"). Each VM of the project can
 	// write such a line.
 	Unchecked bool `json:"unchecked,omitempty"`
+	// CanRun: the job has a VM and can run now. JobVM learns the start of
+	// a GitLab job only at its end.
+	CanRun bool `json:"-"`
 }
 
 // uncheckedNote is the note of an Unchecked reason.
@@ -125,6 +129,14 @@ func Explain(rs []Record) (Why, bool) {
 	return w, true
 }
 
+// otherRunner tells if a runner that is not a fail runner took the job, for
+// example a runner of another install that serves the same repository.
+func otherRunner(rs []Record) bool {
+	return slices.ContainsFunc(rs, func(r Record) bool {
+		return (r.Event == string(RunnerStarted) || r.Event == string(JobTimeline)) && r.Runner != "" && !strings.HasSuffix(r.Runner, "-f")
+	})
+}
+
 // ExplainStopped tells why JobVM itself stopped a job that has a runner
 // and a timeline: the fail runner of a permanent launch error took it
 // (for example a wrong label), or a runner refused it. Such a job never
@@ -134,17 +146,245 @@ func ExplainStopped(rs []Record) (Why, bool) {
 	for i := range rs {
 		r := &rs[i]
 		if r.Event == string(RunnerRefused) ||
-			r.Event == string(JobDead) && r.Reason == string(Permanent) && r.text("fail_runner") == "true" {
+			r.Event == string(JobDead) && r.Reason == string(Permanent) && r.text("fail_runner") == "true" && !otherRunner(rs) {
 			return explainOne(r, rs)
 		}
 	}
 	return Why{}, false
 }
 
+// ExplainEnded tells why a job that started failed, when JobVM knows it:
+// JobVM stopped the job itself (ExplainStopped), or the kernel stopped a
+// process because the VM or a container had no free memory. rs are the
+// records of the job, newest first. ok is false for each other job, also
+// for a job that passed, and for a kill that is not the cause (KillFact).
+func ExplainEnded(rs []Record) (Why, bool) {
+	if i := slices.IndexFunc(rs, func(r Record) bool { return r.Event == string(JobTimeline) }); i >= 0 && rs[i].text("conclusion") == "success" {
+		return Why{}, false // for example, another install ran the job
+	}
+	if w, ok := ExplainStopped(rs); ok {
+		return w, ok
+	}
+	i := slices.IndexFunc(rs, func(r Record) bool { return r.Event == string(JobFailure) })
+	// A kill at a memory limit of the job has the class job.
+	if i < 0 || !killIsCause(&rs[i], rs) {
+		return Why{}, false
+	}
+	return explainOOM(&rs[i], rs), true
+}
+
+// killIsCause tells if the memory kill of the job.failure event r can be
+// the cause of the failed job. It is not the cause of a job that a person
+// canceled, or that was at its time limit. A kill at a memory limit counts
+// only for a process of the job, and only when no other cause has a class.
+// It is not the cause too when its step passed, or when only another step
+// failed.
+func killIsCause(r *Record, rs []Record) bool {
+	limit := r.text("oom_cause") == string(OOMLimit)
+	if r.Reason != string(OOMKill) && (!limit || r.Reason != string(JobFault)) || limit && r.text("oom_victim_outside") == "true" {
+		return false
+	}
+	switch Conclusion(rs) {
+	case "cancelled", "canceled", "timed_out", "startup_failure":
+		return false
+	}
+	victim := r.text("oom_victim_step")
+	if victim == "" {
+		return true // the step of the kill is not known
+	}
+	failed := 0
+	for _, s := range stepExits(rs) {
+		if s.Exit == nil {
+			continue
+		}
+		if s.Step == victim || s.Name == victim {
+			return *s.Exit != 0
+		}
+		if *s.Exit != 0 {
+			failed++
+		}
+	}
+	return failed != 1
+}
+
+type stepExit struct {
+	Step string `json:"step"`
+	Name string `json:"name"`
+	Exit *int64 `json:"exit"`
+}
+
+// stepExits are the exit codes of the steps (details.health of the newest
+// job.timeline event).
+func stepExits(rs []Record) []stepExit {
+	i := slices.IndexFunc(rs, func(r Record) bool { return r.Event == string(JobTimeline) })
+	if i < 0 {
+		return nil
+	}
+	var d struct {
+		Health struct {
+			Steps []stepExit `json:"steps"`
+		} `json:"health"`
+		Names []stepExit `json:"step_name_list"`
+	}
+	b, err := json.Marshal(map[string]any{"health": rs[i].Details["health"], "step_name_list": rs[i].Details["step_name_list"]})
+	if err != nil || json.Unmarshal(b, &d) != nil {
+		return nil
+	}
+	for i := range d.Health.Steps {
+		s := &d.Health.Steps[i]
+		for _, n := range d.Names {
+			if n.Step == s.Step && s.Name == "" {
+				s.Name = n.Name
+			}
+		}
+	}
+	return d.Health.Steps
+}
+
+// Conclusion is the conclusion of the job from its newest job.failure
+// event, or else from its newest job.timeline event. "": not known.
+func Conclusion(rs []Record) string {
+	for _, n := range []Name{JobFailure, JobTimeline} {
+		if i := slices.IndexFunc(rs, func(r Record) bool { return r.Event == string(n) }); i >= 0 {
+			if s := rs[i].text("conclusion"); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// KillFact is one sentence about the memory kill of the newest job.failure
+// event, for a job with another cause (ExplainEnded is false). "": no kill.
+func KillFact(rs []Record) string {
+	i := slices.IndexFunc(rs, func(r Record) bool { return r.Event == string(JobFailure) })
+	if i < 0 || rs[i].number("oom_kills") <= 0 {
+		return ""
+	}
+	r := &rs[i]
+	s := "An additional fact: " + killedText(r)
+	switch OOMCause(r.text("oom_cause")) {
+	case OOMLimit:
+		s += " at a memory limit"
+	case OOMVMFull:
+		s += ", because the VM had no free memory"
+	default:
+		s += ", because the VM or a container had no free memory"
+	}
+	if r.text("oom_victim_outside") == "true" && r.number("oom_kills") == 1 {
+		s += ". It is not a process of the job"
+	}
+	return s
+}
+
+// killedText tells which process the kernel stopped.
+func killedText(r *Record) string {
+	n := r.number("oom_kills")
+	killed := "the kernel stopped 1 process"
+	if n > 1 {
+		killed = fmt.Sprintf("the kernel stopped %d processes", n)
+	}
+	if v := r.text("oom_victim"); v != "" {
+		if s := r.text("oom_victim_step"); s != "" {
+			v += " in the step " + s
+		}
+		if n > 1 {
+			v = "the first: " + v
+		}
+		killed += " (" + v + ")"
+	}
+	return killed
+}
+
+// explainOOM is the Why of a job.failure event with an OOM kill. The
+// controller writes the cause (oom_cause). For an older event, only the
+// memory samples are there, so the text gives a limit only as probable.
+// The memory values are in the job.usage event of the job. The kill can
+// also come from a memory limit: of a container of the job, or of a
+// service of JobVM (then oom_victim_outside is true). More memory for the
+// VM does not help then.
+func explainOOM(r *Record, all []Record) Why {
+	w := Why{Code: string(OOMKill), Unchecked: r.Unchecked}
+	n, killed := r.number("oom_kills"), killedText(r)
+	var peak, total int64
+	for i := range all {
+		u := &all[i]
+		if u.Event != string(JobUsage) || u.number("mem_max_mb") <= 0 || u.number("mem_total_mb") <= 0 {
+			continue
+		}
+		peak, total = u.number("mem_max_mb"), u.number("mem_total_mb")
+		w.Unchecked = w.Unchecked || u.Unchecked
+		break
+	}
+	cause := OOMCause(r.text("oom_cause"))
+	switch cause {
+	case OOMVMFull, OOMLimit, OOMLikelyLimit, OOMUnknown:
+	default:
+		cause = OOM{UsedMB: peak, TotalMB: total}.Cause()
+	}
+	samples, larger := "", "use a larger ram= in the label"
+	if total > 0 {
+		samples = fmt.Sprintf(". The highest memory use in the samples (one each 5 s) was %d MB of %d MB", peak, total)
+		larger += fmt.Sprintf(", for example ram=%d", nextRAM(total))
+	}
+	outside := r.text("oom_victim_outside") == "true" && n <= 1
+	switch {
+	case cause == OOMVMFull:
+		w.Reason = "the job ran out of memory: " + killed
+		switch {
+		case total > 0 && peak*100 >= total*VMFullPercent:
+			w.Reason += fmt.Sprintf(". The highest memory use was %d MB, and the VM has %d MB", peak, total)
+		case total > 0: // the memory filled between two samples
+			w.Reason += fmt.Sprintf(". The VM has %d MB", total)
+		}
+		w.Next = larger + ". Then run the job again"
+	case cause == OOMLimit:
+		w.Reason = "a memory limit inside the job, for example of a container, was reached: " + killed + ". The VM did not run out of memory"
+		w.Next = "use a higher memory limit for the container or the service. A larger ram= in the label does not help"
+	case cause == OOMLikelyLimit && outside:
+		w.Reason = killed + ". It is not a process of the job. Probably it reached its own memory limit, but the VM memory can also fill between two samples" + samples
+		w.Next = "look for the cause in the log of the failed step. If the job needs much memory, " + larger
+	case cause == OOMLikelyLimit:
+		w.Reason = killed + ". Probably a memory limit was reached, for example of a container, but the VM memory can also fill between two samples" + samples
+		w.Next = "if a container has a memory limit, use a higher limit. Else " + larger
+	default:
+		w.Reason = killed + " because the VM or a container had no free memory" + samples
+		w.Next = "if a container has a memory limit, use a higher limit. Else " + larger
+	}
+	return w
+}
+
+// nextRAM is the ram= value (GB) of the next larger memory size: two times
+// the power of two that is not smaller than the memory of the VM. The job
+// summary of the agent uses the same rule (startup.sh).
+func nextRAM(totalMB int64) int64 {
+	n := int64(2)
+	for n*1024 < totalMB && n < 1<<12 {
+		n *= 2
+	}
+	return n * 2
+}
+
+// number is a detail that is a count, or 0.
+func (r *Record) number(k string) int64 {
+	switch v := r.Details[k].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	}
+	return 0
+}
+
 // started tells if r shows that the job started or ended.
 func started(r Record) bool {
 	switch Name(r.Event) {
-	case RunnerStarted, JobTimeline, JobSteps, JobUsage:
+	case RunnerStarted, JobTimeline, JobSteps, JobUsage, JobFailure:
 		return true
 	case WebhookReceived:
 		// Also a webhook that the controller refused or could not queue.
@@ -266,12 +506,18 @@ func explainRecord(r *Record, all []Record) (Why, bool) {
 	case LaunchStart:
 		return why("JobVM makes a VM for the job now", "wait 1 minute, then run the command again")
 	case LaunchDone:
+		if r.text("forge") == "gitlab" {
+			return gitlabCanRun(r)
+		}
 		vm := cmp.Or(cleanText(r.VM), "of the job")
 		return why("JobVM made the runner "+vm+", and this job did not start yet. Another job with the same labels can have the runner: this job then gets a different one",
 			"wait 2 minutes. Then read the log of the VM (jobvm logs VM_NAME) and run jobvm doctor --stage first-job (gcp.boot-failures)")
 	case LaunchFail:
 		return explainFail(r)
 	case LaunchSkip:
+		if r.Reason == string(Exists) && r.text("forge") == "gitlab" {
+			return gitlabCanRun(r)
+		}
 		return explainSkip(r)
 	case VMBootFailure:
 		why2 := cmp.Or(r.text("refusal_reason"), r.text("loader_reason"), r.text("signature"), r.Reason)
@@ -298,6 +544,13 @@ func explainRecord(r *Record, all []Record) (Why, bool) {
 		return explainDead(r, all)
 	}
 	return Why{}, false
+}
+
+// gitlabCanRun is the Why of a GitLab job with a VM.
+func gitlabCanRun(r *Record) (Why, bool) {
+	vm := cmp.Or(cleanText(r.VM), "of the job")
+	return Why{Code: r.Reason, CanRun: true, Reason: "JobVM made the VM " + vm + ". The job can run now: JobVM learns the start of a GitLab job only at its end",
+		Next: "open the job on GitLab: its page has the state"}, true
 }
 
 func explainDenied(r *Record) (Why, bool) {
@@ -374,6 +627,8 @@ func explainSkip(r *Record) (Why, bool) {
 			return why(reason+", and one VM needs more than the limit", "use a smaller cpu=, or ask for a larger quota (jobvm quota plan)")
 		}
 		return why(reason, "wait: the job starts when other VMs end. For a larger quota, run jobvm quota plan")
+	case ImageWait:
+		return why("Google Cloud refused the access to the runner image "+r.text("image"), "wait: JobVM tries again for some minutes. Then check that the controller service account can use the image (jobvm doctor, gcp.image-aliases)")
 	case MaxParallel:
 		return why("the matrix is at its strategy.max-parallel ("+cmp.Or(r.text("max_parallel"), "limit")+")", nextWait+" when a job of the matrix ends")
 	case SwapSpared, CountedElsewhere:
@@ -411,7 +666,11 @@ func explainDead(r *Record, all []Record) (Why, bool) {
 			}
 		}
 		if r.text("label_error") == "true" {
-			return why("a label of the job is wrong"+semi(cause), docsurl.Links("correct the label (docs/labels.md) and run the job again"))
+			next := docsurl.Links("correct the label (docs/labels.md) and run the job again")
+			if strings.Contains(cause, docsurl.URL("docs/labels.md")) {
+				next = "correct the label and run the job again" // the cause has the address
+			}
+			return why("a label of the job is wrong"+semi(cause), next)
 		}
 		return why("the launch has an error that a new try cannot fix"+semi(cause), nextErrors+". Then run the job again")
 	case RelaunchLimit:

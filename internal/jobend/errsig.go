@@ -166,39 +166,43 @@ func wordSet(s string) map[string]bool {
 
 // ErrSigWords is the text of ShapeWords: words separated by spaces.
 const ErrSigWords = `
-a about above access after again all already an and another any are argument arguments as assert assertion
-asleep at attempt attribute authentication available bad be been before build builder building built but by call
-called calls can cancel canceled cancelled cannot cargo caught check checks class client code column command
-compilation compile compiled compiling complete completed conflict conflicting connect connection constraint
-container could crate daemon deadlock declared declaration denied dependencies dependency deprecated did
-different directory disk docker does done dpkg duplicate during e eacces econnrefused econnreset eexist eintegrity
-elifecycle empty end enoent enospc eof equal err eresolve error errors etarget etimedout exceeded exception exec
-executable execute execution exist exists exit exited expected expecting fail failed failing fails failure
-failures false fatal fault fetch field file files find for forbidden format found from function get go goal
-goroutine goroutines got gradle handling has have head held host http https if image implement import imported
-in incompatible index input install installed installing instead interface internal into invalid is it item
-java javac key killed layer left length limit line lint lock locked lookup main manifest match matched maven
-memory method missing module modules most must mvn name named network nil no node non not npm null object of
-on one only open operation or out output overflow package packages panic parse parsing permission pip pnpm
-pointer port process project pull push python raise raised range rate read reason recent reference refused
-registry remote repository request required requirement requirements reset resolve resolved resolving
-response result returned run runner running runtime rustc satisfies satisfy scope segmentation server service
-signal size so solve space stack status step stopped struct subprocess succeeded successfully such symbol
-syntax target task test tests than the there this thread time timed timeout to token too traceback true type
-types unable unauthorized undefined unexpected unknown unreachable unresolved unsupported unused up use used
-valid value values variable version versions vet want was were when while with without write wrong yarn zero
+a about above access after again all already an and another any are argument arguments as asleep assert
+assertion at attempt attribute authentication available bad be been before build builder building built
+but by call called calls can cancel canceled cancelled cannot cargo caught check checks class client code
+column command compilation compile compiled compiling complete completed conflict conflicting connect
+connection constraint container could crate daemon deadlock declaration declared denied dependencies
+dependency deprecated did different directory disk docker does done dpkg duplicate during e eacces
+eai_again early econnrefused econnreset eexist ehostunreach eintegrity elifecycle empty end enetunreach
+enoent enospc enotfound eof equal eresolve err error errors etarget etimedout exceeded exception exec
+executable execute execution exist exists exit exited expected expecting fail failed failing fails
+failure failures false fatal fault fetch field file files find for forbidden format found from function
+get getaddrinfo go goal goroutine goroutines got gradle handling handshake has have head held host http
+https hung if image implement import imported in incompatible index input install installed installing
+instead interface internal into invalid is it item java javac key killed layer left length limit line
+lint lock locked lookup main manifest match matched maven memory method missing module modules most must
+mvn name named network nil no node non not npm null object of on one only open operation or out output
+overflow package packages panic parse parsing permission pip pnpm pointer port process project pull push
+python raise raised range rate read reason recent reference refused registry remote repository request
+required requirement requirements reset resolution resolve resolved resolving response result returned
+rpc run runner running runtime rustc satisfies satisfy scope segmentation server service signal size so
+socket solve space stack status step stopped struct subprocess succeeded successfully such symbol syntax
+target task tcp test tests than the there this thread time timed timeout to token too traceback true type
+types unable unauthorized undefined unexpected unknown unreachable unresolved unsupported unused up use
+used valid value values variable version versions vet want was were when while with without write wrong
+yarn zero
 `
 
 // ErrSigTypes is the text of ShapeTypes: type names separated by spaces.
 const ErrSigTypes = `
 ArithmeticException ArrayIndexOutOfBoundsException AssertionError AttributeError BrokenPipeError
-CalledProcessError ClassCastException ClassNotFoundException ConcurrentModificationException ConnectionError
-ConnectionRefusedError ConnectionResetError EOFError Error Exception FileNotFoundError FileNotFoundException
-IOError IOException IllegalArgumentException IllegalStateException ImportError IndentationError IndexError
-InterruptedException JSONDecodeError KeyError LookupError MemoryError ModuleNotFoundError NameError
-NoClassDefFoundError NoSuchElementException NoSuchMethodError NotImplementedError NullPointerException
-NumberFormatException OSError OutOfMemoryError PermissionError RangeError RecursionError ReferenceError
-RuntimeError RuntimeException SocketException SocketTimeoutException StackOverflowError SyntaxError
-SystemExit TimeoutError TimeoutException TypeError UnicodeDecodeError UnicodeEncodeError
-UnsupportedOperationException ValueError ZeroDivisionError
+CalledProcessError ClassCastException ClassNotFoundException ConcurrentModificationException
+ConnectionError ConnectionRefusedError ConnectionResetError ConnectTimeoutError EOFError Error Exception
+FileNotFoundError FileNotFoundException HTTPSConnectionPool IllegalArgumentException
+IllegalStateException ImportError IndentationError IndexError InterruptedException IOError IOException
+JSONDecodeError KeyError LookupError MaxRetryError MemoryError ModuleNotFoundError NameError
+NewConnectionError NoClassDefFoundError NoSuchElementException NoSuchMethodError NotImplementedError
+NullPointerException NumberFormatException OSError OutOfMemoryError PermissionError RangeError
+ReadTimeoutError RecursionError ReferenceError RuntimeError RuntimeException SocketException
+SocketTimeoutException StackOverflowError SyntaxError SystemExit TimeoutError TimeoutException TypeError
+UnicodeDecodeError UnicodeEncodeError UnsupportedOperationException ValueError ZeroDivisionError
 `

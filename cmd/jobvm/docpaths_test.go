@@ -173,7 +173,10 @@ func checkDocURL(t *testing.T, root, u, where string) {
 // each docsurl.URL call must be a public page that exists. A string
 // literal that names a public page outside a docsurl.URL or
 // docsurl.Links call is an error: the user gets a source path, not the
-// URL. It returns the count of docsurl.URL and docsurl.Links calls.
+// URL. A string literal that names a page that is not public is an error
+// too: the user cannot open it. In docsurl.Links, it can name a page that
+// docsurl.Covers or the removal of a remark handles.
+// It returns the count of docsurl.URL and docsurl.Links calls.
 func checkDocCalls(t *testing.T, root string) int {
 	t.Helper()
 	public := regexp.MustCompile(`(^|[^/.\w])(docs/[A-Za-z0-9_./-]+\.md)`)
@@ -240,10 +243,23 @@ func checkDocCalls(t *testing.T, root string) int {
 					}
 				}
 			}
+			if lit, ok := node.(*ast.BasicLit); ok && lit.Kind == token.STRING && inDocsurl() {
+				if v, err := strconv.Unquote(lit.Value); err == nil {
+					for _, m := range public.FindAllStringSubmatch(docsurl.Links(v), -1) {
+						t.Errorf("%s: %s is not a public page, and docsurl.Links keeps its path", fset.Position(lit.Pos()), m[2])
+					}
+				}
+			}
 			if lit, ok := node.(*ast.BasicLit); ok && lit.Kind == token.STRING && !inDocsurl() && !tags[lit] {
 				v, err := strconv.Unquote(lit.Value)
 				if err != nil {
 					return true
+				}
+				for _, m := range public.FindAllStringSubmatch(v, -1) {
+					// The source file of the --changelog flag, not a page.
+					if !docsurl.Public(m[2]) && m[2] != "docs/release-notes.md" {
+						t.Errorf("%s: %s is not a public page; use docsurl.Links, or plain words", fset.Position(lit.Pos()), m[2])
+					}
 				}
 				for _, m := range public.FindAllStringSubmatch(v, -1) {
 					if docsurl.Public(m[2]) {

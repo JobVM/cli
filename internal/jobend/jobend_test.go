@@ -85,6 +85,36 @@ func TestTimeline(t *testing.T) {
 	}
 }
 
+// The job lost its first runner to another job. Its second VM came from
+// a swap launch: the time up to the swap check is runner_swap, not
+// github_webhook.
+func TestTimelineRunnerSwap(t *testing.T) {
+	base := time.Unix(1_800_000_000, 0)
+	sec := func(s float64) time.Time { return base.Add(time.Duration(s * float64(time.Second))) }
+	p := Points{Created: sec(0), Webhook: sec(111), RunnerSwap: sec(111), Launch: sec(112), InsertDone: sec(124), Kernel: sec(127),
+		Agent: sec(131), Registered: sec(136), Assigned: sec(137), Ended: sec(197), Deleted: sec(199)}
+	tl := p.Timeline()
+	if _, ok := tl.Phases[PhaseGitHubWebhook]; ok || tl.Phases[PhaseRunnerSwap] != 111000 || tl.Phases[PhaseQueueTask] != 1000 || !tl.Complete() {
+		t.Errorf("phases %v, missing %v", tl.Phases, tl.Missing)
+	}
+	var sum int64
+	for _, ph := range ReportPhases[:8] {
+		sum += tl.Phases[ph]
+	}
+	if sum != 137000 {
+		t.Errorf("start phases %d ms, want 137000", sum)
+	}
+	// A third job on that VM: the swap was not its own.
+	p.Swap, p.Created = true, sec(100)
+	tl = p.Timeline()
+	if _, ok := tl.Phases[PhaseRunnerSwap]; ok || !slices.Equal(tl.Missing, []string{PhaseGitHubWebhook}) || tl.Phases[PhaseQueueTask] != 1000 {
+		t.Errorf("swap: phases %v, missing %v", tl.Phases, tl.Missing)
+	}
+	if len(Phases) != 9 || Phases[1] != PhaseQueueTask || len(ReportPhases) != 10 {
+		t.Errorf("phases %v, report phases %v", Phases, ReportPhases)
+	}
+}
+
 func TestParseGuest(t *testing.T) {
 	g := ParseGuest(map[string]string{
 		AttrTimeline: "kernel=1795428000000 agent=1795428004000 runner=x registered=1795428009000 job_start=12 bogus",
@@ -211,11 +241,25 @@ func TestClassify(t *testing.T) {
 		{"fail runner after a boot refusal", Input{Conclusion: "failure", HadRunner: true, FailRunner: true, BootFailure: true}, BootFailure},
 		{"max hours", Input{Conclusion: "failure", HadRunner: true, MaxHours: true, RunnerLost: true}, MaxHours},
 		{"runner lost", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true}, RunnerLost},
+		{"oom at a container limit", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, OOMKills: 1, OOMLog: true}}, JobFault},
+		{"oom at a container limit, then no disk", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 1, ENOSPC: 1, OOMLog: true}}, DiskFull},
+		{"oom on a full VM", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 1, OOMLog: true, OOMFull: 1}}, OOMKill},
+		{"oom with free memory, no kernel count", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 1, Usage: Usage{MemMaxMB: 891, MemTotalMB: 7911}}}, OOMKill},
 		{"oom", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 2, ENOSPC: 1}}, OOMKill},
 		{"disk", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: 3, DiskUsedPct: 100}}, DiskFull},
 		{"network", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, NetErrors: 1}}, NetworkGitHub},
 		{"one failed connect", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 1}}, JobFault},
 		{"many failed connects", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 5}}, NetworkGitHub},
+		{"many failed connects, a test failed", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 5,
+			Err: ErrSig{Sig: "0123456789abcdef", Shape: "AssertionError: expected <n> to equal <n>"}}}, JobFault},
+		{"many failed connects, a test timeout", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 5,
+			Err: ErrSig{Sig: "0123456789abcdef", Shape: "Error: Test timeout of <dur> exceeded."}}}, JobFault},
+		{"many failed connects, an exit code", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 5,
+			Err: ErrSig{Sig: "0123456789abcdef", Shape: "Process completed with exit code <n>."}}}, JobFault},
+		{"many failed connects, git", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, GitHubConnFails: 5,
+			Err: ErrSig{Sig: "0123456789abcdef", Shape: "fatal: unable to access <s>: Failed to connect to <w> port <n>"}}}, NetworkGitHub},
+		{"network errors of the runner", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, NetErrors: 1,
+			Err: ErrSig{Sig: "0123456789abcdef", Shape: "Process completed with exit code <n>."}}}, NetworkGitHub},
 	}
 	for _, c := range cases {
 		if got := Classify(c.in); got != c.want {
@@ -266,7 +310,8 @@ func TestSummarize(t *testing.T) {
 		}
 		rs = append(rs, events.Record{Event: string(events.JobTimeline), Reason: reason, Details: d})
 	}
-	// A record as the log reader gives it back (JSON numbers).
+	// A record as the log reader gives it back (JSON numbers). The job had
+	// no runner: its phase job, from an older release, is no job time.
 	var d map[string]any
 	_ = json.Unmarshal([]byte(`{"phases_ms":{"job":60000,"bad":-5}}`), &d)
 	rs = append(rs, events.Record{Event: string(events.JobTimeline), Reason: "no_runner", Details: d})
@@ -283,8 +328,8 @@ func TestSummarize(t *testing.T) {
 	if rep.Jobs != 21 || rep.Complete != 16 {
 		t.Errorf("jobs %d, complete %d", rep.Jobs, rep.Complete)
 	}
-	if len(rep.Phases) != 3 || rep.Phases[0].Phase != PhaseVMInsert || rep.Phases[0].P50MS != 10900 || rep.Phases[0].P95MS != 11800 ||
-		rep.Phases[1].Phase != PhaseGuestBoot || rep.Phases[2].Phase != PhaseJob || rep.Phases[2].N != 1 {
+	if len(rep.Phases) != 2 || rep.Phases[0].Phase != PhaseVMInsert || rep.Phases[0].P50MS != 10900 || rep.Phases[0].P95MS != 11800 ||
+		rep.Phases[1].Phase != PhaseGuestBoot {
 		t.Errorf("phases %+v", rep.Phases)
 	}
 	if rep.InfraFailures != 2 || rep.InfraRate != 2.0/21 {
@@ -338,5 +383,22 @@ func needSourceRepo(t *testing.T) {
 	t.Helper()
 	if !sourceRepo() {
 		t.Skip("not in the JobVM source repository (the CLI mirror has no Terraform module and docs)")
+	}
+}
+
+// TestParseOOMFull: the kills on a full VM in the facts.
+func TestParseOOMFull(t *testing.T) {
+	for facts, want := range map[string]struct {
+		full int64
+		log  bool
+	}{
+		"oom=1 oom_full=0 done=1":  {0, true},
+		"oom=3 oom_full=2 done=1":  {2, true},
+		"oom=1 done=1":             {}, // an older agent, or a log that is not complete
+		"oom=1 oom_full=-1 done=1": {},
+	} {
+		if g := ParseGuest(map[string]string{AttrFacts: facts}); g.OOMFull != want.full || g.OOMLog != want.log {
+			t.Errorf("%s: %d %v, want %+v", facts, g.OOMFull, g.OOMLog, want)
+		}
 	}
 }

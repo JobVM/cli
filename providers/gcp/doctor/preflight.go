@@ -617,7 +617,7 @@ func (p *Preflight) orgPolicy(ctx context.Context) provider.Result {
 				denied++
 				continue
 			}
-			r.Details = append(r.Details, name+": "+core.Trunc(err.Error(), 80))
+			r.Details = append(r.Details, r.ReadErrors.Line(name+": "+core.Trunc(err.Error(), 80)))
 			r.Status = core.Worse(r.Status, provider.Warn)
 			continue
 		}

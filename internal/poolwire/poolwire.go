@@ -57,6 +57,23 @@ type Snapshot struct {
 	Advice []Advice  `json:"advice"`
 	// MinuteUSD is the value of one waited minute that the advice used.
 	MinuteUSD float64 `json:"minute_usd"`
+	// Limits are the pools that max_usd_month makes smaller.
+	Limits []Limit `json:"limits,omitempty"`
+}
+
+// Limit is one pool that max_usd_month makes smaller than its size.
+type Limit struct {
+	Pool        string  `json:"pool"`
+	Size        int     `json:"size"`  // the largest size of the settings
+	Limit       int     `json:"limit"` // the VMs that max_usd_month allows
+	MaxUSDMonth float64 `json:"max_usd_month"`
+	SizeUSD     float64 `json:"size_usd_month"` // the smallest max_usd_month that allows Size VMs
+}
+
+// Text is the one-line reason.
+func (l Limit) Text() string {
+	return fmt.Sprintf("pool %s: max_usd_month %.2f allows %d of %d VMs; %d VMs need max_usd_month %.2f or more",
+		l.Pool, l.MaxUSDMonth, l.Limit, l.Size, l.Size, l.SizeUSD)
 }
 
 // EnvName is the environment name in a state key. Empty is

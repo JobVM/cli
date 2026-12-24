@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -105,6 +106,7 @@ func (c *consoleAPI) post(ctx context.Context, tool string, body []byte) (json.R
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	progress.Say(ctx, "asks the controller")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("optimizer API: %w", err)
@@ -204,6 +206,7 @@ func (c *consoleAPI) GetInsightsFindings(ctx context.Context, days, limit int, r
 		return optimizewire.FactsReport{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	progress.Say(ctx, "asks the controller")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return optimizewire.FactsReport{}, fmt.Errorf("insights API: %w", err)

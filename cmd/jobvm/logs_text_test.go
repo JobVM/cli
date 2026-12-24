@@ -133,7 +133,14 @@ func TestNoServiceNamesRegion(t *testing.T) {
 	f403.get["https://run.googleapis.com/"] = &gcpdoctor.HTTPError{Code: 403, Msg: "Permission denied on 'locations/europe-west99' (or it may not exist)."}
 	s2err := printStatus(context.Background(), f403, nil, "", c, io.Discard, time.Now())
 	_, uerr := runUpgrade(context.Background(), f, nil, upgradeOpts{c: c, To: "1.1.0"}, io.Discard)
-	for _, err := range []error{verr, uerr, serr, s2err} {
+	// Google ends the text of a 404 with a point.
+	fdot := newFakeAPI()
+	fdot.get["https://run.googleapis.com/"] = &gcpdoctor.HTTPError{Code: 404, Msg: "Resource 'jobvm-controller' of kind 'SERVICE' in region 'europe-west4' in project 'test-proj' does not exist."}
+	_, s3err := printVersions(context.Background(), fdot, nil, c, false, io.Discard)
+	for _, err := range []error{verr, uerr, serr, s2err, s3err} {
+		if err != nil && (strings.Contains(err.Error(), ".. Check") || !strings.Contains(err.Error(), ". Check --region")) {
+			t.Errorf("points: %v", err)
+		}
 		if err == nil || !strings.Contains(err.Error(), "Check --region (now europe-west4) and --name (now jobvm)") {
 			t.Errorf("%v", err)
 		}
@@ -418,5 +425,42 @@ func TestLogsHintError(t *testing.T) {
 		if !strings.Contains(out.String(), w) {
 			t.Errorf("no %q in:\n%s", w, out.String())
 		}
+	}
+}
+
+// jobvm logs of a job that JobVM failed itself, and of a job that ran out
+// of memory, ends with the reason. Such a job started.
+func TestLogsReasonEndedJob(t *testing.T) {
+	ev := func(at, event, reason string, details map[string]any) map[string]any {
+		return logLine(at, at, map[string]any{"message": "event " + event, "jobvm_event": 1, "event": event, "reason": reason, "job_id": "99", "details": details})
+	}
+	queued := ev("2026-12-22T09:50:00Z", "webhook.received", "queued", map[string]any{"action": "queued"})
+	started := ev("2026-12-22T09:51:00Z", "webhook.received", "in_progress", map[string]any{"action": "in_progress"})
+	failed := ev("2026-12-22T09:55:00Z", "job.timeline", "partial", map[string]any{"conclusion": "failure"})
+	s, _ := attackLogs(t, "jobvm", nil, nil, failed, started,
+		ev("2026-12-22T09:50:01Z", "job.dead", "permanent", map[string]any{"label_error": true, "fail_runner": true, "detail": `labels: unknown key "cpus"`}), queued)
+	if !strings.Contains(s, `a label of the job is wrong; labels: unknown key "cpus"`) || !strings.Contains(s, "next step: correct the label") {
+		t.Errorf("label error:\n%s", s)
+	}
+	s, _ = attackLogs(t, "jobvm", nil, nil,
+		ev("2026-12-22T09:55:01Z", "job.failure", "oom_kill", map[string]any{"oom_kills": 1}),
+		ev("2026-12-22T09:55:00Z", "job.usage", "sampled", map[string]any{"mem_max_mb": 6812, "mem_total_mb": 6926}), failed, started, queued)
+	if !strings.Contains(s, "the job ran out of memory") || !strings.Contains(s, "next step: use a larger ram= in the label, for example ram=16") {
+		t.Errorf("out of memory:\n%s", s)
+	}
+	s, _ = attackLogs(t, "jobvm", nil, nil,
+		ev("2026-12-22T09:55:01Z", "job.failure", "oom_kill", map[string]any{"oom_kills": 1}),
+		ev("2026-12-22T09:55:00Z", "job.usage", "sampled", map[string]any{"mem_max_mb": 891, "mem_total_mb": 7911}), failed, started, queued)
+	if strings.Contains(s, "ran out of memory") || !strings.Contains(s, "Probably a memory limit was reached") {
+		t.Errorf("probable limit:\n%s", s)
+	}
+	s, _ = attackLogs(t, "jobvm", nil, nil,
+		ev("2026-12-22T09:55:01Z", "job.failure", "job", map[string]any{"oom_kills": 1, "oom_cause": "limit"}), failed, started, queued)
+	if !strings.Contains(s, "a memory limit inside the job") || !strings.Contains(s, "A larger ram= in the label does not help") {
+		t.Errorf("container limit:\n%s", s)
+	}
+	s, _ = attackLogs(t, "jobvm", nil, nil, failed, started, queued)
+	if strings.Contains(s, "reason") {
+		t.Errorf("a job that ran:\n%s", s)
 	}
 }

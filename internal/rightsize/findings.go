@@ -74,9 +74,9 @@ var Rules = []rule{
 	{Code: FindDNSFailures, Key: "dns_fail_pct", Unit: "%", Limit: 1, Volume: "dns_lookups", MinVolume: 20,
 		Advice: docsurl.Links("DNS errors or timeouts (NXDOMAIN does not count). Check the resolver, a custom DNS server and the egress path (docs/egress.md).")},
 	{Code: FindTCPConnectSlow, Key: "tcp_connect_p95_ms", Unit: "ms", Limit: 200,
-		Advice: "Slow TCP connects. Use a mirror or a cache in the region (docs/package-mirrors.md, docs/registries.md), or check the egress gateway."},
+		Advice: docsurl.Links("Slow TCP connects. Use a mirror or a cache in the region (docs/package-mirrors.md), or check the egress gateway.")},
 	{Code: FindTCPFailures, Key: "tcp_fail_pct", Unit: "%", Limit: 2, Volume: "tcp_connections", MinVolume: 20,
-		Advice: docsurl.Links("TCP connects failed (refused or no answer). Check the firewall, the egress gateway and the Cloud NAT port limits (docs/egress.md).")},
+		Advice: docsurl.Links("TCP connects failed (refused, no answer, or closed by the program before an answer). Check the firewall, the egress gateway and the Cloud NAT port limits (docs/egress.md). When the report of the job has tcp.ipv6_lost, IPv6 does not work on this path (docs/ebpf.md).")},
 	{Code: FindTCPRetransmits, Key: "tcp_retrans_pct", Unit: "%", Limit: 2,
 		Advice: docsurl.Links("Packet loss on the outbound path. Check the metrics of the NAT or proxy VM (docs/ebpf.md, \"Gateways\") and Cloud NAT.")},
 }

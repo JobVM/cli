@@ -51,6 +51,10 @@ func WriteMarkdown(w io.Writer, b *Book, regions []string, o DocOptions) error {
 	p("  VM life minus job time 28.3 s to 38.2 s ([research/serverless-vs-spot-arm.md](research/serverless-vs-spot-arm.md)).")
 	p("- The job cost includes a %d GB boot disk of the family default type (pd-balanced, or", BootDiskGB)
 	p("  hyperdisk-balanced for Hyperdisk-only families). The $/hour and $/minute columns are the VM only.")
+	p("- A hyperdisk-balanced boot disk has the default performance of its size (%d GB: %.0f IOPS and %.0f MiB/s). The job", BootDiskGB,
+		3000+6.0*BootDiskGB, 140+1.5*BootDiskGB)
+	p("  cost includes the price of the part above the baseline (3,000 IOPS, 140 MiB/s): %s USD per hour for %d GB.",
+		usd(machine.HyperdiskDefaultPerfGBHour*BootDiskGB), BootDiskGB)
 	p("- Not included: network egress, external IP, Cloud NAT, the cache, the JobVM license, taxes.")
 	p("- Memory: the standard shape of the family (4 GB per vCPU, n1 3.75 GB). A GB of a machine type is a GiB.")
 	p("- Cloud Run uses the measured runner overhead of [research/serverless-vs-spot-arm.md](research/serverless-vs-spot-arm.md):")
@@ -260,8 +264,10 @@ func WriteMarkdown(w io.Writer, b *Book, regions []string, o DocOptions) error {
 	p("  and the extended memory SKUs, the GPUs, local SSD, the disks, the Windows license and Cloud Run.")
 	p("- f1-micro and g1-small have one SKU per type. The e2 shared-core prices are the e2 rates for a part of")
 	p("  2 vCPUs (Compute Engine docs); the API has no SKU per e2 shared-core type.")
-	p("- The disk prices are the capacity price. Hyperdisk Balanced IOPS and throughput above the baseline")
-	p("  (3,000 IOPS, 140 MBps) have separate SKUs; JobVM does not provision more than the baseline.")
+	p("- The disk prices in \"Other unit prices\" are the capacity price. Hyperdisk Balanced IOPS and throughput above")
+	p("  the baseline (3,000 IOPS, 140 MiB/s) have separate SKUs: %s USD per IOPS-month and %s USD per MiB/s-month.",
+		usd(machine.HyperdiskIOPSMonth), usd(machine.HyperdiskMBpsMonth))
+	p("  The generator does not read these SKUs; the values are of us-central1 and apply here to all regions.")
 	p("- The Cloud Run free tier of CPU and memory is not in the Catalog API: the SKUs have one price tier from 0.")
 	p("  The free requests (%s per month) are in the API. The pricing page gives %d vCPU-seconds and %d GiB-seconds",
 		fmt.Sprintf("%.0f", b.RunFreeRequests), RunFreeRequestCPUSec, RunFreeRequestGiBSec)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -80,11 +81,14 @@ func fakeInstalls(t *testing.T) *fakeAPI {
 			}}}}},
 	}}
 	f.get["https://compute.googleapis.com/compute/v1/projects/acme-ci-123/aggregated/instances"] = map[string]any{"items": map[string]any{}}
-	oldAPI, oldDoctor, oldLs := initAPI, initDoctor, gitLsRemote
-	t.Cleanup(func() { initAPI, initDoctor, gitLsRemote = oldAPI, oldDoctor, oldLs })
+	oldAPI, oldDoctor, oldLs, oldSleep := initAPI, initDoctor, gitLsRemote, initSleep
+	t.Cleanup(func() { initAPI, initDoctor, gitLsRemote, initSleep = oldAPI, oldDoctor, oldLs, oldSleep })
 	initAPI = func(context.Context, string) (gcpdoctor.API, error) { return f, nil }
 	// No network: the default module source is reachable.
 	gitLsRemote = func(context.Context, string, string) error { return nil }
+	// The fake has no quotas: the quota pre-check tries again 3 times,
+	// with 10 s between the tries.
+	initSleep = func(time.Duration) {}
 	return f
 }
 

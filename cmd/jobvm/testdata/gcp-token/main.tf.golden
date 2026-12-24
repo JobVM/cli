@@ -48,7 +48,7 @@ module "jobvm" {
   # license.jobvm.dev (https://jobvm.dev/docs/telemetry). false: no telemetry.
   vendor_telemetry = true
 
-  # --- Knobs: the most used settings (all: https://jobvm.dev/docs/knobs) ---
+  # --- Knobs: start here (https://jobvm.dev/docs/knobs#start-here) ---
 
   # Zones for runner VMs, in the order to try. Empty means a, b, c and f of
   # the region.

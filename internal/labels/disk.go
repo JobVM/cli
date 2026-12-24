@@ -55,7 +55,7 @@ func ParseDiskClass(v string) (string, error) {
 	case "fast", "local-ssd", "localssd", "nvme":
 		return DiskFast, nil
 	}
-	return "", fmt.Errorf("labels: disk must be a size in GB or one of %v, got %q", DiskClasses, v)
+	return "", fmt.Errorf("labels: disk must be a size in GB or one of %v, got %s", DiskClasses, quoted(v))
 }
 
 // validateDisk checks the disk class against the other disk keys.
@@ -64,7 +64,7 @@ func (s Spec) validateDisk() error {
 	case s.DiskClass == "":
 		return nil
 	case s.DiskType != "":
-		return fmt.Errorf("labels: disk=%s and disk-type=%s exclude each other; use one of them", s.DiskClass, s.DiskType)
+		return fmt.Errorf("labels: disk=%s and disk-type=%s exclude each other; use one of them", s.DiskClass, quoted(s.DiskType))
 	case s.DiskClass == DiskFast && s.Extras.Tmpfs:
 		return errors.New("labels: disk=fast and extras=tmpfs exclude each other: both hold the work dir")
 	}

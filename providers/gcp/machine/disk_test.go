@@ -168,3 +168,82 @@ func TestCheckFast(t *testing.T) {
 		}
 	}
 }
+
+// TestDefaultHyperdiskPrice: a Hyperdisk boot disk with no provisioned
+// value gets the performance of its size from Google, and Google bills
+// the part above 3,000 IOPS and 140 MiB/s. The numbers are the live disks
+// of a real install (2026-12-22): 100 GB has 3,600 IOPS and 290 MiB/s,
+// 50 GB has 3,300 IOPS and 215 MiB/s.
+func TestDefaultHyperdiskPrice(t *testing.T) {
+	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+	c := cands(t, "jobvm/cpu=2/family=c4d", "us-central1")[0]
+	capacity := DiskPrice("us-central1", "hyperdisk-balanced")
+	for _, d := range []struct{ gb, iops, mbps int }{{100, 3600, 290}, {50, 3300, 215}} {
+		want := float64(d.gb)*capacity + HyperdiskPerfHour(d.iops, d.mbps)
+		if got := float64(d.gb) * c.DiskGBHour; !near(got, want) {
+			t.Errorf("%d GB: %v USD/h, want %v", d.gb, got, want)
+		}
+		if got := BootDiskHour("us-central1", "hyperdisk-balanced", d.gb, 0, 0); !near(got, want) {
+			t.Errorf("BootDiskHour %d GB: %v, want %v", d.gb, got, want)
+		}
+	}
+	if c.DiskIOPS != 0 || c.DiskMBps != 0 {
+		t.Errorf("default disk %d/%d, want no provisioned value", c.DiskIOPS, c.DiskMBps)
+	}
+	// disk=fast has its own price, not the default performance too.
+	if f := cands(t, "jobvm/cpu=2/family=c4d/disk=fast", "us-central1")[0]; !near(f.DiskGBHour, capacity) {
+		t.Errorf("fast disk %v per GB, want %v", f.DiskGBHour, capacity)
+	}
+	if got := BootDiskHour("us-central1", "pd-balanced", 100, 0, 0); !near(got, 100*DiskPrice("us-central1", "pd-balanced")) {
+		t.Errorf("pd-balanced %v", got)
+	}
+}
+
+// TestDefaultPerfSetting: disk_default_iops and disk_default_mbps set the
+// provisioned values of the default Hyperdisk disk. The baseline costs
+// the capacity only. pd-balanced and disk=fast do not change.
+func TestDefaultPerfSetting(t *testing.T) {
+	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+	get := func(z Sizer, label string) Candidate {
+		t.Helper()
+		s, err := labels.Parse([]string{label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs, err := z.Candidates(s, "us-central1")
+		if err != nil || len(cs) == 0 {
+			t.Fatalf("%s: %v", label, err)
+		}
+		return cs[0]
+	}
+	const c4d = "jobvm/cpu=2/family=c4d"
+	capacity := DiskPrice("us-central1", "hyperdisk-balanced")
+	plain := get(Sizer{}, c4d)
+	base := get(Sizer{DefaultIOPS: 3000, DefaultMBps: 140}, c4d)
+	if base.DiskIOPS != 3000 || base.DiskMBps != 140 || !near(base.DiskGBHour, capacity) || !near(base.SpotPrice, plain.SpotPrice) {
+		t.Errorf("baseline: %+v", base)
+	}
+	more := get(Sizer{DefaultIOPS: 6000, DefaultMBps: 300}, c4d)
+	if !near(more.SpotPrice-plain.SpotPrice, HyperdiskPerfHour(6000, 300)) || !near(more.DiskGBHour, capacity) {
+		t.Errorf("6000/300: %+v", more)
+	}
+	if c := get(Sizer{DefaultIOPS: 3000}, c4d); c.DiskIOPS != 3000 || c.DiskMBps != 140 {
+		t.Errorf("one value: %d/%d, want 3000/140", c.DiskIOPS, c.DiskMBps)
+	}
+	if c := get(Sizer{DefaultIOPS: 3000, DefaultMBps: 140}, c4d+"/disk=fast"); c.DiskIOPS != DefaultFastIOPS || c.DiskMBps != DefaultFastMBps {
+		t.Errorf("disk=fast: %d/%d", c.DiskIOPS, c.DiskMBps)
+	}
+	if c := get(Sizer{DefaultIOPS: 3000, DefaultMBps: 140}, "jobvm/cpu=4/family=c3d"); c.DiskIOPS != 0 || c.DiskMBps != 0 {
+		t.Errorf("pd-balanced: %d/%d", c.DiskIOPS, c.DiskMBps)
+	}
+	for _, v := range [][2]int{{2999, 140}, {3000, 139}, {3000, 751}, {100000, 200}, {160001, 2400}, {-1, 0}} {
+		if CheckDefault(v[0], v[1]) == nil {
+			t.Errorf("%v: no error", v)
+		}
+	}
+	for _, v := range [][2]int{{0, 0}, {3000, 140}, {3000, 0}, {0, 200}, {6000, 300}} {
+		if err := CheckDefault(v[0], v[1]); err != nil {
+			t.Errorf("%v: %v", v, err)
+		}
+	}
+}

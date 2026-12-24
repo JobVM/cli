@@ -13,12 +13,15 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/jobend"
 	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/internal/textcut"
 	"github.com/jobvm/cli/provider"
@@ -86,13 +89,59 @@ func useInstallLabels(l *provider.LabelSettings) {
 	labels.SetPlainLabels(plain)
 }
 
+// printJobPage tells where the output of the steps is. JobVM never has it.
+func printJobPage(ctx context.Context, api gcpdoctor.API, c common, jobURL string, r events.Record, out io.Writer) {
+	if r.Details["forge"] == "gitlab" {
+		fmt.Fprintln(out, "step output: only on GitLab, on the page of the job")
+		return
+	}
+	page := reJobURL.FindString(jobURL)
+	if page == "" {
+		h, err := cliHost("")
+		if strings.TrimSpace(os.Getenv("JOBVM_GITHUB_HOST")) == "" {
+			f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
+			h, err = cliHost(f.Get("JOBVM_GITHUB_HOST", ""))
+		}
+		if err == nil {
+			page = jobend.JobPage(h.Name(), r)
+		}
+	}
+	if page == "" {
+		fmt.Fprintln(out, "step output: only on GitHub, on the page of the job")
+		return
+	}
+	fmt.Fprintf(out, "step output: only on GitHub: %s\n", textcut.Printable(page))
+}
+
 func printWhy(ctx context.Context, api gcpdoctor.API, c common, in whyInput, out io.Writer) {
 	show := func(w events.Why) {
 		fmt.Fprintf(out, "%s\nnext step: %s\n", w.Line(), c.cmd(w.Next))
 	}
 	if len(in.ctl) > 0 {
-		if w, ok := gcpdoctor.ExplainLines(readOrigin(ctx, api, c), in.ctl); ok {
+		o := readOrigin(ctx, api, c)
+		var rs []events.Record // of this job only
+		for _, r := range gcpdoctor.LineRecords(o, in.ctl) {
+			if r.Event != "" && r.JobID == in.arg {
+				rs = append(rs, r)
+			}
+		}
+		if s, ok := jobend.StartOf(rs); ok {
+			for _, l := range s.Lines() {
+				fmt.Fprintln(out, l)
+			}
+		}
+		w, ok := gcpdoctor.ExplainLines(o, in.ctl)
+		failed := slices.IndexFunc(rs, func(r events.Record) bool { return r.Event == string(events.JobFailure) })
+		if !ok && failed >= 0 {
+			w, ok = jobend.WhyFailed(rs)
+		}
+		if ok {
 			show(w)
+		}
+		if failed >= 0 {
+			printJobPage(ctx, api, c, in.url, rs[failed], out)
+		}
+		if ok {
 			return
 		}
 	}

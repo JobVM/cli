@@ -93,7 +93,7 @@ jobvm install --yes --json --project P --region R --owner O --dir jobvm-install
 {
   "provider": "gcp",
   "name": "jobvm",
-  "settings": {"env": "production", "max_vms": 10, "egress": "external_ip"},
+  "settings": {"env": "production", "max_vms": 10, "max_vcpus": 0, "egress": "external_ip"},
   "ok": false,
   "status": "approval_required",
   "exit_code": 3,
@@ -115,7 +115,7 @@ jobvm install --yes --json --project P --region R --owner O --dir jobvm-install
 | --- | --- | --- |
 | `done` | 0 | Give the user the steps in `next_step`. `next_command` is the doctor command after the user installed the App. Replace `REPO` in it. |
 | `stopped` | 1 | Do the action in `reason`, `details` or the `fix` of a FAIL in `checks` (ask first when it changes something). Then run `next_command`. |
-| `error` | 2 | Tell the user `reason` and `details`. Fix the cause, then run `next_command`. |
+| `error` | 2 | Tell the user `reason` and `details`. Fix the cause, then run `next_command`. When `next_command` is absent, the command refused the change: give the user `next_step`, and do not run the same command again. |
 | `approval_required` | 3 | Show the user `plan`. Run `approve_command` only after a clear yes. `next_command` is absent. |
 
 - CAUTION: run `approve_command` only after the user approved the plan.
@@ -125,7 +125,7 @@ jobvm install --yes --json --project P --region R --owner O --dir jobvm-install
   earlier run showed.
 - The command asks no question with `--json`. Without `--yes`, it stops
   at the first change. Ask the user, then add `--yes`.
-- `settings` has the env, `max_vms` (0: no cap) and the egress of
+- `settings` has the env, `max_vms`, `max_vcpus` (0: no cap) and the egress of
   `main.tf`, or the planned values when `main.tf` does not exist. A value
   is `null` when `main.tf` has an expression. `settings` is absent when a
   flag is wrong or is not the same as `main.tf`. Then `reason` names the
@@ -136,11 +136,9 @@ jobvm install --yes --json --project P --region R --owner O --dir jobvm-install
 - `plan` is there only with `approval_required`. `summary` counts the
   resources to add, change, destroy and replace. A replace deletes the
   resource and makes a new one; it counts in `replace` only. `cautions`
-  lists each resource that the plan destroys or replaces, and each
-  resource that only leaves the state (`forget`, in no count). `summary`
-  is `null` when the command cannot read the plan. Then
-  `approve_command` has no `--json`: the user runs it in a terminal and
-  types yes.
+  lists each resource that the plan destroys or replaces, each resource
+  that only leaves the state (`forget`, in no count), and a changed env
+  of the controller.
 - Do not read the file `plan.file` yourself: it can hold secret values.
   The `show tfplan` command in `next_step` hides them.
 - `checks` has the doctor results that are not PASS. `details` has the

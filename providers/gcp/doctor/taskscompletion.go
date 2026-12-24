@@ -67,7 +67,7 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 		}
 		tasks, err := ListTasks(ctx, c.API, q)
 		if err != nil {
-			r.Details = append(r.Details, lastPart(q)+": list tasks: "+err.Error())
+			r.Details = append(r.Details, r.ReadErrors.Line(lastPart(q)+": list tasks: "+err.Error()))
 			continue
 		}
 		retried := 0

@@ -4,13 +4,12 @@
 package github
 
 // Forge adapts the GitHub client to the neutral forge port
-// (provider.Forge). GitHub is the only forge today. The server still
-// calls the Client directly; the port exists so that GitLab or Bitbucket
-// can be added as a new package (a study).
+// (provider.Forge). The server asks the port for the runner credential, the
+// runner registrations, the job status and the repository reads
+// (server/forge.go). The other calls of the server are GitHub only.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,17 +43,20 @@ func target(t provider.ForgeTarget) Target {
 	return Target{Owner: t.Owner, Repo: t.Repo, InstallationID: t.InstallationID, RunnerGroupID: t.RunnerGroupID, WorkFolder: t.WorkFolder}
 }
 
-// ParseWebhook implements provider.DemandSource for the "workflow_job" event.
+// ParseWebhook implements provider.DemandSource for the "workflow_job"
+// event. The server reads the full event (Webhook.WorkflowJob): the fork
+// rules, the cache and the insights need fields that JobEvent does not have.
 func (Forge) ParseWebhook(h http.Header, body, secret []byte) (*provider.JobEvent, error) {
-	if !VerifySignature(secret, body, h.Get("X-Hub-Signature-256")) {
-		return nil, provider.ErrBadSignature
+	d, err := OpenWebhook(h, body, secret)
+	if err != nil {
+		return nil, err
 	}
-	if e := h.Get("X-GitHub-Event"); e != "workflow_job" {
-		return nil, fmt.Errorf("%w: %s", provider.ErrNotJobEvent, e)
+	if d.Event != EventWorkflowJob {
+		return nil, fmt.Errorf("%w: %s", provider.ErrNotJobEvent, d.Event)
 	}
-	var ev WorkflowJobEvent
-	if err := json.Unmarshal(body, &ev); err != nil {
-		return nil, fmt.Errorf("github: webhook json: %w", err)
+	ev, err := d.WorkflowJob()
+	if err != nil {
+		return nil, err
 	}
 	j := ev.WorkflowJob
 	return &provider.JobEvent{

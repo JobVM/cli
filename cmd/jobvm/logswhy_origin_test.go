@@ -22,9 +22,9 @@ func TestPrintWhyOriginRenewed(t *testing.T) {
 	}
 	r1 := rev("2026-12-22T01:00:00Z", "v1", "2026-12-22T02:00:00Z")
 	r2 := rev("2026-12-22T09:00:00Z", "v2", "2026-12-22T10:00:00Z")
-	c := common{project: "p", region: "r", name: "why-renewed"}
+	c := common{project: "p", region: "r", name: onceName("why-renewed")}
 	api := newFakeAPI()
-	svc := "https://run.googleapis.com/v2/projects/p/locations/r/services/why-renewed-controller"
+	svc := "https://run.googleapis.com/v2/projects/p/locations/r/services/" + c.name + "-controller"
 	api.get[svc] = map[string]any{"template": r2}
 	api.get[svc+"/revisions"] = map[string]any{"revisions": []any{r2, r1}}
 	at := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)

@@ -38,8 +38,11 @@ func runInstallJSON(t *testing.T, args ...string) (doc installDoc, code int, std
 	if doc.ExitCode != code || doc.OK != (code == 0) || doc.ExitMeaning != exitMeanings[code] || doc.ExitMeaning == "" {
 		t.Errorf("exit %d, JSON %+v", code, doc)
 	}
-	// Only the approval stop has approve_command, and it has no next_command.
-	if stop := code == exitApproval; stop != (doc.ApproveCommand != "") || stop != (doc.NextCommand == "") || stop != !strings.Contains(out.String(), `"next_command"`) {
+	// Only the approval stop has approve_command. It has no next_command,
+	// and a refusal has none too: the same command stops again.
+	stop := code == exitApproval
+	none := stop || (code == 2 && strings.HasPrefix(doc.Reason, "refused: "))
+	if stop != (doc.ApproveCommand != "") || none != (doc.NextCommand == "") || none != !strings.Contains(out.String(), `"next_command"`) {
 		t.Errorf("exit %d, next_command %q, approve_command %q", code, doc.NextCommand, doc.ApproveCommand)
 	}
 	// The JSON stands alone: it does not point to lines of the text output.
@@ -127,20 +130,22 @@ func TestInstallJSONApproval(t *testing.T) {
 	}
 }
 
-// A plan that jobvm install cannot count has summary null, not zeros.
+// A plan that jobvm install cannot read is a stop: the plan check did not
+// run. The next step for a person names plain Terraform.
 func TestInstallJSONPlanNotRead(t *testing.T) {
 	setVersion(t, "0.2.0")
-	_, r, _ := installFakes(t, "")
+	_, r, _ := installFakes(t, "yes\n")
 	r.showJSON = "not JSON"
-	// The command is for the user in a terminal: it asks, so it has no
-	// --json and no --approve-apply, also when this run had the flag.
 	for _, extra := range [][]string{nil, {"--approve-apply"}} {
-		d, code, stdout, _ := runInstallJSON(t, installArgs(t.TempDir(), append(extra, "--yes", "--json")...)...)
-		if code != exitApproval || d.Plan == nil || d.Plan.Summary != nil || !strings.Contains(stdout, `"summary": null`) ||
-			strings.Contains(d.ApproveCommand, "--approve-apply") || strings.Contains(d.ApproveCommand, "--json") ||
-			!strings.Contains(d.Reason, "cannot read the plan") {
+		dir := t.TempDir()
+		d, code, stdout, _ := runInstallJSON(t, installArgs(dir, append(extra, "--yes", "--json")...)...)
+		if code != 2 || d.Plan != nil || d.ApproveCommand != "" || d.NextCommand != "" ||
+			!strings.Contains(d.Reason, "cannot read the plan") || !strings.Contains(d.Next, "tofu -chdir="+dir+" apply") {
 			t.Errorf("exit %d:\n%s", code, stdout)
 		}
+	}
+	if r.count("tofu apply") != 0 {
+		t.Error("applied")
 	}
 }
 
@@ -181,7 +186,7 @@ func TestInstallJSONErrors(t *testing.T) {
 		{"unknown flag before --json", []string{"install", "--nope", "--json"}, []string{"tofu"}, "-nope"},
 		{"argument", []string{"install", "--json", "extra"}, []string{"tofu"}, "unexpected argument"},
 		{"no owner", []string{"install", "--json=true", "--project", "acme-ci-123"}, []string{"tofu"}, "--owner is required"},
-		{"no tool", []string{"install", "-json"}, nil, "no terraform or tofu"},
+		{"no tool", []string{"install", "-json", "--project", "acme-ci-123", "--owner", "acme"}, nil, "no terraform or tofu"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installFakes(t, "")

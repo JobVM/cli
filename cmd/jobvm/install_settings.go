@@ -3,7 +3,7 @@
 
 package main
 
-// The first settings of an install (env, max_vms and egress) as flags of
+// The first settings of an install (env, max_vms, max_vcpus and egress) as flags of
 // "jobvm install", and the rules that keep installs apart: a second run
 // does not change main.tf, and a second install needs its own name.
 
@@ -26,12 +26,13 @@ import (
 // defaultEnvName is the env of an install with no env line.
 const defaultEnvName = "production"
 
-// maxVMsUsage and egressUsage are the help texts of --max-vms and
-// --egress of jobvm init and jobvm install.
+// The help texts of --max-vms, --max-vcpus, --egress and --env of jobvm
+// init and jobvm install.
 const (
-	maxVMsUsage = "gcp: the most runner VMs at the same time (module max_vms; 0: no cap); also the peak of the quota plan (0: 10)"
-	egressUsage = "gcp: the egress of the runner VMs (module egress): external_ip (the default), nat, managed_proxy, self_nat, proxy, existing"
-	envUsage    = "the env of the install (label part env=NAME); a second install in a project needs its own env (default production)"
+	maxVMsUsage   = "gcp: the most runner VMs at the same time (module max_vms; 0: no cap); also the peak of the quota plan (0: 10)"
+	maxVCPUsUsage = "gcp: the most vCPUs of all runner VMs at the same time (module max_vcpus; 0: no cap); a job that alone asks for more fails"
+	egressUsage   = "gcp: the egress of the runner VMs (module egress): external_ip (the default), nat, managed_proxy, self_nat, proxy, existing"
+	envUsage      = "the env of the install (label part env=NAME); a second install in a project needs its own env (default production)"
 )
 
 // tfAttr is a line NAME = VALUE of the module block of a main.tf.
@@ -63,26 +64,30 @@ func tfAttrOf(block, name string) tfAttr {
 // installSettings are the first settings of the install for --json. null:
 // main.tf has an expression, so jobvm does not know the value.
 type installSettings struct {
-	Env    *string `json:"env"`
-	MaxVMs *int    `json:"max_vms"` // 0: no cap
-	Egress *string `json:"egress"`
+	Env      *string `json:"env"`
+	MaxVMs   *int    `json:"max_vms"`   // 0: no cap
+	MaxVCPUs *int    `json:"max_vcpus"` // 0: no cap
+	Egress   *string `json:"egress"`
 }
 
 func (s installSettings) String() string {
-	env, vms, egress := "not known", "not known", "not known"
+	env, egress := "not known", "not known"
+	limit := func(n *int) string {
+		switch {
+		case n == nil:
+			return "not known"
+		case *n == 0:
+			return "0 (no cap)"
+		}
+		return strconv.Itoa(*n)
+	}
 	if s.Env != nil {
 		env = *s.Env
-	}
-	if s.MaxVMs != nil {
-		vms = strconv.Itoa(*s.MaxVMs)
-		if *s.MaxVMs == 0 {
-			vms += " (no cap)"
-		}
 	}
 	if s.Egress != nil {
 		egress = *s.Egress
 	}
-	return "env " + env + ", max_vms " + vms + ", egress " + egress
+	return "env " + env + ", max_vms " + limit(s.MaxVMs) + ", max_vcpus " + limit(s.MaxVCPUs) + ", egress " + egress
 }
 
 // settings returns the settings of the command, or of main.tf after
@@ -100,6 +105,10 @@ func (o *initOpts) settings() installSettings {
 		n := o.MaxVMs
 		s.MaxVMs = &n
 	}
+	if !o.notLiteral["max_vcpus"] {
+		n := o.MaxVCPUs
+		s.MaxVCPUs = &n
+	}
 	if !o.notLiteral["egress"] {
 		egress := o.Egress
 		if egress == "" {
@@ -110,8 +119,8 @@ func (o *initOpts) settings() installSettings {
 	return s
 }
 
-// takeSettings compares --env, --max-vms and --egress with an existing
-// main.tf. A flag with another value is an error: jobvm install never
+// takeSettings compares --env, --max-vms, --max-vcpus and --egress with
+// an existing main.tf. A flag with another value is an error: jobvm install never
 // changes main.tf, and it does not ignore a flag in silence. A setting
 // with no flag gets the value of main.tf.
 //
@@ -132,6 +141,7 @@ func (o *initOpts) takeSettings(mainTF string) error {
 	}{
 		{"env", "env", o.envSet, o.Env, defaultEnvName, func(v string) { o.Env = v }},
 		{"max-vms", "max_vms", o.maxVMsSet, strconv.Itoa(o.MaxVMs), "0", func(v string) { o.MaxVMs, _ = strconv.Atoi(v) }},
+		{"max-vcpus", "max_vcpus", o.maxVCPUsSet, strconv.Itoa(o.MaxVCPUs), "0", func(v string) { o.MaxVCPUs, _ = strconv.Atoi(v) }},
 		{"egress", "egress", o.egressSet, o.Egress, defEgress, func(v string) { o.Egress = v }},
 	} {
 		a := tfAttrOf(block, f.name)
@@ -153,7 +163,7 @@ func (o *initOpts) takeSettings(mainTF string) error {
 			}
 			o.notLiteral[f.name] = true
 			// Not the default of the flag: the value is not known.
-			f.set(map[string]string{"max_vms": "0"}[f.name])
+			f.set(map[string]string{"max_vms": "0", "max_vcpus": "0"}[f.name])
 			continue
 		}
 		if !f.given {
@@ -168,7 +178,7 @@ func (o *initOpts) takeSettings(mainTF string) error {
 			continue
 		}
 		q := hcl
-		if f.name == "max_vms" {
+		if f.name == "max_vms" || f.name == "max_vcpus" {
 			q = func(s string) string { return s }
 		}
 		is := "main.tf has " + f.name + " = " + q(have)
@@ -230,18 +240,26 @@ func (o *initOpts) checkNameFree(ctx context.Context, api gcpdoctor.API, out io.
 	if _, err := os.Stat(filepath.Join(o.Dir, "terraform.tfstate")); err == nil {
 		return nil
 	}
-	sa := o.Name + "-controller"
-	err := api.Get(ctx, "https://iam.googleapis.com/v1/projects/"+o.Project+"/serviceAccounts/"+sa+"@"+o.Project+".iam.gserviceaccount.com", &struct{}{})
-	switch {
-	case err == nil:
-	case gcpdoctor.IsNotFound(err):
-		return nil
-	default:
+	exists, err := installExists(ctx, api, o.Project, o.Name)
+	if err != nil {
 		fmt.Fprintf(out, "name check: not done (%s). Before the apply, make sure that no install of the project has the name %q (--name)\n", core.Trunc(err.Error(), 120), o.Name)
 		return nil
 	}
-	return fmt.Errorf("refused: project %s already has an install with the name %q (the service account %s exists). For a second install, give another --name, --env and --dir. To change the existing install, use its folder (--dir) and edit its main.tf. If you lost the folder and the state is in a bucket, write a new main.tf with jobvm init --force --state-bucket BUCKET, and read the plan",
-		o.Project, o.Name, sa)
+	if !exists {
+		return nil
+	}
+	return refuse(nextOtherName, "refused: project %s already has an install with the name %q (the service account %s exists). For a second install, give another --name, --env and --dir. To change the existing install, use its folder (--dir) and edit its main.tf. If you lost the folder and the state is in a bucket, write a new main.tf with jobvm init --force --state-bucket BUCKET, and read the plan",
+		o.Project, o.Name, o.Name+"-controller")
+}
+
+// installExists tells if the project has the service account of the
+// controller of the install name.
+func installExists(ctx context.Context, api gcpdoctor.API, project, name string) (bool, error) {
+	err := api.Get(ctx, "https://iam.googleapis.com/v1/projects/"+project+"/serviceAccounts/"+name+"-controller@"+project+".iam.gserviceaccount.com", &struct{}{})
+	if gcpdoctor.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // checkNoMainTF stops jobvm init before a call to Google Cloud when the
@@ -251,7 +269,7 @@ func (o *initOpts) checkNoMainTF() error {
 	if _, err := os.Lstat(p); o.Force || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return fmt.Errorf("%s exists; use --force to overwrite the file. To change this install, edit the line in main.tf (for example env, max_vms or egress). For a second install, give another --dir, --name and --env", p)
+	return fmt.Errorf("%s exists; use --force to overwrite the file. To change this install, edit the line in main.tf (for example env, max_vms, max_vcpus or egress). For a second install, give another --dir, --name and --env", p)
 }
 
 // writeInstall writes the files of jobvm install. An existing .gitignore

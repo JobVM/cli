@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -46,6 +47,27 @@ var (
 	// (PoolCompute.SetLabels and AddMetadata).
 	ErrFingerprint = errors.New("launcher: vm changed by another caller")
 )
+
+// SilentZonesError tells that a lookup by name found no machine, and that
+// zones of the install did not answer: the machine can be there. It wraps
+// ErrTransient. A caller that must not wait for these zones uses
+// SilentZones or launcher.FindAnswered.
+type SilentZonesError struct{ Zones []string }
+
+func (e *SilentZonesError) Error() string {
+	return "provider: no answer from " + strings.Join(e.Zones, ", ") + ": a machine there can exist"
+}
+
+func (e *SilentZonesError) Unwrap() error { return ErrTransient }
+
+// SilentZones returns the zones of a SilentZonesError in err, or nil.
+func SilentZones(err error) []string {
+	var e *SilentZonesError
+	if errors.As(err, &e) {
+		return e.Zones
+	}
+	return nil
+}
 
 // QuotaScope tells which other requests a quota error also stops.
 type QuotaScope int
@@ -114,9 +136,13 @@ type VMRequest struct {
 	// DiskIOPS and DiskMBps are the provisioned IOPS and throughput in
 	// MiB/s of the boot disk (Hyperdisk Balanced, disk=fast). 0: the
 	// default of the disk type.
-	DiskIOPS    int
-	DiskMBps    int
-	Image       string
+	DiskIOPS int
+	DiskMBps int
+	Image    string
+	// OlderImage is the reason text when Image is the last image that
+	// worked, because the provider refused the newest image of the family
+	// (ImageFacts.Older). Empty: the image of the configuration.
+	OlderImage  string
 	MaxRun      time.Duration
 	Metadata    map[string]string
 	Labels      map[string]string
@@ -229,6 +255,7 @@ type Instance struct {
 //   - RegionalInserter: one insert for a region; the platform picks the zone.
 //   - StoppedLister: a small list of the stopped machines (lost VM check).
 //   - NameFinder: all machines with one name (a name in two zones).
+//   - ZoneFinder: one machine in a known zone, at a lower price than Find.
 //   - Preemption and PreemptionLister: re-run a job after a spot preemption.
 //   - GuestFacts: values that the agent writes on the machine.
 //   - SerialLog: the end of the console output of a machine.
@@ -244,7 +271,8 @@ type Compute interface {
 	// Insert creates the machine and waits until the create operation ends.
 	// It returns ErrCapacity or ErrExists (wrapped) when they apply.
 	Insert(ctx context.Context, r VMRequest) error
-	// Find returns the machine with this name, or nil.
+	// Find returns the machine with this name, or nil. With no machine and
+	// a zone that did not answer, it returns a SilentZonesError.
 	Find(ctx context.Context, name string) (*Instance, error)
 	// List returns all JobVM runner machines (label jobvm=runner).
 	List(ctx context.Context) ([]Instance, error)
@@ -280,9 +308,24 @@ type StoppedLister interface {
 // of them only. On a platform where two zones can each have a machine
 // with the same name (GCE), implement it. The start mark check before a
 // delete (internal/server/runnerstart.go, runnerStartedVM) uses the
-// oldest of these machines. Without it, the core uses Find.
+// oldest of these machines. Without it, the core uses Find. A zone that
+// does not answer gives a SilentZonesError, also when other zones have a
+// machine with the name.
 type NameFinder interface {
 	FindAll(ctx context.Context, name string) ([]Instance, error)
+}
+
+// ZoneFinder is an optional Compute method: FindIn reads the machine with
+// this name in one zone. It returns nil when the zone has no such
+// machine. That answer says nothing about the other zones: a machine of
+// the name can be there (a hedge, a retry, a relaunch). Thus the core
+// calls it only through launcher.FindKnown and launcher.ReadKnown, which
+// use Find or FindAll then. Implement it when Find reads all zones and
+// the platform counts a request for each of them (GCE).
+//
+// An error that wraps ErrTransient tells that the read can work later.
+type ZoneFinder interface {
+	FindIn(ctx context.Context, zone, name string) (*Instance, error)
 }
 
 // Preemption is an optional port: it tells if the provider took a spot
@@ -381,8 +424,30 @@ type StoppedSerial interface {
 }
 
 // ErrImageNotFound tells that the boot image does not exist, or that the
-// controller cannot use it. A retry does not help.
+// controller cannot use it. A retry does not help, except for an
+// *ImageDeniedError that is new.
 var ErrImageNotFound = errors.New("image not found or not usable")
+
+// ImageDeniedError is an ErrImageNotFound: the provider refused the read
+// of the image (GCE: HTTP 403). It can be a missing permission. It can
+// also end soon: a new image was the head of its family some minutes
+// before it was public. For tells for how long this process gets the
+// refusal: the caller tries again while it is short.
+type ImageDeniedError struct {
+	Image string
+	For   time.Duration
+	Err   error
+}
+
+func (e *ImageDeniedError) Error() string {
+	s := fmt.Sprintf("%v: %s: access denied", ErrImageNotFound, e.Image)
+	if e.For >= time.Second {
+		s += " for " + e.For.Round(time.Second).String()
+	}
+	return s + ": " + e.Err.Error()
+}
+
+func (e *ImageDeniedError) Unwrap() []error { return []error{ErrImageNotFound, e.Err} }
 
 // ImageFacts are the facts of a boot image that the launcher needs.
 type ImageFacts struct {
@@ -390,6 +455,11 @@ type ImageFacts struct {
 	Arch   string // "x64", "arm64", or "" when the image does not tell
 	DiskGB int    // the smallest boot disk for the image; 0 means unknown
 	OS     string // "windows" for a Windows image, "linux" for another image, "" when not known
+	// Older is set when the provider refused the newest image of the
+	// family and these facts are of the last image that worked. It is the
+	// path of that image: boot from it, not from the family path. Denied
+	// is the text of the refusal.
+	Older, Denied string
 }
 
 // ImageInfo is an optional port: it reads the facts of a boot image. The
@@ -400,6 +470,14 @@ type ImageInfo interface {
 	// returns ErrImageNotFound (wrapped) when the image does not exist or
 	// the controller has no right to use it.
 	Image(ctx context.Context, path string) (ImageFacts, error)
+}
+
+// ImageRefresher is an optional method of an ImageInfo that caches the
+// facts. The image warm-up uses it: it must see a new image of a family
+// at once, not after the cache time.
+type ImageRefresher interface {
+	// ImageNow is Image with a new read. It also renews the cache.
+	ImageNow(ctx context.Context, path string) (ImageFacts, error)
 }
 
 // ImageWarmer is an optional Compute method: the image warm-up

@@ -6,6 +6,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,119 @@ func TestSizeAt(t *testing.T) {
 	}
 	if got := (Pool{Size: 3, Schedule: []Schedule{{Cron: "0 0 30 2 *", Size: 9}}}).SizeAt(time.Now()); got != 3 {
 		t.Errorf("no match in 8 days: %d", got)
+	}
+}
+
+// TestHoursPerMonth: the hours of max_usd_month and of the estimate of
+// the default hot pool.
+func TestHoursPerMonth(t *testing.T) {
+	const week = 365.0 / 7 / 12
+	s := func(e ...Schedule) Pool { return Pool{Schedule: e} }
+	for name, tc := range map[string]struct {
+		p    Pool
+		want float64
+	}{
+		"no schedule":            {Pool{Size: 2}, 730},
+		"working hours":          {s(Schedule{"0 8 * * 1-5", 2}, Schedule{"0 18 * * 1-5", 0}), 50 * week},
+		"default pool":           {(&DefaultPool{Size: 1}).Pool(), 50 * week},
+		"default pool to 24":     {(&DefaultPool{Size: 1, Hours: "6-24"}).Pool(), 90 * week},
+		"default pool all hours": {(&DefaultPool{Size: 1, Hours: "0-24", Days: "0-6"}).Pool(), 730},
+		"default pool 0-24":      {(&DefaultPool{Size: 1, Hours: "0-24"}).Pool(), 120 * week},
+		"over Sunday night":      {s(Schedule{"0 22 * * 0", 1}, Schedule{"30 6 * * 1", 0}), 8.5 * week},
+		"2 sizes, never 0":       {s(Schedule{"0 8 * * *", 4}, Schedule{"0 18 * * *", 1}), 730},
+		"2 sizes and 0":          {s(Schedule{"0 8 * * *", 4}, Schedule{"0 12 * * *", 1}, Schedule{"0 18 * * *", 0}), 70 * week},
+		"the size is not used":   {Pool{Size: 3, Schedule: []Schedule{{"0 8 * * 1", 1}, {"0 9 * * 1", 0}}}, week},
+		"day of the month":       {s(Schedule{"0 8 1 * *", 1}, Schedule{"0 18 1 * *", 0}), 730},
+		"month":                  {s(Schedule{"0 8 * 12 *", 1}, Schedule{"0 18 * 12 *", 0}), 730},
+		"never on":               {s(Schedule{"0 8 * * *", 0}), 0},
+		"two entries, one time":  {s(Schedule{"0 8 * * *", 5}, Schedule{"0 8 * * *", 0}), 0},
+	} {
+		if got := tc.p.HoursPerMonth(); math.Abs(got-tc.want) > 1e-6 {
+			t.Errorf("%s: %.3f hours, want %.3f", name, got, tc.want)
+		}
+	}
+	// The hours are the hours of SizeAt.
+	p, on := (&DefaultPool{Size: 1, Hours: "7-19", Days: "1-6"}).Pool(), 0
+	for h := range 7 * 24 {
+		if p.SizeAt(time.Date(2026, 11, 23, h, 30, 0, 0, time.UTC)) > 0 {
+			on++
+		}
+	}
+	if got := p.HoursPerMonth(); math.Abs(got-float64(on)*week) > 1e-6 {
+		t.Errorf("%.3f hours, SizeAt gives %d a week", got, on)
+	}
+	// One c4d-standard-2 spot with 13 USD: 1 VM in the working hours, 0 all month.
+	d := (&DefaultPool{Size: 1, MaxUSDMonth: 13}).Pool()
+	if n, ok := d.LimitSize(0.056); n != 1 || !ok {
+		t.Errorf("working hours: limit %d %v, want 1", n, ok)
+	}
+	d.Schedule = nil
+	if n, ok := d.LimitSize(0.056); n != 0 || !ok {
+		t.Errorf("all month: limit %d %v, want 0", n, ok)
+	}
+	if _, ok := (Pool{Size: 1, MaxUSDMonth: 13}).LimitSize(0); ok {
+		t.Error("a cost that is not known gives a limit")
+	}
+}
+
+// TestSizeAtClockChange: an entry in the hour that does not exist counts
+// at the change. Before 2026-12-22 SizeAt skipped it, so a pool stayed on
+// for 24 hours.
+func TestSizeAtClockChange(t *testing.T) {
+	for _, tc := range []struct {
+		zone, day, hours string
+		want             int // minutes with a VM in the 48 hours from day 12:00
+	}{
+		{"Europe/Kyiv", "2026-03-28", "2-3", 120},      // 03:00 does not exist: off at 04:00
+		{"Europe/Kyiv", "2026-03-28", "3-5", 60 + 120}, // on at 04:00
+		{"Europe/Kyiv", "2026-03-28", "3-4", 60},       // no hour on the day of the change
+		{"Europe/Kyiv", "2026-10-24", "3-4", 120 + 60}, // 03:00-04:00 comes twice
+		{"Europe/Kyiv", "2026-10-24", "8-18", 1140},    // the 48 hours end at 11:00
+		{"America/New_York", "2026-03-07", "1-2", 120}, // 02:00 does not exist
+		{"America/New_York", "2026-03-07", "2-4", 60 + 120},
+		{"America/New_York", "2026-10-31", "1-2", 120 + 60},
+		{"America/New_York", "2026-10-31", "8-18", 1140},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, err := time.ParseInLocation("2006-01-02 15", tc.day+" 12", loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, on := (&DefaultPool{Size: 1, Hours: tc.hours, Days: "0-6", Timezone: tc.zone}).Pool(), 0
+		for at := start; at.Before(start.Add(48 * time.Hour)); at = at.Add(10 * time.Minute) {
+			on += 10 * p.SizeAt(at)
+		}
+		if on != tc.want {
+			t.Errorf("%s %s, hours %s: %d minutes with a VM, want %d", tc.zone, tc.day, tc.hours, on, tc.want)
+		}
+	}
+}
+
+// TestMinUSDMonth: the amount that the log and the doctor print is
+// sufficient as max_usd_month, and one cent less is not.
+func TestMinUSDMonth(t *testing.T) {
+	work, all := (&DefaultPool{Size: 1}).Pool(), Pool{Size: 9}
+	if got := work.MinUSDMonth(1, 12.70266/work.HoursPerMonth()); got != 12.71 {
+		t.Errorf("12.70266 USD: %v, want 12.71", got)
+	}
+	for _, p := range []Pool{work, all} {
+		for i := range 60 {
+			c := 0.001 + float64(i)*0.01837
+			for n := 1; n <= 9; n += 2 {
+				p.MaxUSDMonth = p.MinUSDMonth(n, c)
+				if got, ok := p.LimitSize(c); !ok || got < n {
+					t.Fatalf("%v USD an hour: %.2f allows %d VMs, want %d", c, p.MaxUSDMonth, got, n)
+				}
+				if p.MaxUSDMonth -= 0.011; p.MaxUSDMonth > 0 {
+					if got, _ := p.LimitSize(c); got >= n {
+						t.Fatalf("%v USD an hour: %.3f allows %d VMs too, the amount is too high", c, p.MaxUSDMonth, got)
+					}
+				}
+			}
+		}
 	}
 }
 

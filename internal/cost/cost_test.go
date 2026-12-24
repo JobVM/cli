@@ -191,7 +191,7 @@ func TestReportNoData(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "note: no cost lines") || !strings.Contains(out, "total") || strings.Contains(out, "saving:") {
+	if !strings.Contains(out, "note: no cost lines") || !strings.Contains(out, "total") || strings.Contains(out, "saving,") || strings.Contains(out, "in the estimate") {
 		t.Errorf("text:\n%s", out)
 	}
 	buf.Reset()
@@ -203,14 +203,43 @@ func TestReportNoData(t *testing.T) {
 }
 
 func TestParseSince(t *testing.T) {
-	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "1d": 24 * time.Hour, "36h": 36 * time.Hour, "90m": 90 * time.Minute} {
+	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "1d": 24 * time.Hour, "3650d": 3650 * 24 * time.Hour, "36h": 36 * time.Hour, "90m": 90 * time.Minute} {
 		if got, err := ParseSince(in); err != nil || got != want {
 			t.Errorf("%s: %v %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "0d", "-1d", "1.5d", "abc", "-2h"} {
+	for _, in := range []string{"", "0d", "-1d", "1.5d", "abc", "-2h", "-7d", "200000d", "3651d", "87601h", "99999999999999999999d"} {
 		if _, err := ParseSince(in); err == nil {
 			t.Errorf("%q accepted", in)
 		}
+	}
+}
+
+// TestReportScope: the report tells which part of the bill is in the
+// saving and which part is not, as text and as JSON. The old
+// text "saving: 88%" did not tell that it has only VMs and boot disks.
+func TestReportScope(t *testing.T) {
+	now := time.Now()
+	recs := []provider.CostRecord{{Time: now, Repo: "acme/web", Seconds: 600, USD: 0.012, GitHubUSD: 0.1}}
+	rep, err := Build(recs, []provider.BillingRow{}, ByRepo, "", now.Add(-time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := rep.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"saving, VMs and boot disks only: 88%", "\nin the estimate: the runner VMs", "\nnot in the estimate: external IPs",
+		"the shared part of the install", "the saving on your bill is lower", "\nbilling column: "} {
+		if !strings.Contains(b.String(), s) {
+			t.Errorf("no %q in:\n%s", s, b.String())
+		}
+	}
+	b.Reset()
+	if err := rep.WriteJSON(&b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"not_in_estimate": [`) || !strings.Contains(b.String(), `"in_estimate": [`) {
+		t.Errorf("JSON:\n%s", b.String())
 	}
 }

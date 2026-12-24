@@ -16,7 +16,7 @@ const healthJSON = `{"v":1,"psi":true,
  "job":{"n":120,"psi":{"cpu_some":[40.5,80],"mem_some":[12,30],"mem_full":[6.5,20],"io_some":[20,50],"io_full":[11,40]},
   "stall_ms":{"mem_full":9000},"disk":{"await_p95_ms":25.5,"await_max_ms":90,"util_p95_pct":95,"ops":100000},
   "dns":{"n":400,"fail":8,"nx":20,"timeout":3,"p95_ms":150,"max_ms":5000},
-  "tcp":{"n":200,"fail":5,"refused":1,"timeout":4,"resets":2,"retrans":50,"segs":1000,"connect_p95_ms":250,"connect_max_ms":3000}},
+  "tcp":{"n":200,"fail":5,"superseded":40,"ipv6_lost":3,"refused":1,"timeout":4,"resets":2,"retrans":50,"segs":1000,"connect_p95_ms":250,"connect_max_ms":3000}},
  "steps":[{"step":"build","n":100,"psi":{"mem_full":[8,20]}},{"step":"bad\u0000id","n":1}],
  "groups":[{"host":"registry.npmjs.org","dns":{"n":10,"fail":0,"p95_ms":5,"max_ms":9}},
            {"host":"secret.acme.example","tcp":{"n":1,"fail":0,"retrans":0,"segs":1,"connect_p95_ms":1,"connect_max_ms":1}}]}`
@@ -28,7 +28,7 @@ func TestParseHealth(t *testing.T) {
 	if !ok {
 		t.Fatal("not ok")
 	}
-	if h.Job.PSI["mem_full"] != [2]float64{6.5, 20} || h.Job.Disk.AwaitP95MS != 25.5 || h.Job.DNS.N != 400 || h.Job.TCP.Retrans != 50 {
+	if h.Job.PSI["mem_full"] != [2]float64{6.5, 20} || h.Job.Disk.AwaitP95MS != 25.5 || h.Job.DNS.N != 400 || h.Job.TCP.Retrans != 50 || h.Job.TCP.Superseded != 40 || h.Job.TCP.IPv6Lost != 3 {
 		t.Fatalf("job %+v", h.Job)
 	}
 	// A step with a bad id and a group outside the list are dropped.

@@ -29,8 +29,10 @@ type scopeInstall struct {
 		Login string `json:"login"`
 		Type  string `json:"type"`
 	} `json:"account"`
-	TargetType  string            `json:"target_type"`
-	Permissions map[string]string `json:"permissions"`
+	TargetType string `json:"target_type"`
+	// RepositorySelection is "all" or "selected".
+	RepositorySelection string            `json:"repository_selection"`
+	Permissions         map[string]string `json:"permissions"`
 }
 
 // runnerPerm returns the App permission that the runner API of a scope

@@ -55,7 +55,7 @@ func ParseOptimize(v string) (string, error) {
 			return x, nil
 		}
 	}
-	return "", fmt.Errorf("labels: optimize must be one of %v or off, got %q", Goals, v)
+	return "", fmt.Errorf("labels: optimize must be one of %v or off, got %s", Goals, quoted(v))
 }
 
 // Goal returns the auto mode goal of the job, or "" for no auto mode.
@@ -85,12 +85,12 @@ func parseDurationValue(k, v string, lo, hi time.Duration) (time.Duration, error
 	if err != nil {
 		n, nerr := strconv.Atoi(v)
 		if nerr != nil {
-			return 0, fmt.Errorf("labels: %s must be a duration such as 60s or 15m, got %q", k, v)
+			return 0, fmt.Errorf("labels: %s must be a duration such as 60s or 15m, got %s", k, quoted(v))
 		}
 		d = time.Duration(n) * time.Second
 	}
 	if d < lo || d > hi {
-		return 0, fmt.Errorf("labels: %s must be from %s to %s, got %q", k, lo, hi, v)
+		return 0, fmt.Errorf("labels: %s must be from %s to %s, got %s", k, lo, hi, quoted(v))
 	}
 	return d, nil
 }
@@ -99,7 +99,7 @@ func parseDurationValue(k, v string, lo, hi time.Duration) (time.Duration, error
 func parseCost(k, v string) (float64, error) {
 	x, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(v), "$"), 64)
 	if err != nil || x <= 0 || x > MaxMaxCost {
-		return 0, fmt.Errorf("labels: %s must be a USD amount above 0 and at most %g, got %q", k, MaxMaxCost, v)
+		return 0, fmt.Errorf("labels: %s must be a USD amount above 0 and at most %g, got %s", k, MaxMaxCost, quoted(v))
 	}
 	return x, nil
 }

@@ -4,13 +4,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"io"
-	"os"
 	"text/tabwriter"
 	"time"
 
@@ -20,9 +20,10 @@ import (
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
-// eventSource reads the decision events of an install, newest first.
+// eventSource reads the decision events of an install, newest first. keep
+// names the details that the caller uses; none: all details.
 // Tests replace it.
-var eventSource = func(ctx context.Context, c common, since time.Time, event string, max int) ([]events.Record, error) {
+var eventSource = func(ctx context.Context, c common, since time.Time, event string, max int, keep ...string) ([]events.Record, error) {
 	if c.provider != "gcp" {
 		return nil, fmt.Errorf("events supports the gcp provider; on a home lab, read the controller journal (jobvm_event lines)")
 	}
@@ -30,7 +31,7 @@ var eventSource = func(ctx context.Context, c common, since time.Time, event str
 	if err != nil {
 		return nil, err
 	}
-	return gcpdoctor.ReadEvents(ctx, api, readOrigin(ctx, api, c), c.project, c.name, since, event, max)
+	return gcpdoctor.ReadRepoEvents(ctx, api, readOrigin(ctx, api, c), c.project, c.name, since, event, c.repos, c.andNoRepo, max, keep...)
 }
 
 // readOrigin reads the event origin of the install. With no right to
@@ -45,10 +46,10 @@ func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Orig
 	o, err := gcpdoctor.ReadOrigin(ctx, api, c.project, c.region, c.name)
 	switch {
 	case err != nil && o.Token != "":
-		fmt.Fprintf(os.Stderr, "Note: cannot read the earlier origin values of the log lines (needs roles/run.viewer). "+
+		fmt.Fprintf(stderr, "Note: cannot read the earlier origin values of the log lines (needs roles/run.viewer). "+
 			"The report does not check who wrote the lines from before %s: %v\n", o.Since.UTC().Format(time.RFC3339), err)
 	case err != nil:
-		fmt.Fprintf(os.Stderr, "Note: cannot read the Cloud Run service %s-controller in %s (needs roles/run.viewer and the --region of the install). "+
+		fmt.Fprintf(stderr, "Note: cannot read the Cloud Run service %s-controller in %s (needs roles/run.viewer and the --region of the install). "+
 			"The report does not check who wrote each log line: %v\n", c.name, c.region, err)
 	}
 	origins[key] = o
@@ -58,7 +59,7 @@ func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Orig
 // origins has the results of readOrigin: project, region and name.
 var origins = map[[3]string]gcpdoctor.Origin{}
 
-var eventsUsage = docsurl.Links(`usage: jobvm events --project P [--name jobvm] [--since 24h] [--event NAME] [--list N] [--json]
+var eventsUsage = docsurl.Links(`usage: jobvm events --project P [--name jobvm] [--since 24h] [--event NAME] [--repo owner/name] [--list N] [--json]
 
   The decision events of the controller (docs/events.md): the counts per
   event and reason, and with --list the newest N events. It reads Cloud
@@ -70,10 +71,23 @@ type eventsReport struct {
 	Install   string          `json:"install"`
 	Since     time.Time       `json:"since"`
 	Event     string          `json:"event,omitempty"`
+	Repos     []string        `json:"repos,omitempty"`
 	Read      int             `json:"events_read"`
 	Truncated bool            `json:"truncated"`
 	Counts    []events.Count  `json:"counts"`
 	Events    []events.Record `json:"events,omitempty"`
+	// NoRepo counts the events with no repository, for each name. A report
+	// with --repo leaves them out.
+	NoRepo map[string]int `json:"events_with_no_repo,omitempty"`
+}
+
+// allRead is the number of all events of the read.
+func (r eventsReport) allRead() int {
+	n := r.Read
+	for _, k := range r.NoRepo {
+		n += k
+	}
+	return n
 }
 
 // eventsCmd is "jobvm events".
@@ -109,12 +123,17 @@ func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	from := time.Now().Add(-d)
-	rs, err := eventSource(ctx, c, from, *event, *max)
+	c.andNoRepo = len(c.repos) > 0
+	rs, cut, err := readEvents(ctx, c, from, *event, *max)
 	if err != nil {
 		return 1, err
 	}
-	rep := eventsReport{Install: c.name, Since: from.UTC().Truncate(time.Second), Event: *event, Read: len(rs),
-		Truncated: len(rs) >= *max, Counts: events.Summarize(rs)}
+	var noRepo map[string]int
+	if c.andNoRepo {
+		rs, noRepo = splitNoRepo(rs)
+	}
+	rep := eventsReport{NoRepo: noRepo, Install: c.name, Since: from.UTC().Truncate(time.Second), Event: *event, Repos: c.repos, Read: len(rs),
+		Truncated: cut, Counts: events.Summarize(rs)}
 	if *list > 0 {
 		rep.Events = rs[:min(*list, len(rs))]
 	}
@@ -128,9 +147,16 @@ func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 }
 
 func printEvents(out io.Writer, rep eventsReport) {
-	fmt.Fprintf(out, "Decision events of install %s since %s: %d\n", rep.Install, rep.Since.Format(time.RFC3339), rep.Read)
+	fmt.Fprintf(out, "Decision events of install %s%s since %s: %d\n", rep.Install, ofRepos(rep.Repos), rep.Since.Format(time.RFC3339), rep.Read)
 	if rep.Truncated {
-		fmt.Fprintf(out, "Note: the read stopped at %d events (the newest). Older events are not in the counts; use --max or a shorter --since.\n", rep.Read)
+		fmt.Fprintf(out, "Note: the read stopped at %d events (the newest). Older events are not in the counts; use --max or a shorter --since.\n", rep.allRead())
+	}
+	if len(rep.NoRepo) > 0 {
+		fmt.Fprintln(out, noRepoText(rep.NoRepo))
+	}
+	if rep.Read == 0 && len(rep.Repos) > 0 {
+		fmt.Fprintln(out, noDataOf(cmp.Or(rep.Event, "event"), rep.Repos))
+		return
 	}
 	if rep.Read == 0 {
 		fmt.Fprintln(out, "No events. Check that the controller has decision events (the release after 0.1.0) and that --name is the install name.")

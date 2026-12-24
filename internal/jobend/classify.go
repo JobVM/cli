@@ -3,7 +3,12 @@
 
 package jobend
 
-import "time"
+import (
+	"strings"
+	"time"
+
+	"github.com/jobvm/cli/internal/events"
+)
 
 // Class is the failure class of a failed or cancelled job. It is also the
 // reason of the event job.failure and the label of
@@ -61,6 +66,43 @@ const NoRunnerExpiry = 23 * time.Hour
 // not count a connect that lost a race to another connect (docs/start-time.md,
 // "The ghfail count").
 const GitHubConnFailMin = 3
+
+// networkWords are the words of an error shape (ErrSig.Shape) that tell
+// about a connection. A word that is not in ErrSigWords or ErrSigTypes
+// never comes in a shape. "timeout" and "access" are not here: many
+// tests and file errors have them.
+var networkWords = wordSet(`connect connection eai_again econnrefused econnreset ehostunreach enetunreach
+	enotfound etimedout getaddrinfo handshake network resolve resolving socket tcp unreachable
+	connectionerror connectionrefusederror connectionreseterror connecttimeouterror httpsconnectionpool
+	maxretryerror newconnectionerror readtimeouterror socketexception sockettimeoutexception`)
+
+// networkPhrases are parts of a shape in lower case that tell about a
+// connection, with words that alone do not.
+var networkPhrases = []string{
+	"unable to access <s>", "rpc failed", "early eof", "hung up", // git
+	"fetch failed", "failed to fetch", // Node.js, apt
+	"operation timed out", "failure in name resolution",
+}
+
+// aboutNetwork tells if the first error line of the failed step can be a
+// network error. An unknown signature (no python3, not GCE) gives true.
+func (e ErrSig) aboutNetwork() bool {
+	if e.Sig == "" {
+		return true
+	}
+	shape := strings.ToLower(e.Shape)
+	for _, p := range networkPhrases {
+		if strings.Contains(shape, p) {
+			return true
+		}
+	}
+	for _, w := range shapeToken.FindAllString(shape, -1) {
+		if networkWords[w] {
+			return true
+		}
+	}
+	return false
+}
 
 // Input is the evidence for one failed job.
 type Input struct {
@@ -122,11 +164,18 @@ func Classify(in Input) Class {
 		return MaxHours
 	case in.RunnerLost:
 		return RunnerLost
-	case in.Guest.OOMKills > 0:
+	// A kill at a memory limit of a container is a fault of the job, not of
+	// the VM: the next cases decide.
+	case in.Guest.OOMKills > 0 && in.Guest.OOMCause() != events.OOMLimit:
 		return OOMKill
 	case in.Guest.DiskFull():
 		return DiskFull
-	case in.Guest.NetErrors > 0 || in.Guest.GitHubConnFails >= GitHubConnFailMin:
+	case in.Guest.NetErrors > 0:
+		return NetworkGitHub
+	case in.Guest.GitHubConnFails >= GitHubConnFailMin && in.Guest.Err.aboutNetwork():
+		// Failed connections are normal background: a job with a failed
+		// test had 3 of them (a production install, 2026-12). So the error of
+		// the failed step must agree.
 		return NetworkGitHub
 	}
 	return JobFault

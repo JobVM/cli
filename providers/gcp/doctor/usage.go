@@ -69,6 +69,10 @@ func (c *Checker) jobUsage(ctx context.Context) provider.Result {
 			"%s; 80%% of the limit is reached", r.Summary())
 		res.Details = details
 		return res
+	case r.NotFound > 0:
+		res := warn("run jobvm doctor again", "%s", r.Summary())
+		res.Details = details
+		return res
 	}
 	res := pass("%s", r.Summary())
 	res.Details = details

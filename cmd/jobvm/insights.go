@@ -18,10 +18,11 @@ import (
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/insights"
 	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/textcut"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
-var insightsUsage = docsurl.Links(`usage: jobvm insights --project P [--name jobvm] [--dataset P.D] [--since 14d] [--repo owner/name] [--kind K] [--limit 10] [--max 1000] [--json]
+var insightsUsage = docsurl.Links(`usage: jobvm insights --project P [--name jobvm] [--dataset P.D] [--since 14d] [--repo owner/name] [--kind K] [--limit 10] [--max 10000] [--json]
        jobvm insights --source findings --project P [--name jobvm] [--since 17d] [--repo owner/name] [--rule R] [--limit 10] [--console-url URL] [--json]
 
   Short ranked report from the JobVM insights data (docs/cli.md#jobvm-insights).
@@ -217,15 +218,15 @@ func runInsightsFindings(ctx context.Context, c common, consoleURL string, days,
 }
 
 func printInsightsFindings(out io.Writer, install string, rep optimizewire.FactsReport, rule, repo string) {
-	fmt.Fprintf(out, "Insights findings: install %s (source %s)\n", insights.CleanText(install), insights.CleanText(rep.Source))
+	fmt.Fprintf(out, "Insights findings: install %s (source %s)\n", textcut.Printable(install), textcut.Printable(rep.Source))
 	fmt.Fprintf(out, "Window: %s to %s UTC\n", rep.Since.UTC().Format("2006-01-02"), rep.Until.UTC().Format("2006-01-02"))
 	if repo != "" || rule != "" {
 		var fs []string
 		if repo != "" {
-			fs = append(fs, "repo="+insights.CleanText(repo))
+			fs = append(fs, "repo="+textcut.Printable(repo))
 		}
 		if rule != "" {
-			fs = append(fs, "rule="+insights.CleanText(rule))
+			fs = append(fs, "rule="+textcut.Printable(rule))
 		}
 		fmt.Fprintf(out, "Filters: %s\n", strings.Join(fs, ", "))
 	}
@@ -242,10 +243,10 @@ func printInsightsFindings(out io.Writer, install string, rep optimizewire.Facts
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "RANK\tID\tRULE/KIND\tSCOPE\tUSD/30D\tMIN/30D\tBASIS\tCONFIDENCE\tCHANGE")
 	for i, f := range rep.Findings {
-		fmt.Fprintf(tw, "%d\t%s\t%s/%s\t%s\t%.2f\t%.0f\t%s\t%s\t%s\n",
-			i+1, f.ID, insights.CleanText(f.Rule), insights.CleanText(f.Kind),
-			insights.CleanText(f.Scope.String()), f.Saving.USD30d, f.Saving.Minutes30d,
-			f.Saving.Basis, f.Confidence, insights.CleanText(changeText(f.Change)))
+		fmt.Fprintf(tw, "%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			i+1, f.ID, textcut.Printable(f.Rule), textcut.Printable(f.Kind),
+			textcut.Printable(f.Scope.String()), usd30(f.Saving), min30(f.Saving),
+			basisCell(f.Saving), f.Confidence, textcut.Printable(changeText(f.Change)))
 	}
 	tw.Flush()
 	fmt.Fprintln(out)

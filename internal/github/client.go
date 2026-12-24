@@ -388,6 +388,14 @@ type JobInfo struct {
 	// Steps are the steps of the job (the optimizer step rules,
 	// internal/optimize).
 	Steps []JobStep `json:"steps"`
+	// The end of the job (the repair of a lost completed webhook,
+	// server/lostcompleted.go).
+	Conclusion  string    `json:"conclusion"`
+	RunAttempt  int       `json:"run_attempt"`
+	RunnerID    int64     `json:"runner_id"`
+	HTMLURL     string    `json:"html_url"`
+	StartedAt   time.Time `json:"started_at"`
+	CompletedAt time.Time `json:"completed_at"`
 }
 
 // JobStep is one step of a workflow job.

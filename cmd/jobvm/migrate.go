@@ -163,7 +163,7 @@ func migrateCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		}
 	}
 	if rep.RunsOn {
-		fmt.Fprintln(out, "\nRunsOn labels: the workflows have RunsOn labels. During the move, the install needs runson_labels = true (default false; docs/runson-compat.md).")
+		fmt.Fprintln(out, docsurl.Links("\nRunsOn labels: the workflows have RunsOn labels. During the move, the install needs runson_labels = true (default false; docs/runson-compat.md)."))
 		switch {
 		case rep.Config != "":
 			fmt.Fprintf(out, "jobvm migrate: set runson_labels = true in %s. Run terraform plan, read the plan, then terraform apply.\n", rep.Config)
@@ -199,7 +199,7 @@ func hasRunsOnLabels(files []migrate.File) bool {
 var reRunsOnKnob = regexp.MustCompile(`(?m)^([ \t]*)(?:#[ \t]*)?runson_labels[ \t]*=.*$`)
 
 // runsOnLine is the line that jobvm migrate writes.
-const runsOnLine = "runson_labels = true # jobvm migrate: the workflows have RunsOn labels (docs/runson-compat.md)"
+var runsOnLine = docsurl.Links("runson_labels = true # jobvm migrate: the workflows have RunsOn labels (docs/runson-compat.md)")
 
 // setRunsOnLabels sets runson_labels = true in the main.tf of jobvm init.
 // It changes the knob line, or adds the line after module "jobvm" {. It

@@ -214,11 +214,11 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 		lbHealth, lbErr := c.natLBHealth(ctx, region, prefix)
 		if errors.Is(lbErr, errNoLBRead) {
 			// With next_hop = ecmp there is no load balancer: no SKIP.
-			r.Details = append(r.Details, region+": "+lbErr.Error())
+			r.Details = append(r.Details, r.ReadErrors.Line(region+": "+lbErr.Error()))
 			lbErr = nil
 		}
 		if lbErr != nil {
-			r.Details = append(r.Details, region+": the load balancer health is not checked: "+core.Trunc(lbErr.Error(), 100))
+			r.Details = append(r.Details, r.ReadErrors.Line(region+": the load balancer health is not checked: "+core.Trunc(lbErr.Error(), 100)))
 		}
 		zones := map[string]bool{}
 		healthy, unread := 0, 0

@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jobvm/cli/internal/cachehealth"
 	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/rightsize"
 )
 
 // fakeConsole is the optimizer tool API of a controller console
@@ -419,5 +421,126 @@ func TestOptimizePRCommandAndMCPGuard(t *testing.T) {
 	b, err := os.ReadFile(auditFile)
 	if err != nil || !strings.Contains(string(b), `"tool":"open_pr"`) {
 		t.Errorf("audit missing open_pr: %v\n%s", err, b)
+	}
+}
+
+// TestOptimizeNotMeasured: a saving that is not known is not "0.00 USD".
+func TestOptimizeNotMeasured(t *testing.T) {
+	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Title: "Pin", Saving: optimizewire.Saving{Basis: "no_data", Method: "a security finding"}}, Status: optimizewire.StatusNew, Active: true}
+	var out bytes.Buffer
+	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
+	printFinding(&out, &r, nil)
+	for _, want := range []string{"1 open finding: saving not measured.", "Saving: not measured: a security finding."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	if strings.Contains(out.String(), "0.00") {
+		t.Errorf("a number for a saving that is not known:\n%s", out.String())
+	}
+}
+
+// TestOptimizeAtLeast: a saving that is only partly known is "at least" in
+// the finding. The total of two findings is "about": they can save the same
+// time.
+func TestOptimizeAtLeast(t *testing.T) {
+	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Title: "Churn", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 6.4, USD30d: 0.01, Method: "the uploads"}}, Status: optimizewire.StatusNew, Active: true}
+	m := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-2", Title: "Size", Saving: optimizewire.Saving{Basis: "measured", Minutes30d: 20, USD30d: 1}}, Status: optimizewire.StatusNew, Active: true}
+	var out bytes.Buffer
+	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r, m}})
+	printFinding(&out, &r, nil)
+	for _, want := range []string{"6.4", "partly measured", "2 open findings: about 1.01 USD and 26 minutes per 30 days. Some savings are only partly measured. ", "Saving: at least 0.01 USD and 6.4 minutes per 30 days (partly measured): the uploads."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// TestTotalOfPartlyKnown: with only partly known findings, the totals of
+// "jobvm cache report" and "jobvm optimize" say the same.
+func TestTotalOfPartlyKnown(t *testing.T) {
+	var cache, opt bytes.Buffer
+	printCacheReport(&cache, cacheReport{Report: cachehealth.Report{Ops: 1, Jobs: 1, Groups: []cachehealth.Group{{}}, Minutes30d: 2.5, PartlyKnown: true,
+		Findings: []cachehealth.Finding{{Kind: "key_churn", Basis: cachehealth.BasisNoData, Minutes30d: 2.5, PartlyKnown: true}}}})
+	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 2.5}}, Status: optimizewire.StatusNew, Active: true}
+	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
+	if s := cache.String(); !strings.Contains(s, "\nTotal: at least 2.5 minutes") {
+		t.Errorf("cache report:\n%s", s)
+	}
+	if s := opt.String(); !strings.Contains(s, "1 open finding: at least 2.5 minutes per 30 days.") {
+		t.Errorf("optimize:\n%s", s)
+	}
+}
+
+// TestSavingCells: a part of a saving with no value is "-", and the basis has
+// the words of the other texts.
+func TestSavingCells(t *testing.T) {
+	for _, c := range []struct {
+		s    optimizewire.Saving
+		want string
+	}{
+		{optimizewire.Saving{Basis: "no_data"}, "-|-|not measured"},
+		{optimizewire.Saving{Basis: "no_data", USD30d: 1.2}, "1.20|-|partly measured"},
+		{optimizewire.Saving{Basis: "no_data", Minutes30d: 6.4}, "-|6.4|partly measured"},
+		{optimizewire.Saving{Basis: "measured", Minutes30d: 40}, "-|40|measured"},
+		{optimizewire.Saving{Basis: "measured", USD30d: 0.004, Minutes30d: 0.4}, "<0.01|<1|measured"},
+		{optimizewire.Saving{Basis: "measured"}, "0.00|0|measured"},
+	} {
+		if got := usd30(c.s) + "|" + min30(c.s) + "|" + basisCell(c.s); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.s, got, c.want)
+		}
+	}
+}
+
+// TestReportsOneLine: a line feed, an escape code or a direction mark in a
+// customer text does not make a false line in a report.
+func TestReportsOneLine(t *testing.T) {
+	const bad = "deps\nTotal: about 99999.0 minutes\r\x1b[2J\u202e"
+	scope := optimizewire.Scope{Repo: "acme/web", Workflow: bad, Job: bad, Key: bad}
+	f := optimizewire.Finding{ID: "f-1", Title: bad, Detail: bad, Scope: scope, Saving: optimizewire.Saving{Basis: "measured", USD30d: 1, Method: bad},
+		Change: optimizewire.Change{Kind: "label", From: bad, To: bad, Text: bad}}
+	r := optimizewire.Record{Finding: f, Status: optimizewire.StatusNew, Active: true}
+	for name, print := range map[string]func(out *bytes.Buffer){
+		"cache": func(out *bytes.Buffer) {
+			printCacheReport(out, cacheReport{Report: cachehealth.Report{Ops: 1, Jobs: 1, Groups: []cachehealth.Group{{Repo: bad, Family: bad}},
+				Findings: []cachehealth.Finding{{Kind: "duplicate_content", Repo: bad, Family: bad, Detail: bad, Fix: bad, Keys: []string{bad}, Basis: "measured"}}}})
+			if !strings.Contains(out.String(), "--json has the list of the keys") {
+				t.Errorf("no hint for the keys:\n%s", out)
+			}
+		},
+		"rightsize": func(out *bytes.Buffer) {
+			printRightsize(out, rightsizeReport{Report: rightsize.Report{Jobs: 1, Groups: 1, Suggestions: []rightsize.Suggestion{
+				{Repo: bad, Workflow: bad, JobName: bad, MachineType: bad, VCPUs: 8, SuggestCPU: 4, Jobs: 1}}}}, true)
+		},
+		"optimize": func(out *bytes.Buffer) {
+			printOptimize(out, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
+		},
+		"finding": func(out *bytes.Buffer) { printFinding(out, &r, nil) },
+		"insights": func(out *bytes.Buffer) {
+			printInsightsFindings(out, "jobvm", optimizewire.FactsReport{Findings: []optimizewire.Finding{f}}, "", "")
+		},
+	} {
+		var out bytes.Buffer
+		print(&out)
+		if s := out.String(); !strings.Contains(s, "99999.0") || strings.Contains(s, "\nTotal: about 99999") || strings.ContainsAny(s, "\r\x1b\u202e") {
+			t.Errorf("%s:\n%q", name, s)
+		}
+	}
+}
+
+// TestTotalWithAtMost: a total with an "at most" value is not "at least".
+func TestTotalWithAtMost(t *testing.T) {
+	var cache, opt bytes.Buffer
+	most := cachehealth.Finding{Kind: "no_restore_keys", Basis: cachehealth.BasisUpperBound, Minutes30d: 144}
+	part := cachehealth.Finding{Kind: "key_churn", Basis: cachehealth.BasisNoData, Minutes30d: 5.5, PartlyKnown: true}
+	printCacheReport(&cache, cacheReport{Report: cachehealth.Report{Ops: 1, Jobs: 1, Groups: []cachehealth.Group{{}}, Minutes30d: 149.5, PartlyKnown: true, Findings: []cachehealth.Finding{most, part}}})
+	a := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Saving: optimizewire.Saving{Basis: "upper_bound", Minutes30d: 144}}, Status: optimizewire.StatusNew, Active: true}
+	b := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-2", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 5.5}}, Status: optimizewire.StatusNew, Active: true}
+	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{a, b}})
+	if s := cache.String(); !strings.Contains(s, "\nTotal: about 149.5 minutes") || !strings.Contains(s, "plus duplicates. Some savings are only partly measured.\n") {
+		t.Errorf("cache report:\n%s", s)
+	}
+	if s := opt.String(); !strings.Contains(s, "2 open findings: about 150 minutes per 30 days. Some savings are only partly measured. ") {
+		t.Errorf("optimize:\n%s", s)
 	}
 }

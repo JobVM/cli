@@ -17,6 +17,27 @@ import (
 // enable_console = false).
 var ErrConsoleOff = errors.New("the controller console is off: set enable_console = true in Terraform and apply")
 
+// ConsolePage returns the address of the console and how to sign in, or
+// "" when the console is off. It never reads the token.
+func (f *Facts) ConsolePage() (page, signIn string) {
+	if u := f.ConsoleIAPURL(); u != "" {
+		return u + "/console", "with your Google account (console_iap_members in main.tf)"
+	}
+	if f.Service == nil || f.Service.URI == "" {
+		return "", ""
+	}
+	secret := f.Secrets["JOBVM_CONSOLE_TOKEN"].Secret
+	if secret == "" {
+		if f.Env["JOBVM_CONSOLE_TOKEN"] == "" {
+			return "", ""
+		}
+		secret = f.Name + "-console-token"
+	}
+	secret = secret[strings.LastIndex(secret, "/")+1:]
+	return strings.TrimRight(f.Service.URI, "/") + "/console",
+		"with the token of the secret " + secret + ". To read it: gcloud secrets versions access latest --secret=" + secret + " --project=" + f.Project
+}
+
 // ConsoleAccess returns the base URL of the controller (the Cloud Run
 // service URL, without /console) and the console token. The token comes
 // from the secret that the service reads for JOBVM_CONSOLE_TOKEN. The

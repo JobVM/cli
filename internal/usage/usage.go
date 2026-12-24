@@ -397,12 +397,19 @@ type MonthCount struct {
 	Month string           `json:"month"` // YYYY-MM (UTC)
 	Jobs  int64            `json:"jobs"`
 	Kinds map[string]int64 `json:"kinds,omitempty"`
+	// NotFound is the number of shard and lane keys that the list of the
+	// store has, but that two reads did not find. Jobs is then too low.
+	NotFound int `json:"counts_not_found,omitempty"`
 }
 
 // ReadParallel is the number of shard reads of ReadMonth at the same
 // time (R6 of the scalability study: 32 reads one after the other took
 // about 0.6 s at 20 ms for each read).
 const ReadParallel = 8
+
+// ReportParallel is the same for BuildReport. A person waits for it, often
+// far from the bucket (0.3 s for each read), and it runs seldom.
+const ReportParallel = 32
 
 // errReadPanic is the result of a month read that panicked, for the
 // callers that waited for it.
@@ -411,6 +418,32 @@ var errReadPanic = errors.New("usage: the month read stopped with a panic")
 // ReadMonth reads all shards and lane keys of one month (no cache), with
 // ReadParallel reads at the same time.
 func ReadMonth(ctx context.Context, st provider.StateStore, env, month string) (MonthCount, error) {
+	return readMonth(ctx, st, env, month, nil, ReadParallel)
+}
+
+// existingKeys returns the usage keys that exist, from one list of the
+// store. nil: not known, because the store cannot list or refused it.
+func existingKeys(ctx context.Context, st provider.StateStore, env string) map[string]bool {
+	l, ok := st.(provider.StateLister)
+	if !ok {
+		return nil
+	}
+	keys, err := l.ListKeys(ctx, (&Counter{Env: env}).prefix()+"/")
+	if err != nil {
+		return nil
+	}
+	exist := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		exist[k] = true
+	}
+	return exist
+}
+
+// readMonth is ReadMonth. When exist is not nil, it does not read a key
+// that is not in exist. It reads a key of exist that has no value one time
+// more, and then counts it in NotFound. It makes at most parallel reads at
+// the same time.
+func readMonth(ctx context.Context, st provider.StateStore, env, month string, exist map[string]bool, parallel int) (MonthCount, error) {
 	c := &Counter{Store: st, Env: env}
 	m := MonthCount{Month: month}
 	keys := make([]string, Shards)
@@ -418,7 +451,26 @@ func ReadMonth(ctx context.Context, st provider.StateStore, env, month string) (
 		keys[i] = c.ShardKey(month, i)
 	}
 	keys = append(keys, statelane.Keys(c.prefix(), month, statelane.Lanes)...)
-	vals, errs := provider.GetMany(ctx, st, keys, ReadParallel)
+	if exist != nil {
+		keys = slices.DeleteFunc(keys, func(k string) bool { return !exist[k] })
+	}
+	vals, errs := provider.GetMany(ctx, st, keys, parallel)
+	if exist != nil {
+		var again []int
+		var gone []string
+		for i := range keys {
+			if errs[i] == nil && vals[i] == nil {
+				again, gone = append(again, i), append(gone, keys[i])
+			}
+		}
+		v, e := provider.GetMany(ctx, st, gone, parallel)
+		for j, i := range again {
+			vals[i], errs[i] = v[j], e[j]
+			if e[j] == nil && v[j] == nil {
+				m.NotFound++
+			}
+		}
+	}
 	for i := range keys {
 		if errs[i] != nil {
 			return MonthCount{}, errs[i]
@@ -606,10 +658,14 @@ type Report struct {
 	Tier Tier       `json:"tier"`
 	// Months are the counts, the current month first.
 	Months []MonthCount `json:"months"`
+	// NotFound is the sum of NotFound of the months. When it is not 0,
+	// the counts are incomplete.
+	NotFound int `json:"counts_not_found,omitempty"`
 }
 
 // BuildReport reads the last n months (the current month included) and
-// makes a report.
+// makes a report. A month has 64 keys, and most of them do not exist: with
+// a store that can list its keys, it reads only the keys that exist.
 func BuildReport(ctx context.Context, st provider.StateStore, env string, limit int64, n int, now time.Time) (Report, error) {
 	if n < 1 {
 		n = 1
@@ -617,12 +673,14 @@ func BuildReport(ctx context.Context, st provider.StateStore, env string, limit 
 	now = now.UTC()
 	r := Report{Now: now, Month: Month(now), Limit: limit, Level: LevelOK}
 	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	exist := existingKeys(ctx, st, env)
 	for i := range n {
-		m, err := ReadMonth(ctx, st, env, Month(first.AddDate(0, -i, 0)))
+		m, err := readMonth(ctx, st, env, Month(first.AddDate(0, -i, 0)), exist, ReportParallel)
 		if err != nil {
 			return Report{}, err
 		}
 		r.Months = append(r.Months, m)
+		r.NotFound += m.NotFound
 		if m.Jobs > r.Peak.Jobs || r.Peak.Month == "" {
 			r.Peak = m
 		}
@@ -642,12 +700,35 @@ func BuildReport(ctx context.Context, st provider.StateStore, env string, limit 
 	return r, nil
 }
 
-// Summary is the one-line summary of a report.
+// Summary is the one-line summary of a report. It names the months with
+// an incomplete count.
 func (r Report) Summary() string {
-	if r.Limit <= 0 {
-		return fmt.Sprintf("%d jobs in %s (UTC); no limit set", r.Jobs, r.Month)
+	s := fmt.Sprintf("%d jobs in %s (UTC); no limit set", r.Jobs, r.Month)
+	if r.Limit > 0 {
+		s = fmt.Sprintf("%d of %d jobs in %s (UTC): %.1f%% of the limit", r.Jobs, r.Limit, r.Month, r.Percent)
 	}
-	return fmt.Sprintf("%d of %d jobs in %s (UTC): %.1f%% of the limit", r.Jobs, r.Limit, r.Month, r.Percent)
+	var months []string
+	for _, m := range r.Months {
+		if m.NotFound > 0 {
+			months = append(months, m.Month)
+		}
+	}
+	if len(months) > 0 {
+		s += "; the count is incomplete for " + strings.Join(months, ", ")
+	}
+	return s
+}
+
+// NotFoundText tells why a count is incomplete. "": the counts are
+// complete.
+func (r Report) NotFoundText() string {
+	switch r.NotFound {
+	case 0:
+		return ""
+	case 1:
+		return "1 job count is in the list of the state store, but the read did not find it"
+	}
+	return fmt.Sprintf("%d job counts are in the list of the state store, but the read did not find them", r.NotFound)
 }
 
 // Lines are the detail lines of a report: the limit, the first n months
@@ -664,7 +745,14 @@ func (r Report) Lines(n int, setting string) []string {
 		if i >= n {
 			break
 		}
-		out = append(out, fmt.Sprintf("%s: %d jobs", m.Month, m.Jobs))
+		l := fmt.Sprintf("%s: %d jobs", m.Month, m.Jobs)
+		if m.NotFound > 0 {
+			l += " (incomplete)"
+		}
+		out = append(out, l)
+	}
+	if t := r.NotFoundText(); t != "" {
+		out = append(out, t)
 	}
 	out = append(out, fmt.Sprintf("tier for the peak month %s (%d jobs): %s", r.Peak.Month, r.Peak.Jobs, r.Tier.Name))
 	return out
