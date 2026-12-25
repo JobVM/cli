@@ -110,9 +110,9 @@ func TestQuotaFixNoRequest(t *testing.T) {
 	}
 	prefs(false)
 	r := runCheck(t, checker(t, f, srv, nil), "gcp.quota")
-	want(t, r, provider.Warn, "QUOTA_EXCEEDED 2 times")
+	want(t, r, provider.Warn, "Google refused 2 VM starts")
 	if strings.Contains(r.Fix, "--max-vms") || strings.Contains(r.Fix, "wait for") ||
-		!strings.HasPrefix(r.Fix, "no action if the jobs start in time") || !strings.Contains(r.Fix, "max_vms in main.tf") || !strings.Contains(r.Fix, "jobvm-n2d") {
+		!strings.HasPrefix(r.Fix, "If your jobs start in time, do nothing") || !strings.Contains(r.Fix, "max_vms in main.tf") || !strings.Contains(r.Fix, "jobvm-n2d") {
 		t.Errorf("no open request: fix %q", r.Fix)
 	}
 	prefs(true)
@@ -122,8 +122,8 @@ func TestQuotaFixNoRequest(t *testing.T) {
 	}
 }
 
-// The text output names 3 quotas, and the JSON reason names each of them.
-func TestQuotaHeadroomBrief(t *testing.T) {
+// The headline is short, and the reason names each quota.
+func TestQuotaHeadroomHeadline(t *testing.T) {
 	f, c := poolChecker(t, envKV("JOBVM_STATE_BUCKET", "ab"))
 	skips := map[string]*quotawire.Skip{}
 	for i, m := range []string{"C4D_CPUS", "N2D_CPUS", "C3D_CPUS", "T2D_CPUS", "N2_CPUS"} {
@@ -131,9 +131,8 @@ func TestQuotaHeadroomBrief(t *testing.T) {
 	}
 	setHeadroom(f, []quotaforecast.Line{{Region: reg, Metric: "INSTANCES", Limit: 100, Peak: 100, Forecast: 100, Warn: true}}, skips)
 	r := runCheck(t, c, "gcp.quota-headroom")
-	want := "quotas limit bursts (24 h): C4D us-central1, N2D us-central1, C3D us-central1 and 2 more; the peak of the last 7d would use more than 80% of INSTANCES us-central1"
-	if r.Brief != want {
-		t.Errorf("brief %q\nwant  %q", r.Brief, want)
+	if want := "No job waited, but 1 quota is nearly full"; r.Headline != want || len(r.Items) != 6 || r.Items[0].Name != "Number of VMs" {
+		t.Errorf("headline %q, want %q; items %+v", r.Headline, want, r.Items)
 	}
 	if !strings.Contains(r.Reason, "N2 quota in us-central1") {
 		t.Errorf("reason %q", r.Reason)
@@ -169,9 +168,9 @@ func TestQuotaHeadroomNoLowerRequest(t *testing.T) {
 
 // Without the list of the requests, the check says so.
 func TestQuotaRequestReadError(t *testing.T) {
-	f, c := poolChecker(t, envKV("JOBVM_STATE_BUCKET", "ab"))
-	setHeadroom(f, []quotaforecast.Line{{Region: reg, Metric: "INSTANCES", Limit: 100, Peak: 100, Forecast: 100, Warn: true}}, nil)
 	for _, code := range []int{403, 429} {
+		f, c := poolChecker(t, envKV("JOBVM_STATE_BUCKET", "ab"))
+		setHeadroom(f, []quotaforecast.Line{{Region: reg, Metric: "INSTANCES", Limit: 100, Peak: 100, Forecast: 100, Warn: true}}, nil)
 		f.set("GET", quotasAPI+"projects/p1/locations/global/quotaPreferences", &HTTPError{Code: code, Msg: strings.Repeat("long ", 80)})
 		for _, id := range []string{"gcp.quota-headroom", "gcp.quota"} {
 			d := detailWith(runCheck(t, c, id), "cannot read the quota requests: ")

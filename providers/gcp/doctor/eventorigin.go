@@ -316,7 +316,7 @@ func originLines(install string, since time.Time) string {
 func (c *Checker) eventOrigin(ctx context.Context) provider.Result {
 	o, err := c.F.Origin(ctx, c.API)
 	if err != nil {
-		return apiErr("read the earlier origin values", err)
+		return c.apiErr("read the earlier origin values", err)
 	}
 	if o.Token == "" {
 		return skip("no event origin: the module or the service is older than this check")
@@ -326,7 +326,7 @@ func (c *Checker) eventOrigin(ctx context.Context) provider.Result {
 	values, open := o.parts()
 	bad, err := ReadLogs(ctx, c.API, c.F.Project, base+" AND NOT "+anyOf(append(values, open...)), originMaxLines)
 	if err != nil {
-		return apiErr("read events from Cloud Logging", err)
+		return c.apiErr("read events from Cloud Logging", err)
 	}
 	if len(bad) == 0 {
 		if o.Since.After(now) {
@@ -345,7 +345,7 @@ func (c *Checker) eventOrigin(ctx context.Context) provider.Result {
 	} {
 		es, err := ReadLogs(ctx, c.API, c.F.Project, good+limit, 1)
 		if err != nil {
-			return apiErr("read events from Cloud Logging", err)
+			return c.apiErr("read events from Cloud Logging", err)
 		}
 		if len(es) == 0 {
 			return warn(docsurl.Links("use the controller image of the module release or a newer one, on all traffic (controller_image; docs/upgrade.md). After a rollout, this WARN stops in 24 h. If the image is correct, read the entries (docs/events.md, Origin of an event)"),

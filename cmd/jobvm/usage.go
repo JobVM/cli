@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/progress"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"slices"
 	"strings"
@@ -51,7 +52,7 @@ var usageUsage = docsurl.Links(`usage: jobvm usage --project P [--region R] [--n
 func usageCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, usageUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, usageUsage) }
 	var c common
 	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -100,7 +101,7 @@ func writeUsage(out io.Writer, r jobusage.Report) {
 		fmt.Fprintf(out, "%s. Run the command again.\n", t)
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', tabwriter.AlignRight)
+	tw := texttable.New(out, tabwriter.AlignRight)
 	fmt.Fprintln(tw, "MONTH\tJOBS\tVM\tPOOL\tSERVERLESS\tWORKER\t")
 	for _, m := range r.Months {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t\n", m.Month, m.Jobs,

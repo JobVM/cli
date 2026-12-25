@@ -22,26 +22,20 @@ func TestWriteTextShort(t *testing.T) {
 	}
 	rs := []Report{
 		{ID: "a.ok", Result: provider.Result{Status: provider.Pass, Reason: "fine"}},
-		{ID: "b.warn", Result: provider.Result{Status: provider.Warn, Reason: "a very long reason", Brief: "short", Fix: `run the gcloud command of each "ask for" line`, Details: many}},
+		{ID: "b.warn", Result: provider.Result{Status: provider.Warn, Reason: "a very long reason", Headline: "short", Fix: `run the gcloud command of each "ask for" line`, Details: many}},
 		{ID: "c.skip", Result: provider.Result{Status: provider.Skip, Reason: "none"}},
 		{ID: "d.fail", Result: provider.Result{Status: provider.Fail, Reason: "broken", Fix: "do d", Details: []string{"why"}}},
 		{ID: "e.warn", Result: provider.Result{Status: provider.Warn, Reason: "e"}},
 	}
 	var b bytes.Buffer
 	WriteText(&b, "", rs, false)
-	want := `FAIL d.fail: broken
+	want := `Result: 1 check failed, 2 warnings. Fix the FAIL lines first.
+FAIL d.fail: broken
   - why
   fix: do d
 WARN b.warn: short
   - ask for N2D-CPUS us-central1 = 75: gcloud quotas preferences create --project=p1
-  - limits read 20m ago
-  - line 0
-  - line 1
-  - line 2
-  - line 3
-  - line 4
-  - line 5
-  (9 more lines: add -v)
+  (16 more lines: add -v)
   fix: run the gcloud command of each "ask for" line
 WARN e.warn: e
 SKIP c.skip: none
@@ -69,7 +63,7 @@ PASS a.ok: fine
 	if err := WriteJSON(&b, nil, rs); err != nil {
 		t.Fatal(err)
 	}
-	if s := b.String(); strings.Contains(s, "short") || strings.Contains(s, "rief") || strings.Index(s, "a.ok") > strings.Index(s, "d.fail") {
+	if s := b.String(); !strings.Contains(s, `"reason": "a very long reason"`) || !strings.Contains(s, `"headline": "short"`) || strings.Index(s, "a.ok") > strings.Index(s, "d.fail") {
 		t.Errorf("json changed:\n%s", s)
 	}
 }

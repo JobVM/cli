@@ -100,9 +100,22 @@ const (
 	QuotaHeadroom Name = "quota.headroom"
 	JobUsage      Name = "job.usage"
 	LaunchBrake   Name = "launch.brake"
+	// SpendThreshold: a spend limit is near or reached, or the budget
+	// stop started (server/spend.go).
+	SpendThreshold Name = "spend.threshold"
 	// ControlMode: an operator changed the mode of the install
 	// (internal/control, server/control.go).
-	ControlMode     Name = "control.mode"
+	ControlMode Name = "control.mode"
+	// ConsoleLogin: a login with the console token, or a refused one.
+	// ConsoleRerun: a person asked for a re-run in the console
+	// (internal/console, Terraform console_actions).
+	ConsoleLogin Name = "console.login"
+	ConsoleRerun Name = "console.rerun"
+	// ConsoleDenied: the console refused an action, or a call of its API with
+	// a wrong token (internal/console/session.go).
+	ConsoleDenied Name = "console.denied"
+	// MarkerChange: a change marker is new, or it changed (internal/markers).
+	MarkerChange    Name = "marker.change"
 	ProvisionFailed Name = "job.provision_failed"
 	// The optimizer (internal/optimize, docs/optimize.md).
 	OptimizerFinding  Name = "optimizer.finding"
@@ -183,6 +196,9 @@ const (
 	// one-time token fetch of the GitLab tag set runners (preview,
 	// server/gitlab_maintain.go, server/gitlab_fetch.go, docs/gitlab.md).
 	GitLabRunner Name = "gitlab.runner"
+	// ConsolePasskey: a passkey of the console was created, deleted or
+	// used, or the console refused one (internal/console/passkey.go).
+	ConsolePasskey Name = "console.passkey"
 )
 
 // The reasons. One reason string can belong to more than one event.
@@ -379,11 +395,15 @@ const (
 	On            Reason = "on"
 	// The operator modes (control.mode). Held: the mode or the budget
 	// stop holds new work (server/control.go).
-	ModeActive      Reason = "active"
-	ModeDraining    Reason = "draining"
-	ModePaused      Reason = "paused"
-	Held            Reason = "held"
-	Off             Reason = "off"
+	ModeActive   Reason = "active"
+	ModeDraining Reason = "draining"
+	ModePaused   Reason = "paused"
+	Held         Reason = "held"
+	Off          Reason = "off"
+	// The states of spend.threshold.
+	SpendNear       Reason = "near"
+	SpendReached    Reason = "reached"
+	SpendBudgetStop Reason = "budget_stop"
 	Percent80       Reason = "80"
 	Percent100      Reason = "100"
 	RestoreHit      Reason = "restore_hit"
@@ -542,9 +562,22 @@ const (
 	NotEnoughData Reason = "not_enough_data"
 	CallOK        Reason = "ok"
 	CallLimit     Reason = "limit"
-	Stored        Reason = "stored"
-	Rejected      Reason = "rejected"
-	Opened        Reason = "opened"
+	// Also console.denied.
+	ActionsOff Reason = "actions_off"
+	Conflict   Reason = "conflict"
+	BadToken   Reason = "bad_token"
+	Stored     Reason = "stored"
+	// marker.change (internal/markers)
+	MarkerAdded     Reason = "added"
+	MarkerWaiting   Reason = "waiting"
+	MarkerStarted   Reason = "started"
+	MarkerRemoved   Reason = "removed"
+	MarkerEnded     Reason = "wait_ended"
+	MarkerPushedOut Reason = "pushed_out"
+	MeasureOn       Reason = "measure_on"
+	MeasureOff      Reason = "measure_off"
+	Rejected        Reason = "rejected"
+	Opened          Reason = "opened"
 
 	// scaleset.reconnect: a message poll went over its deadline.
 	PollStuck Reason = "poll_stuck"
@@ -572,6 +605,10 @@ const (
 	DebugDeadline Reason = "deadline"
 	DebugStopped  Reason = "stopped"
 	DebugHoldEnd  Reason = "debug_hold"
+	// console.passkey (also denied above)
+	PasskeyCreated Reason = "created"
+	PasskeyDeleted Reason = "deleted"
+	PasskeyLogin   Reason = "login"
 )
 
 // Spec is one row of the event catalog.
@@ -628,6 +665,7 @@ var Catalog = []Spec{
 	{QuotaHeadroom, []Reason{Percent80, Percent100}},
 	{JobUsage, []Reason{Sampled, Short}},
 	{LaunchBrake, []Reason{On, Off}},
+	{SpendThreshold, []Reason{SpendNear, SpendReached, SpendBudgetStop}},
 	{ControlMode, []Reason{ModeActive, ModeDraining, ModePaused}},
 	{ProvisionFailed, []Reason{NoCapacity, Quota, Permission, Error, UnknownReason, BootRefused}},
 	{OptimizerFinding, []Reason{FindingNew, Gone, Fixed, Reopened}},
@@ -658,6 +696,11 @@ var Catalog = []Spec{
 	{EgressAlert, []Reason{Published, PublishFailed}},
 	{GitLabJob, []Reason{QueuedSeen, Ignored, Denied, RelaunchLimit, Completed, BadSignature, Error}},
 	{GitLabRunner, []Reason{PrunePlanned, Pruned, Rotated, Postponed, TokenFetched, TokenRefused, Error}},
+	{ConsoleLogin, []Reason{CallOK, Denied}},
+	{ConsoleRerun, []Reason{RerunJob, RerunFailed, RerunRefused, CallLimit, Error}},
+	{ConsoleDenied, []Reason{ActionsOff, Conflict, CallLimit, BadToken}},
+	{ConsolePasskey, []Reason{PasskeyCreated, PasskeyDeleted, PasskeyLogin, Denied}},
+	{MarkerChange, []Reason{MarkerAdded, MarkerWaiting, MarkerStarted, MeasureOn, MeasureOff, MarkerRemoved, MarkerEnded, MarkerPushedOut}},
 }
 
 var valid = func() map[Name]map[Reason]bool {

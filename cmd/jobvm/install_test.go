@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,8 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/github"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -28,13 +31,18 @@ type fakeRunner struct {
 	planExit  int      // the exit code of plan -detailed-exitcode
 	showJSON  string
 	applyExit int
-	initExit  int        // the exit code of init; a failed init also leaves .terraform
-	envs      [][]string // the extra env of each call
+	applyErr  string                                // the text of the failed apply
+	initExit  int                                   // the exit code of init; a failed init also leaves .terraform
+	envs      [][]string                            // the extra env of each call
+	during    func(ctx context.Context, cmd string) // runs in each call
 }
 
-func (f *fakeRunner) Run(_ context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+func (f *fakeRunner) Run(ctx context.Context, dir string, env []string, stdout, stderr io.Writer, name string, args ...string) (int, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	f.envs = append(f.envs, env)
+	if f.during != nil {
+		f.during(ctx, args[0])
+	}
 	switch args[0] {
 	case "init":
 		if err := os.MkdirAll(filepath.Join(dir, ".terraform"), 0o755); err != nil {
@@ -69,7 +77,7 @@ func (f *fakeRunner) Run(_ context.Context, dir string, env []string, stdout, st
 		fmt.Fprint(stdout, f.showJSON)
 	case "apply":
 		if f.applyExit != 0 {
-			fmt.Fprintln(stderr, "Error: creating Service: googleapi: Error 403")
+			fmt.Fprintln(stderr, cmp.Or(f.applyErr, "Error: creating Service: googleapi: Error 403"))
 			return f.applyExit, nil
 		}
 		f.state = []string{"module.jobvm.google_cloud_run_v2_service.controller", "module.jobvm.google_storage_bucket.artifacts"}
@@ -157,6 +165,9 @@ func installFakes(t *testing.T, input string) (*initFake, *fakeRunner, *fakeDoct
 	}
 	oldR, oldD, oldIn, oldPolls := installRunner, installDoctor, stdin, installPolls
 	t.Cleanup(func() { installRunner, installDoctor, stdin, installPolls = oldR, oldD, oldIn, oldPolls })
+	oldOwner := ownerType
+	t.Cleanup(func() { ownerType = oldOwner })
+	ownerType = func(context.Context, github.Host, string) string { return "User" }
 	installRunner, installDoctor, stdin, installPolls = r, d.run, strings.NewReader(input), 3
 	// Credentials: ADC is there. The tests never read the host
 	// credentials and never call gcloud.
@@ -234,7 +245,7 @@ func TestInstallFresh(t *testing.T) {
 		"Quota pre-check",
 		"jobvm quota request --project acme-ci-123",
 		// The quota text names the command that runs.
-		"run jobvm install again with --fit-quotas. When " + filepath.Join(dir, "main.tf") + " exists, delete it first",
+		"Settings that fit the quotas of the project now (to keep max_vms = 10: --fit-quotas=false):",
 	} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)
@@ -411,8 +422,8 @@ func TestInstallWaitTimeout(t *testing.T) {
 		t.Errorf("%d polls, want %d", d.n, installPolls)
 	}
 	// The wait prints one line for each poll.
-	for n := 1; n <= installPolls; n++ {
-		if w := fmt.Sprintf("wait %d/%d: 1 FAIL (gcp.run)", n, installPolls); !strings.Contains(out.String(), w) {
+	for n := range installPolls {
+		if w := fmt.Sprintf("not ready yet after %s; this is normal for some minutes. JobVM waits for: gcp.run\n", time.Duration(n)*installPoll); !strings.Contains(out.String(), w) {
 			t.Errorf("no %q in:\n%s", w, out.String())
 		}
 	}
@@ -433,15 +444,15 @@ func TestInstallAsksPerChange(t *testing.T) {
 		t.Errorf("no enable command:\n%s", out.String())
 	}
 
-	f, r, _ = installFakes(t, "y\ny\nyes\n")
+	f, r, _ = installFakes(t, "y\nyes\n")
 	out.Reset()
 	code, err := run(context.Background(), installArgs(dir), &out)
 	if code != 0 || err != nil {
 		t.Fatalf("%d %v\n%s", code, err, out.String())
 	}
 	s := out.String()
-	if strings.Count(s, "[y/N]") != 2 || !strings.Contains(s, "Type yes") {
-		t.Errorf("want 2 questions and the apply question:\n%s", s)
+	if strings.Count(s, "[y/N]") != 1 || !strings.Contains(s, "Type yes") {
+		t.Errorf("want 1 question and the apply question:\n%s", s)
 	}
 	if len(f.enabled) == 0 || r.count("tofu apply") != 1 {
 		t.Errorf("enabled %v calls %v", f.enabled, r.calls)
@@ -518,17 +529,96 @@ func TestInstallOtherMainTF(t *testing.T) {
 
 // jobvm install writes the fleet cap of jobvm init: max_vms = 10
 // (decision B4).
+// The quotas of the fake project hold 8 jobs: the default fits them, and
+// --fit-quotas=false or --max-vms keeps the number of the user.
 func TestInstallDefaultFleetCap(t *testing.T) {
 	setVersion(t, "0.2.0")
-	installFakes(t, "")
-	dir := shownPlan(t, t.TempDir())
-	var out bytes.Buffer
-	if code, err := run(context.Background(), installArgs(dir, "--yes", "--approve-apply"), &out); code != 0 || err != nil {
-		t.Fatalf("%d %v\n%s", code, err, out.String())
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{{nil, "8"}, {[]string{"--fit-quotas=false"}, "10"}, {[]string{"--max-vms", "9"}, "9 "}} {
+		installFakes(t, "")
+		dir := shownPlan(t, t.TempDir())
+		var out bytes.Buffer
+		if code, err := run(context.Background(), installArgs(dir, append([]string{"--yes", "--approve-apply"}, tc.flags...)...), &out); code != 0 || err != nil {
+			t.Fatalf("%d %v\n%s", code, err, out.String())
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
+		if !strings.Contains(string(b), "\n  max_vms          = "+strings.TrimSpace(tc.want)+"\n") {
+			t.Errorf("%v: main.tf:\n%s", tc.flags, b)
+		}
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
-	if !strings.Contains(string(b), "\n  max_vms          = 10\n") {
-		t.Errorf("main.tf:\n%s", b)
+}
+
+// The quotas that jobvm install reads without a request of the user never
+// stop the install; with --fit-quotas they do.
+func TestInstallDefaultFitNeverStops(t *testing.T) {
+	setVersion(t, "0.2.0")
+	for _, quota := range []string{"none", "no read"} {
+		for _, flags := range [][]string{nil, {"--fit-quotas"}} {
+			if quota == "no read" && flags != nil {
+				continue // init_quota_test.go
+			}
+			f, _, _ := installFakes(t, "")
+			region := "https://compute.googleapis.com/compute/v1/projects/acme-ci-123/regions/us-central1"
+			f.get[region] = map[string]any{"status": "UP", "quotas": []any{map[string]any{"metric": "INSTANCES", "limit": 0}}}
+			if quota == "no read" {
+				delete(f.get, region)
+			}
+			dir := t.TempDir()
+			var out bytes.Buffer
+			code, _ := run(context.Background(), installArgs(dir, append([]string{"--yes"}, flags...)...), &out)
+			b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
+			if flags == nil && (code != exitApproval || !strings.Contains(string(b), "= 10\n")) || flags != nil && (code != 2 || b != nil) {
+				t.Errorf("%s %v: exit %d\n%s", quota, flags, code, out.String())
+			}
+		}
+	}
+}
+
+// At a terminal, jobvm install asks for the values that no flag gives. Not at a
+// terminal, with --yes or with --json, it names the flag.
+func TestInstallAsksMissing(t *testing.T) {
+	setVersion(t, "0.2.0")
+	oldT, oldG, oldO := atTerminal, gcloudValue, gitHubOwners
+	t.Cleanup(func() { atTerminal, gcloudValue, gitHubOwners = oldT, oldG, oldO })
+	gcloudValue = func(context.Context, string) string { return "acme-ci-123" }
+	gitHubOwners = func(context.Context) []string { return []string{"acme", "someone"} }
+	t.Setenv("JOBVM_PROJECT", "")
+	t.Setenv("JOBVM_REGION", "")
+	args := func(extra ...string) []string { return append([]string{"install", "--dir", t.TempDir()}, extra...) }
+
+	atTerminal = func() bool { return true }
+	installFakes(t, "\neurope-west1\nacme\ny\n")
+	dir := t.TempDir()
+	var out bytes.Buffer
+	code, err := run(context.Background(), []string{"install", "--dir", dir}, &out)
+	s := out.String()
+	if err != nil || code != exitApproval {
+		t.Fatalf("%d %v\n%s", code, err, s)
+	}
+	for _, w := range []string{"Google Cloud project ID [acme-ci-123]: ", "(from gh): acme, someone",
+		"jobvm install --project acme-ci-123 --region europe-west1 --owner acme --dir " + dir + "\n"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("no %q in:\n%s", w, s)
+		}
+	}
+	// The second run takes the values from main.tf: it asks only about the
+	// APIs, which the new fake does not have.
+	installFakes(t, "y\n")
+	out.Reset()
+	if code, err = run(context.Background(), []string{"install", "--dir", dir}, &out); err != nil || code != exitApproval || strings.Contains(out.String(), "project ID") {
+		t.Errorf("again: %d %v\n%s", code, err, out.String())
+	}
+
+	for _, tc := range [][]string{args(), args("--yes"), args("--json")} {
+		installFakes(t, "x\n")
+		atTerminal = func() bool { return len(tc) > 3 }
+		out.Reset()
+		_, err := run(context.Background(), tc, &out)
+		if msg := fmt.Sprint(err) + out.String(); !strings.Contains(msg, "--owner is required") && !strings.Contains(msg, "--project is required") {
+			t.Errorf("%v: %s", tc, msg)
+		}
 	}
 }
 
@@ -544,7 +634,7 @@ func TestInstallProduction(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
 	for _, w := range []string{
-		"\n  max_vms          = 10\n",
+		"\n  max_vms          = 8\n",
 		productionLines("acme-ci-123", "acme", map[string]bool{"vendor_telemetry": true}),
 		"\n  vendor_telemetry = true\n",
 	} {
@@ -591,6 +681,22 @@ func TestInstallApplyFails(t *testing.T) {
 	code, _ := run(context.Background(), installArgs(shownPlan(t, t.TempDir()), "--yes", "--approve-apply"), &out)
 	if code != 2 || !strings.Contains(out.String(), "Error 403") {
 		t.Errorf("exit %d:\n%s", code, out.String())
+	}
+}
+
+// A new API that is not ready: the text says to wait and to run the same
+// command again. Another 403 does not get this text.
+func TestInstallApplyAPINotReady(t *testing.T) {
+	setVersion(t, "0.2.0")
+	_, r, _ := installFakes(t, "")
+	r.applyExit = 1
+	r.applyErr = "Error: Error creating Database: googleapi: Error 403: Cloud Firestore API has not been used in project acme-ci-123 before or it is disabled."
+	for _, notReady := range []bool{true, false} {
+		code, _, err := installWith(t, shownPlan(t, t.TempDir()), "--approve-apply")
+		if code != 2 || err == nil || strings.Contains(err.Error(), "is not ready yet. Wait 5 minutes, then run the same command again") != notReady {
+			t.Errorf("not ready %v: exit %d: %v", notReady, code, err)
+		}
+		r.applyErr = ""
 	}
 }
 

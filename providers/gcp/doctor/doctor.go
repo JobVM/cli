@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jobvm/cli/internal/docsurl"
 	"net/http"
 	"time"
 
@@ -106,8 +105,8 @@ func (c *Checker) Checks() []provider.Check {
 		{ID: "gcp.controller-startup", Title: "Controller startup probe (/healthz/startup) and warm instances", Run: c.controllerStartup},
 		{ID: "gcp.sa-controller", Title: "Controller service account and roles", Run: c.saController},
 		{ID: "gcp.sa-runner", Title: "Runner service account and roles", Run: c.saRunner},
-		{ID: "gcp.tasks", Title: "Cloud Tasks queue and enqueue right", Run: c.tasks},
-		{ID: "gcp.tasks-completion", Title: "Completion queues (cleanup, swap, sticky, rerun, cancelstop, freestop, prestart-expire) and enqueue right", Run: c.tasksCompletion},
+		{ID: "gcp.tasks", Title: "Task queue for new jobs", Run: c.tasks},
+		{ID: "gcp.tasks-completion", Title: "Task queues for the cleanup of VMs", Run: c.tasksCompletion},
 		{ID: "gcp.secrets", Title: "Secrets have enabled versions", Run: c.secrets},
 		{ID: "gcp.subnet", Title: "Runner subnet and Private Google Access", Run: c.subnet},
 		{ID: "gcp.egress", Title: "Runner egress (external IP, NAT or proxy)", Run: c.egress},
@@ -124,7 +123,7 @@ func (c *Checker) Checks() []provider.Check {
 		{ID: "gcp.bundle-hash", Title: "Bundle hash check: the VMs check each bundle against the release manifest", Run: c.bundleHash},
 		{ID: "gcp.registry-mirrors", Title: "Registry mirrors (Artifact Registry remote repositories)", Run: c.registryMirrors},
 		{ID: "gcp.docker-cache", Title: "Docker layer cache (Artifact Registry standard repository)", Run: c.dockerCache},
-		{ID: "gcp.vms", Title: "Orphan runner VMs", Run: c.vms},
+		{ID: "gcp.vms", Title: "VMs without a job", Run: c.vms},
 		{ID: "gcp.sticky", Title: "Sticky disk images: quota, count per key, leftovers", Run: c.sticky},
 		{ID: "gcp.installs", Title: "Other JobVM installs in the project", Run: c.installs},
 		{ID: "gcp.janitor", Title: "Janitor schedule", Run: c.janitor},
@@ -132,13 +131,14 @@ func (c *Checker) Checks() []provider.Check {
 		{ID: "gcp.billing-export", Title: "Billing export to BigQuery (real cost)", Run: c.billingExport},
 		{ID: "gcp.cost-accuracy", Title: "Cost estimate against the billing export, per day", Run: c.costAccuracy},
 		{ID: "gcp.insights-coverage", Title: "Insights data coverage: jobs with a timeline, use, health, cost and step record, per day", Run: c.insightsCoverage},
+		{ID: "gcp.console-database", Title: "Console database: on or off, the use of the day against the limit, the age of the data (never fails)", Run: c.consoleDatabase},
 		{ID: "gcp.worker-pools", Title: "Worker pools: heartbeats, healthy workers and free slots", Run: c.workerPools},
 		{ID: "gcp.job-usage", Title: "Job usage this month and the soft job limit", Run: c.jobUsage},
 		{ID: "gcp.capacity-advice", Title: "Capacity advice cache: age and scores", Run: c.capacityAdvice},
 		{ID: "gcp.pool-advisor", Title: "Pool advisor: warm pool mode, size and hours from the job history", Run: c.poolAdvisor},
 		{ID: "gcp.license", Title: "License lease (never fails: a job is never refused)", Run: c.licenseCheck},
 		{ID: "gcp.vendor-telemetry", Title: "Vendor telemetry: on or off (information; never fails)", Run: c.vendorTelemetryCheck},
-		{ID: "gcp.provisioning", Title: "Launch brake and jobs with no runner after all retries (24 h)", Run: c.provisioning},
+		{ID: "gcp.provisioning", Title: "Jobs that got no VM (24 h)", Run: c.provisioning},
 		{ID: "gcp.webhook-intake", Title: "Webhooks arrive: queued webhooks against jobs that only the queued-job scan found (24 h)", Run: c.webhookIntake},
 		{ID: "gcp.event-origin", Title: "Event origin: log entries that look like events of the install and are not from the controller (24 h)", Run: c.eventOrigin},
 		{ID: "gcp.github-budget", Title: "GitHub budget guard: optional GitHub steps skipped for a low rate limit (24 h)", Run: c.githubBudget},
@@ -212,6 +212,9 @@ func (c *Checker) Checks() []provider.Check {
 	if c.F.TFOutputs != nil || c.F.TFErr != nil || c.F.TFLocked || c.F.TFRemote {
 		cs = append(cs, provider.Check{ID: "gcp.terraform", Title: "Terraform outputs match the live install", Run: c.terraform})
 	}
+	for i := range cs {
+		cs[i] = fillID(cs[i])
+	}
 	return cs
 }
 
@@ -229,12 +232,4 @@ func fail(fix, format string, a ...any) provider.Result {
 
 func skip(format string, a ...any) provider.Result {
 	return provider.Result{Status: provider.Skip, Reason: fmt.Sprintf(format, a...)}
-}
-
-// apiErr turns an API error into a result: SKIP on 403, FAIL otherwise.
-func apiErr(what string, err error) provider.Result {
-	if IsDenied(err) {
-		return skip("%s: no permission to read (%v)", what, err)
-	}
-	return fail(docsurl.Links("run gcloud auth application-default login; check the roles of the account (docs/ai/gcp.md); then run jobvm doctor again"), "%s: %v", what, err)
 }

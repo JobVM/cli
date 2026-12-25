@@ -30,7 +30,7 @@ func (c *Checker) controlCheck(ctx context.Context) provider.Result {
 	s := &control.Store{State: apiState{API: c.API, Bucket: bucket, Prefix: "state/"}, Env: envName(c.F.Env["JOBVM_ENV"]), TTL: -1}
 	st, err := s.Get(ctx, c.now())
 	if err != nil {
-		r := apiErr("operator mode state", err)
+		r := c.stateErr("operator mode state", err)
 		if r.Status == provider.Fail {
 			r.Status = provider.Warn
 		}
@@ -50,9 +50,9 @@ func (c *Checker) controlCheck(ctx context.Context) provider.Result {
 	var r provider.Result
 	switch st.Effective() {
 	case control.Draining:
-		r = warn(controlFix, "the install is draining: running jobs finish, new jobs stay queued")
+		r = warn(controlFix, "the install is draining: running jobs finish, new jobs wait")
 	case control.Paused:
-		r = warn(controlFix, "the install is paused: running jobs finish, new jobs stay queued, the warm pools are empty")
+		r = warn(controlFix, "the install is paused: running jobs finish, new jobs wait, the warm pools are empty")
 	default:
 		r = pass("the install is active: new jobs get runners")
 	}

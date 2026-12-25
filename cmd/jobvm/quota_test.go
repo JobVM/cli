@@ -85,8 +85,8 @@ func TestQuotaPlan(t *testing.T) {
 	out := b.String()
 	for _, s := range []string{
 		"default x64 job: n2d-standard-4",
-		"N2D-CPUS us-central1",
-		"N2D-CPUS us-central1: 16 -> 40 vCPU (update of request jobvm-n2d)",
+		"N2D vCPUs, us-central1",
+		"N2D vCPUs, us-central1: 16 -> 40 vCPU (update of request jobvm-n2d)",
 		"gcloud quotas preferences update jobvm-n2d --project=proj-p1 --service=compute.googleapis.com --quota-id=N2D-CPUS-per-project-region --preferred-value=40 --dimensions=region=us-central1",
 		"--quota-id=CPUS-PER-VM-FAMILY-per-project-region --preferred-value=40 --dimensions=region=us-central1,vm_family=C4A --preference-id=jobvm-cpus-per-vm-family-c4a-us-central1",
 		"--quota-id=HDB-TOTAL-GB-per-project-region --preferred-value=750",
@@ -147,7 +147,7 @@ func TestQuotaRequestConsent(t *testing.T) {
 		f.bodies[0]["contactEmail"] != "me@example.com" {
 		t.Errorf("request: %s %+v", f.patches[0], f.bodies[0])
 	}
-	if !strings.Contains(b.String(), "SENT N2D-CPUS us-central1 = 20") || !strings.Contains(b.String(), "next: jobvm quota status --project proj-p1") {
+	if !strings.Contains(b.String(), "SENT N2D vCPUs, us-central1 = 20") || !strings.Contains(b.String(), "next: jobvm quota status --project proj-p1") {
 		t.Errorf("output:\n%s", b.String())
 	}
 }
@@ -188,7 +188,7 @@ func TestQuotaRequestYesAndDryRun(t *testing.T) {
 			t.Errorf("dry run without validateOnly: %s", p)
 		}
 	}
-	if !strings.Contains(b.String(), "VALID N2D-CPUS us-central1 = 20") || strings.Contains(b.String(), "Type yes") {
+	if !strings.Contains(b.String(), "VALID N2D vCPUs, us-central1 = 20") || strings.Contains(b.String(), "Type yes") {
 		t.Errorf("dry run output:\n%s", b.String())
 	}
 	if code, err := run(context.Background(), []string{"quota", "request", "--project", "proj-p1", "--families", "n2d,c4a", "--dry-run", "--yes"}, &b); code != 2 || err == nil {
@@ -229,7 +229,7 @@ func TestQuotaStatus(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatal(code, err)
 	}
-	for _, s := range []string{"1 Compute Engine quota request(s)", "denied", "N2D-CPUS us-central1", "64", "16", "4h ago", "jobvm-n2d"} {
+	for _, s := range []string{"1 Compute Engine quota request(s)", "denied", "N2D vCPUs, us-central1", "64", "16", "4h ago", "jobvm-n2d"} {
 		if !strings.Contains(b.String(), s) {
 			t.Errorf("status lacks %q\n%s", s, b.String())
 		}

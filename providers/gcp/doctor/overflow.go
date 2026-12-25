@@ -61,125 +61,29 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 		return fail("check JOBVM_REGIONS (Terraform overflow_regions)", "%v", err)
 	}
 	usesTemplates := c.F.Get("JOBVM_INSTANCE_TEMPLATE_X64", "") != "" || c.F.Get("JOBVM_INSTANCE_TEMPLATE_ARM64", "") != ""
+	// The regions do not depend on each other: read them at the same time.
+	parts := make([]overflowRegion, len(names))
+	together(len(names), func(i int) {
+		def, ok := defs[names[i]]
+		if !ok {
+			parts[i].add(names[i], provider.Fail, "not in JOBVM_REGIONS: the controller refuses to start")
+			return
+		}
+		c.overflowRegion(ctx, &parts[i], names[i], def, usesTemplates)
+	})
 	r := provider.Result{Status: provider.Pass}
 	var bad, short []string
-	worse := func(region string, s provider.Status, line string) {
-		r.Status = core.Worse(r.Status, s)
-		r.Details = append(r.Details, string(s)+" "+region+": "+line)
-		switch s {
-		case provider.Fail:
-			if len(bad) == 0 || bad[len(bad)-1] != region {
-				bad = append(bad, region)
-			}
-		case provider.Warn:
-			if len(short) == 0 || short[len(short)-1] != region {
-				short = append(short, region)
-			}
+	for i, p := range parts {
+		r.Status = core.Worse(r.Status, p.r.Status)
+		r.Details = append(r.Details, p.r.Details...)
+		for _, l := range p.unread {
+			r.ReadErrors.Line(l)
 		}
-	}
-	unread := func(region, line string) {
-		worse(region, provider.Warn, line)
-		r.ReadErrors.Line(r.Details[len(r.Details)-1])
-	}
-	for _, name := range names {
-		def, ok := defs[name]
-		if !ok {
-			worse(name, provider.Fail, "not in JOBVM_REGIONS: the controller refuses to start")
-			continue
+		if p.bad {
+			bad = append(bad, names[i])
 		}
-		if name == c.F.Region {
-			worse(name, provider.Fail, "the home region is in the overflow list")
-			continue
-		}
-		// Subnet.
-		var s subnet
-		switch {
-		case def.Subnetwork == "":
-			worse(name, provider.Warn, "no subnet: the VMs use the default network")
-		default:
-			err := c.API.Get(ctx, computeAPI+shortLink(def.Subnetwork), &s)
-			switch {
-			case err != nil && IsNotFound(err):
-				worse(name, provider.Fail, "subnet "+shortLink(def.Subnetwork)+" not found")
-			case err != nil:
-				unread(name, "subnet: "+core.Trunc(err.Error(), 100))
-			case !strings.Contains(shortLink(s.SelfLink), "/regions/"+name+"/"):
-				worse(name, provider.Fail, "subnet "+s.Name+" is not in "+name)
-			default:
-				line := fmt.Sprintf("subnet %s %s", s.Name, s.IPCidrRange)
-				if !s.PrivateIPGoogleAccess {
-					worse(name, provider.Warn, line+", no Private Google Access")
-				} else {
-					r.Details = append(r.Details, "PASS "+name+": "+line+", Private Google Access on")
-				}
-			}
-		}
-		// Templates: one per arch, in the region.
-		for _, t := range []struct{ arch, path string }{{"x64", def.TemplateX64}, {"arm64", def.TemplateArm64}} {
-			if t.path == "" {
-				if usesTemplates {
-					worse(name, provider.Warn, "no "+t.arch+" instance template: the controller sends the full VM request")
-				}
-				continue
-			}
-			p := shortLink(t.path)
-			if !strings.Contains(p, "/regions/"+name+"/") {
-				worse(name, provider.Fail, t.arch+" template "+p+" is not in "+name+"; the controller does not use it")
-				continue
-			}
-			var tmpl struct {
-				Name string `json:"name"`
-			}
-			if err := c.API.Get(ctx, computeAPI+p, &tmpl); err != nil {
-				if IsNotFound(err) {
-					worse(name, provider.Fail, t.arch+" template "+p+" not found")
-				} else {
-					unread(name, t.arch+" template: "+core.Trunc(err.Error(), 100))
-				}
-				continue
-			}
-			r.Details = append(r.Details, "PASS "+name+": "+t.arch+" template "+tmpl.Name)
-		}
-		// Egress: Cloud NAT is regional. self_nat: gcp.egress and
-		// gcp.egress-nat check the routes and the NAT VMs of each region.
-		if c.egressMode() == "nat" && s.Name != "" {
-			switch n, err := c.regionNAT(ctx, name, s); {
-			case err != nil:
-				unread(name, "Cloud NAT not checked: "+core.Trunc(err.Error(), 100))
-			case n == nil:
-				worse(name, provider.Fail, "no Cloud NAT covers "+s.Name+": the VMs cannot reach GitHub")
-			default:
-				ports := n.MinPortsPerVM
-				if ports == 0 {
-					ports = 64
-				}
-				if p := n.timeWaitProblem(ports); p != "" {
-					worse(name, provider.Warn, p+"; run terraform apply (the module sets tcp_time_wait_timeout_sec = 30)")
-				}
-			}
-		}
-		// Quota: the same need as the home region (the worst case: the
-		// whole peak moves to this region).
-		rep, err := QuotaReportOf(ctx, c.API, c.F.ForRegion(name), c.now, false)
-		if err != nil {
-			unread(name, "quotas: "+core.Trunc(err.Error(), 100))
-			continue
-		}
-		for _, l := range rep.Lines {
-			switch l.Status {
-			case provider.Fail, provider.Warn:
-				worse(name, l.Status, l.Text())
-			case provider.Skip:
-				// A limit that the Cloud Quotas API did not give.
-				line := "SKIP " + name + ": " + l.Text()
-				if rep.InfoErr != nil {
-					r.ReadErrors.Line(line)
-				}
-				r.Details = append(r.Details, line)
-			}
-		}
-		if rep.Status == provider.Pass {
-			r.Details = append(r.Details, "PASS "+name+": quotas fit the planned peak")
+		if p.short {
+			short = append(short, names[i])
 		}
 	}
 	switch r.Status {
@@ -189,10 +93,128 @@ func (c *Checker) overflowRegions(ctx context.Context) provider.Result {
 		r.Reason = "overflow region not ready: " + strings.Join(bad, ", ")
 		r.Fix = docsurl.Links("set overflow_regions in Terraform and apply (it makes the subnet, the NAT and the templates); see docs/multi-region.md")
 	default:
-		r.Reason = "overflow region with warnings: " + strings.Join(short, ", ")
-		r.Fix = docsurl.Links("jobvm quota plan shows the quota of each overflow region; see docs/multi-region.md")
+		r.Reason = "An overflow region is not fully ready: " + strings.Join(short, ", ")
+		r.Fix = docsurl.Links("See the quota of each region: jobvm quota plan. Then ask Google for more (docs/multi-region.md)")
 	}
 	return r
+}
+
+// overflowRegion is the result of one overflow region.
+type overflowRegion struct {
+	r          provider.Result
+	unread     []string // the detail lines of a read that failed
+	bad, short bool
+}
+
+func (p *overflowRegion) add(region string, s provider.Status, line string) {
+	p.r.Status = core.Worse(p.r.Status, s)
+	p.r.Details = append(p.r.Details, string(s)+" "+region+": "+line)
+	p.bad = p.bad || s == provider.Fail
+	p.short = p.short || s == provider.Warn
+}
+
+// overflowRegion checks the parts of one overflow region.
+func (c *Checker) overflowRegion(ctx context.Context, p *overflowRegion, name string, def provider.Region, usesTemplates bool) {
+	p.r.Status = provider.Pass
+	worse := p.add
+	unread := func(region, line string) {
+		worse(region, provider.Warn, line)
+		p.unread = append(p.unread, p.r.Details[len(p.r.Details)-1])
+	}
+	if name == c.F.Region {
+		worse(name, provider.Fail, "the home region is in the overflow list")
+		return
+	}
+	// Subnet.
+	var s subnet
+	switch {
+	case def.Subnetwork == "":
+		worse(name, provider.Warn, "no subnet: the VMs use the default network")
+	default:
+		err := c.API.Get(ctx, computeAPI+shortLink(def.Subnetwork), &s)
+		switch {
+		case err != nil && IsNotFound(err):
+			worse(name, provider.Fail, "subnet "+shortLink(def.Subnetwork)+" not found")
+		case err != nil:
+			unread(name, "subnet: "+core.Trunc(err.Error(), 100))
+		case !strings.Contains(shortLink(s.SelfLink), "/regions/"+name+"/"):
+			worse(name, provider.Fail, "subnet "+s.Name+" is not in "+name)
+		default:
+			line := fmt.Sprintf("subnet %s %s", s.Name, s.IPCidrRange)
+			if !s.PrivateIPGoogleAccess {
+				worse(name, provider.Warn, line+", no Private Google Access")
+			} else {
+				p.r.Details = append(p.r.Details, "PASS "+name+": "+line+", Private Google Access on")
+			}
+		}
+	}
+	// Templates: one per arch, in the region.
+	for _, t := range []struct{ arch, path string }{{"x64", def.TemplateX64}, {"arm64", def.TemplateArm64}} {
+		if t.path == "" {
+			if usesTemplates {
+				worse(name, provider.Warn, "no "+t.arch+" instance template: the controller sends the full VM request")
+			}
+			continue
+		}
+		path := shortLink(t.path)
+		if !strings.Contains(path, "/regions/"+name+"/") {
+			worse(name, provider.Fail, t.arch+" template "+path+" is not in "+name+"; the controller does not use it")
+			continue
+		}
+		var tmpl struct {
+			Name string `json:"name"`
+		}
+		if err := c.API.Get(ctx, computeAPI+path, &tmpl); err != nil {
+			if IsNotFound(err) {
+				worse(name, provider.Fail, t.arch+" template "+path+" not found")
+			} else {
+				unread(name, t.arch+" template: "+core.Trunc(err.Error(), 100))
+			}
+			continue
+		}
+		p.r.Details = append(p.r.Details, "PASS "+name+": "+t.arch+" template "+tmpl.Name)
+	}
+	// Egress: Cloud NAT is regional. self_nat: gcp.egress and
+	// gcp.egress-nat check the routes and the NAT VMs of each region.
+	if c.egressMode() == "nat" && s.Name != "" {
+		switch n, err := c.regionNAT(ctx, name, s); {
+		case err != nil:
+			unread(name, "Cloud NAT not checked: "+core.Trunc(err.Error(), 100))
+		case n == nil:
+			worse(name, provider.Fail, "no Cloud NAT covers "+s.Name+": the VMs cannot reach GitHub")
+		default:
+			ports := n.MinPortsPerVM
+			if ports == 0 {
+				ports = 64
+			}
+			if p := n.timeWaitProblem(ports); p != "" {
+				worse(name, provider.Warn, p+"; run terraform apply (the module sets tcp_time_wait_timeout_sec = 30)")
+			}
+		}
+	}
+	// Quota: the same need as the home region (the worst case: the
+	// whole peak moves to this region).
+	rep, err := c.quotaReport(ctx, name)
+	if err != nil {
+		unread(name, "quotas: "+core.Trunc(err.Error(), 100))
+		return
+	}
+	for _, l := range rep.Lines {
+		switch l.Status {
+		case provider.Fail, provider.Warn:
+			worse(name, l.Status, l.Text())
+		case provider.Skip:
+			// A limit that the Cloud Quotas API did not give.
+			line := "SKIP " + name + ": " + l.Text()
+			if rep.InfoErr != nil {
+				p.unread = append(p.unread, line)
+			}
+			p.r.Details = append(p.r.Details, line)
+		}
+	}
+	if rep.Status == provider.Pass {
+		p.r.Details = append(p.r.Details, "PASS "+name+": quotas fit the planned peak")
+	}
 }
 
 // regionNAT returns the Cloud NAT gateway in the region that covers the

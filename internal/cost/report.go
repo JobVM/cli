@@ -6,6 +6,7 @@ package cost
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"slices"
 	"strings"
@@ -44,6 +45,8 @@ type Report struct {
 	Rows     []Row     `json:"rows"`
 	Billing  bool      `json:"billing"`            // billing rows were read
 	Currency string    `json:"currency,omitempty"` // of the billing rows
+	// BillingNote tells which job a row names. Only with Billing.
+	BillingNote string `json:"billing_note,omitempty"`
 	// NoEquivalent counts the jobs without a GitHub-hosted equivalent
 	// (for example more than 96 vCPUs); their GitHub price is 0.
 	NoEquivalent int `json:"no_github_equivalent"`
@@ -67,6 +70,9 @@ var (
 	NotInEstimate = []string{"external IPs", "network data and NAT", "sticky disks and images", "GPUs attached to N1",
 		"the shared part of the install (controller, logs, metrics, traces, storage)", "the JobVM license"}
 )
+
+// billingNote: the labels of a VM do not change when another job runs on it.
+const billingNote = "the bill names the job that the VM was made for, so this table does too; the other cost views name the job that ran on the VM"
 
 // Key returns the group key of a record.
 func Key(by string, r provider.CostRecord) string {
@@ -132,6 +138,9 @@ func Build(recs []provider.CostRecord, billing []provider.BillingRow, by, repo s
 		return rows[k]
 	}
 	for _, r := range recs {
+		if billing != nil {
+			r = r.ByMadeFor()
+		}
 		if repo != "" && NormRepo(r.Repo) != NormRepo(repo) {
 			continue
 		}
@@ -158,6 +167,7 @@ func Build(recs []provider.CostRecord, billing []provider.BillingRow, by, repo s
 		}
 	}
 	if billing != nil {
+		rep.BillingNote = billingNote
 		var total float64
 		for _, b := range billing {
 			if repo != "" && NormRepo(b.Repo) != NormRepo(repo) {
@@ -213,6 +223,7 @@ func (r Report) WriteText(w io.Writer) error {
 		fmt.Fprintf(w, ", repo %s", r.Repo)
 	}
 	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The period ends now. \"jobvm cost report\" counts full UTC days without today, so its total is different.")
 	if r.Note != "" {
 		fmt.Fprintln(w, "note: "+r.Note)
 	}
@@ -220,7 +231,7 @@ func (r Report) WriteText(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "No job data of %s in this time. Check the name (OWNER/REPO), or use a longer --since.\n", r.Repo)
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	tw := texttable.New(w, tabwriter.AlignRight)
 	head := "group\tjobs\tVM hours\testimate USD\tGitHub-hosted USD\tsaving USD\t"
 	if r.Billing {
 		head += "billing " + orUSD(r.Currency) + "\t"
@@ -256,6 +267,9 @@ func (r Report) WriteText(w io.Writer) error {
 	}
 	if r.Billing {
 		fmt.Fprintln(w, "billing column: only resources with the labels of a runner; the shared part of the install is not in it")
+	}
+	if r.BillingNote != "" {
+		fmt.Fprintln(w, r.BillingNote)
 	}
 	if r.NoEquivalent > 0 {
 		fmt.Fprintf(w, "%d job(s) have no GitHub-hosted equivalent; their GitHub-hosted price is 0\n", r.NoEquivalent)

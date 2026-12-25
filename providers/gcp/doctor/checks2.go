@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jobvm/cli/internal/docsurl"
 	"net/url"
 	"slices"
 	"sort"
@@ -252,6 +253,7 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 		if c.selfDenied(err) {
 			r.Status, project = provider.Fail, strings.TrimPrefix(imageProject(x.ref, c.F.Project), "projects/")
 			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %s: the controller has no permission to read the image (%v)", x.arch, lastPart(x.ref), err)))
+			r.Items = append(r.Items, provider.Item{Name: x.arch, ID: lastPart(x.ref), Problem: "The controller has no permission to read the image.", Severity: provider.High})
 			continue
 		}
 		if IsDenied(err) {
@@ -263,8 +265,11 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 		if err != nil {
 			r.Status = provider.Fail
 			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %s: %v", x.arch, lastPart(x.ref), err)))
+			r.Items = append(r.Items, core.FactItem(provider.High, r.Details[len(r.Details)-1]))
 			continue
 		}
+		was := r.Status
+		r.Status = provider.Pass // of this image
 		age := c.now().Sub(im.CreationTimestamp)
 		line := fmt.Sprintf("%s: %s, %s, %s old", x.arch, im.Name, strings.ToLower(im.Architecture), core.Short(age))
 		switch {
@@ -285,18 +290,22 @@ func (c *Checker) images(ctx context.Context) provider.Result {
 			line += ", no arch field"
 		}
 		r.Details = append(r.Details, line)
+		if r.Status != provider.Pass {
+			r.Items = append(r.Items, core.FactItem(core.SeverityOf(r.Status), line))
+		}
+		r.Status = core.Worse(was, r.Status)
 	}
 	switch r.Status {
 	case provider.Fail:
 		r.Reason = "an image is missing, not ready or has the wrong arch"
-		r.Fix = "build the image (images/) or fix image_x64 / image_arm64"
+		r.Fix = "correct image_x64 or image_arm64 in main.tf and run terraform apply, or build the image again (images/README.md)"
 		if project != "" {
 			r.Reason = "the controller cannot read an image: each launch with it fails"
 			r.Fix = "grant roles/compute.imageUser on project " + project + " to " + c.F.ControllerSA()
 		}
 	case provider.Warn:
 		r.Reason = "an image is old or not fully described"
-		r.Fix = "rebuild the images with Packer (security updates, runner version)"
+		r.Fix = docsurl.Links("rebuild the images with Packer (images/README.md): they get the security updates and the present runner version. With the public images, upgrade JobVM (docs/upgrade.md)")
 	case provider.Skip:
 		r.Reason = "image settings unknown"
 		if unread > 0 {
@@ -358,9 +367,9 @@ func QuotaReportOf(ctx context.Context, api API, f *Facts, now func() time.Time,
 }
 
 func (c *Checker) quota(ctx context.Context) provider.Result {
-	rep, err := QuotaReportOf(ctx, c.API, c.F, c.now, c.F.Service != nil)
+	rep, err := c.quotaReport(ctx, c.F.Region)
 	if err != nil {
-		return apiErr("quotas", err)
+		return c.apiErr("quotas", err)
 	}
 	return QuotaResult(rep, c.F.Project, c.F.Region, c.now())
 }
@@ -437,15 +446,16 @@ func QuotaResult(rep *QuotaReport, project, region string, now time.Time) provid
 	case provider.Warn:
 		switch {
 		case len(short) > 0:
-			r.Reason = fmt.Sprintf("below the peak of %d concurrent jobs or full now: %s", peak, strings.Join(short, ", "))
+			r.Reason = fmt.Sprintf("These quotas are full or too small for %d jobs at the same time: %s", peak, strings.Join(short, ", "))
 		case exceeded > 0:
-			r.Reason = fmt.Sprintf("the controller hit QUOTA_EXCEEDED %d times in %s", exceeded, core.Short(rep.Since))
+			r.Reason = fmt.Sprintf("Google refused %d VM starts in %s because a quota was full", exceeded, core.Short(rep.Since))
 		default:
 			r.Reason = fmt.Sprintf("jobs with region= waited for quota in %s in %s", strings.Join(sortedKeys(pinned), ", "), core.Short(rep.Since))
 		}
 	default:
-		r.Reason = fmt.Sprintf("the quotas fit %d concurrent jobs", peak)
+		r.Reason = fmt.Sprintf("The quotas are large enough for %d jobs at the same time", peak)
 	}
+	r.Items = planItems(rep, reqs, project)
 	if rep.HasGPULimit && rep.GPUsAllRegions == 0 {
 		q := QuotaRequest{Key: QuotaKey{ID: "GPUS-ALL-REGIONS-per-project"}, Unit: unitGPU, Value: 4, PrefID: newPrefID(QuotaKey{ID: "GPUS-ALL-REGIONS-per-project"}),
 			Justification: "JobVM self-hosted CI runners: GPU jobs (one VM per job)."}
@@ -509,7 +519,7 @@ func quotaFix(rep *QuotaReport, failed, exceeded bool) string {
 	}
 	switch {
 	case len(denied) > 0:
-		do = append(do, "ask again for the denied quota (request "+strings.Join(denied, ", ")+")")
+		do = append(do, "ask Google again for the quota that it refused (request "+strings.Join(denied, ", ")+")")
 	case exceeded:
 		do = append(do, "ask for more of the quota in the QUOTA_EXCEEDED lines")
 	}
@@ -517,7 +527,7 @@ func quotaFix(rep *QuotaReport, failed, exceeded bool) string {
 	if failed {
 		return fix
 	}
-	return "no action if the jobs start in time: JobVM tries other machines first. Else " + fix
+	return "If your jobs start in time, do nothing: JobVM tries other machines first. If not, " + fix
 }
 
 func grantedText(p QuotaPref) string {
@@ -559,7 +569,7 @@ func (c *Checker) cache(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "bucket %s not found", b)
 		}
-		return apiErr("get bucket", err)
+		return c.apiErr("get cache bucket", err)
 	}
 	ageDays, accessDays, uploads := 0, 0, false
 	for _, rl := range bucket.Lifecycle.Rule {
@@ -668,6 +678,11 @@ type Runner struct {
 	// Install is the install ID (label jobvm-install). A VM without the
 	// label belongs to the default install "jobvm" (provider.InstallOf).
 	Install string
+	// Fleet, Preset, Pool and Job are VM labels; "" when the VM has none.
+	// A warm pool VM keeps Pool after a job took it (Kind "runner").
+	// Taken is the time of the take.
+	Fleet, Preset, Pool, Job string
+	Taken                    time.Time
 }
 
 // runnerFields are the fields of a VM list that ListRunners reads. Without
@@ -695,7 +710,11 @@ func ListRunners(ctx context.Context, api API, project, region string) ([]Runner
 		r := Runner{Name: in.Name, Zone: zone, Status: in.Status, MachineType: lastPart(in.MachineType),
 			Owner: in.Labels["jobvm-owner"], Repo: in.Labels["jobvm-repo"], Workflow: in.Labels["jobvm-workflow"],
 			Kind: kind, Spot: in.Scheduling.ProvisioningModel == "SPOT", Created: in.CreationTimestamp,
-			Install: provider.InstallOf(in.Labels)}
+			Install: provider.InstallOf(in.Labels),
+			Fleet:   in.Labels["jobvm-fleet"], Preset: in.Labels["jobvm-preset"], Pool: in.Labels["jobvm-pool"], Job: in.Labels[provider.LabelJob]}
+		if n, err := strconv.ParseInt(in.Labels["jobvm-taken"], 10, 64); err == nil && n > 0 {
+			r.Taken = time.Unix(n, 0)
+		}
 		if len(in.NetworkInterfaces) > 0 {
 			r.Subnet = in.NetworkInterfaces[0].Subnetwork
 		}
@@ -707,7 +726,7 @@ func ListRunners(ctx context.Context, api API, project, region string) ([]Runner
 func (c *Checker) vms(ctx context.Context) provider.Result {
 	all, err := ListRunners(ctx, c.API, c.F.Project, c.F.Region)
 	if err != nil {
-		return apiErr("list instances", err)
+		return c.apiErr("list instances", err)
 	}
 	maxRun := time.Duration(c.F.IntParam("max-hours", 6)) * time.Hour
 	sub := c.subnetPath()
@@ -749,7 +768,7 @@ func (c *Checker) vms(ctx context.Context) provider.Result {
 	case old > 0:
 		r.Status = provider.Fail
 		r.Reason = fmt.Sprintf("%d VMs are older than max-hours; maxRunDuration did not delete them", old)
-		r.Fix = "delete them; check the janitor and the scheduling of new VMs"
+		r.Fix = "delete each VM that the details name (gcloud compute instances delete VM --zone ZONE --project " + c.F.Project + "), then check gcp.janitor: it deletes old VMs"
 	case off > 0:
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d powered-off VMs stay (they cost disk)", off)
@@ -779,7 +798,7 @@ func (c *Checker) janitor(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "scheduler job %s not found; nothing deletes stale VMs", name)
 		}
-		return apiErr("get scheduler job", err)
+		return c.apiErr("get scheduler job", err)
 	}
 	if job.State != "ENABLED" {
 		return fail("gcloud scheduler jobs resume "+name+" --location "+c.F.Region, "%s is %s", name, job.State)
@@ -916,6 +935,12 @@ func ReadLogs(ctx context.Context, api API, project, filter string, max int) ([]
 // more line for each page, also the cost total. So a page after the first
 // one asks for one entry more.
 func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, pageSize int, fn func([]LogEntry) error) error {
+	return readLogsOrder(ctx, api, project, filter, "timestamp desc", limit, pageSize, fn)
+}
+
+// readLogsOrder is ReadLogsEach with an order: "timestamp desc" or
+// "timestamp asc".
+func readLogsOrder(ctx context.Context, api API, project, filter, order string, limit, pageSize int, fn func([]LogEntry) error) error {
 	ctx = core.WithQuotaWait(ctx, nil) // the limit of the caller, or one for this read
 	ctx, lines := progress.Reading(ctx, "reads log lines")
 	pageSize = min(max(pageSize, 1), 1000)
@@ -930,7 +955,9 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 			Entries []LogEntry `json:"entries"`
 			Next    string     `json:"nextPageToken"`
 		}
-		if err := postLogs(ctx, api, listBody(project, filter, tok, size), &out); err != nil {
+		body := listBody(project, filter, tok, size)
+		body["orderBy"] = order
+		if err := postLogs(ctx, api, body, &out); err != nil {
 			return err
 		}
 		page := make(map[logKey]bool, len(out.Entries))
@@ -1004,9 +1031,19 @@ func errorsFilter(service string, since time.Time) string {
 func (c *Checker) errors(ctx context.Context) provider.Result {
 	now := c.now()
 	filter := errorsFilter(c.F.ServiceName(), now.Add(-24*time.Hour))
-	es, err := ReadLogs(ctx, c.API, c.F.Project, filter, 3000)
+	const most = 3000
+	es, err := ReadLogs(ctx, c.API, c.F.Project, filter, most)
+	least := "" // a limit cut the count of the warnings
+	if err == nil && len(es) >= most {
+		// Many warnings must not hide an older error: read the errors alone.
+		least = "at least "
+		es = slices.DeleteFunc(es, func(e LogEntry) bool { return e.Severity != "WARNING" })
+		var errs []LogEntry
+		errs, err = ReadLogs(ctx, c.API, c.F.Project, strings.Replace(filter, "severity>=WARNING", "severity>=ERROR", 1), most)
+		es = append(errs, es...)
+	}
 	if err != nil {
-		return apiErr("read logs", err)
+		return c.apiErr("read logs", err)
 	}
 	type agg struct {
 		n, hour int
@@ -1042,7 +1079,7 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool { return by[keys[i]].n > by[keys[j]].n })
-	r := pass("no errors in 24h (%d warnings)", warnDay)
+	r := pass("no errors in 24h (%s%d warnings)", least, warnDay)
 	for i, k := range keys {
 		if i == 6 {
 			r.Details = append(r.Details, fmt.Sprintf("... %d more kinds", len(keys)-6))
@@ -1053,11 +1090,11 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 	switch {
 	case errHour >= 5:
 		r.Status = provider.Fail
-		r.Reason = fmt.Sprintf("%d errors in 1h, %d in 24h, %d warnings", errHour, errDay, warnDay)
+		r.Reason = fmt.Sprintf("%d errors in 1h, %d in 24h, %s%d warnings", errHour, errDay, least, warnDay)
 		r.Fix = "read the messages below, and the Cloud Run service " + c.F.ServiceName() + " in Cloud Logging. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
 	case errDay > 0:
 		r.Status = provider.Warn
-		r.Reason = fmt.Sprintf("%d errors in 24h (%d in 1h), %d warnings", errDay, errHour, warnDay)
+		r.Reason = fmt.Sprintf("%d errors in 24h (%d in 1h), %s%d warnings", errDay, errHour, least, warnDay)
 		r.Fix = "read the messages below. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
 	}
 	return r

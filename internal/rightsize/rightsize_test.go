@@ -4,6 +4,7 @@
 package rightsize
 
 import (
+	"github.com/jobvm/cli/internal/compact"
 	"math"
 	"slices"
 	"testing"
@@ -221,11 +222,11 @@ func TestSmallerFit(t *testing.T) {
 				js = append(js, Job{MachineType: "n2d-standard-8", Zone: "us-central1-a", VCPUs: vcpus, MemTotalMB: int64(vcpus) * 4096,
 					CPUP95PM: int64(10 * (cpu + d.cpu)), MemMaxMB: int64(float64(vcpus) * 40.96 * (mem + d.mem)), JobMS: 1000})
 			}
-			s := suggest(js, 1, func(string, string) (float64, float64) { return 0, 0 })
+			s := suggest(compact.Of(js...), memUse{max: float64(js[0].MemMaxMB)}, 1, func(string, string) (float64, float64) { return 0, 0 })
 			if s.CPUP95Pct <= cpu != (d.cpu < 0) || s.MemP95Pct <= mem != (d.mem < 0) {
 				t.Errorf("%d: use %v %v, limits %v %v", vcpus, s.CPUP95Pct, s.MemP95Pct, cpu, mem)
 			}
-			if fits(s.CoresP95, s.MemP95GB*1024, float64(vcpus)*4096, vcpus) > 0 != d.want {
+			if fits(s.CoresP95, func(mb float64) bool { return s.MemP95GB*1024 <= TargetMem*mb }, float64(vcpus)*4096, vcpus) > 0 != d.want {
 				t.Errorf("%d vCPUs, %+v: fits is not %v", vcpus, d, d.want)
 			}
 		}

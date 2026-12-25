@@ -12,6 +12,7 @@ package cost
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"math"
 	"slices"
@@ -146,6 +147,7 @@ func BuildReal(recs []provider.CostRecord, real []provider.RealCost, by, repo st
 	jobs := map[string]*jobSum{}
 	var noJob []*jobSum // billing rows without the job label: one entry each
 	for _, r := range recs {
+		r = r.ByMadeFor() // the job label of the bill
 		if r.Time.Before(since) || r.Job == "" {
 			continue
 		}
@@ -306,7 +308,7 @@ func (r RealReport) WriteText(w io.Writer) error {
 	for _, n := range r.Notes {
 		fmt.Fprintln(w, "note: "+n)
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	tw := texttable.New(w, tabwriter.AlignRight)
 	fmt.Fprintln(tw, "group\tjobs\testimate USD\treal USD\terror\tpending\tno billing\tbilling only USD\t")
 	line := func(x RealRow) {
 		fmt.Fprintf(tw, "%s\t%d\t%.4f\t%.4f\t%s\t%d\t%d\t%.4f\t\n", x.Key, x.Jobs, x.EstimateUSD, x.RealUSD, PctText(x.Error), x.Pending, x.NoBilling, x.BillingOnly)

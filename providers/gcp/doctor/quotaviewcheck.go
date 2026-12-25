@@ -63,7 +63,7 @@ func (c *Checker) quotaView(ctx context.Context) (out provider.Result) {
 	}
 	p, err := c.projectPolicy(ctx)
 	if err != nil {
-		r := apiErr("project IAM policy", err)
+		r := c.apiErr("project IAM policy", err)
 		r.Details = append(details, r.Details...)
 		return r
 	}

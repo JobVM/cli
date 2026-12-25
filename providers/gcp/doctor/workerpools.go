@@ -103,7 +103,7 @@ func (c *Checker) workerPools(ctx context.Context) provider.Result {
 	now := c.now()
 	st, err := workerpoolwire.ReadStatus(ctx, apiState{API: c.API, Bucket: bucket, Prefix: "state/"}, envName(c.F.Env["JOBVM_ENV"]), cfg, now)
 	if err != nil {
-		return apiErr("worker pool state", err)
+		return c.stateErr("worker pool state", err)
 	}
 	var down []string
 	var details []string

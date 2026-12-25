@@ -20,6 +20,46 @@ import (
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
 
+func printLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time) error {
+	return printLogsWhy(ctx, api, c, arg, all, since, out, now, nil)
+}
+
+func printLogsWhy(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time, readJob jobReader) error {
+	_, err := jobLogs(ctx, api, c, arg, all, since, out, now, readJob)
+	return err
+}
+
+// The reason and the next step come before the log lines, and again after a
+// long log. An unknown job is not found.
+func TestLogsReasonFirst(t *testing.T) {
+	f := newFakeAPI()
+	f.get["https://compute.googleapis.com/compute/v1/projects/test-proj/aggregated/instances"] = map[string]any{"items": map[string]any{}}
+	f.get["https://run.googleapis.com/v2/projects/test-proj/locations/us-central1/services/first-a-controller"] = map[string]any{"name": "first-a-controller"}
+	c := common{project: "test-proj", region: "us-central1", name: "first-a"}
+	logs := func() (string, bool) {
+		var out bytes.Buffer
+		found, err := jobLogs(t.Context(), f, c, "99", false, time.Hour, &out, time.Now(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.String(), found
+	}
+	if s, found := logs(); found {
+		t.Errorf("an unknown job is found:\n%s", s)
+	}
+	f.logs["jsonPayload.job=99"] = []map[string]any{jobEvent("launch.skip", "cap_wait", "99", "", map[string]any{"cap": "max_vms"})}
+	s, found := logs()
+	if why, lines := strings.Index(s, "next step: "), strings.Index(s, "controller lines: 1"); !found || why < 0 || lines < why || strings.Count(s, "next step: ") != 1 {
+		t.Errorf("found %v, want the reason one time, before the lines:\n%s", found, s)
+	}
+	for range repeatWhyAfter {
+		f.logs["jsonPayload.job=99"] = append(f.logs["jsonPayload.job=99"], logLine("2026-12-22T09:50:00Z", "2026-12-22T09:50:00Z", map[string]any{"message": "vm: wait", "job": 99}))
+	}
+	if s, _ = logs(); strings.Count(s, "next step: ") != 2 || strings.Index(s, "next step: ") > strings.Index(s, "controller lines: ") {
+		t.Errorf("a long log:\n%s", s)
+	}
+}
+
 // jobvm logs takes the address of the job page, shows the reason of a
 // refusal, and tells what to do when it finds no line.
 func TestLogsForOneJob(t *testing.T) {

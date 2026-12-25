@@ -86,8 +86,8 @@ func TestToolsSchemas(t *testing.T) {
 		required []string
 		props    []string
 	}{
-		{"list_findings", true, nil, []string{"status", "rule", "repo", "include_inactive", "limit"}},
-		{"get_finding", true, []string{"id"}, []string{"id"}},
+		{"list_findings", true, nil, []string{"status", "rule", "repo", "include_inactive", "limit", "ignore_markers"}},
+		{"get_finding", true, []string{"id"}, []string{"id", "ignore_markers"}},
 		{"query_jobs", true, []string{"repo"}, []string{"repo", "workflow", "job", "since_days", "limit"}},
 		{"get_workflow_file", true, []string{"repo", "path"}, []string{"repo", "path", "ref"}},
 		{"propose_change", false, []string{"finding_id", "explanation", "confidence", "patch"}, []string{"finding_id", "explanation", "confidence", "patch", "expected", "risks"}},

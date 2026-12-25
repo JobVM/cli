@@ -13,12 +13,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jobvm/cli/internal/optimizewire"
 	"github.com/jobvm/cli/internal/progress"
+	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -32,6 +34,9 @@ type consoleAPI struct {
 	Base  string // the controller URL, without /console
 	Token string
 	HTTP  *http.Client
+	// Exclude are the repositories that the controller leaves out of the
+	// answers (jobvm mcp --exclude).
+	Exclude []string
 }
 
 // optimizeTarget finds the console API of an install. --console-url or
@@ -45,7 +50,7 @@ var optimizeTarget = func(ctx context.Context, c common, consoleURL string) (*co
 	tok := firstEnv("JOBVM_CONSOLE_TOKEN")
 	if base == "" || tok == "" {
 		if c.provider != "gcp" {
-			return nil, errors.New("set --console-url (or JOBVM_CONSOLE_URL) and JOBVM_CONSOLE_TOKEN: the optimizer runs in the controller console")
+			return nil, errors.New("set --console-url (or JOBVM_CONSOLE_URL) and JOBVM_CONSOLE_TOKEN: the controller console has the data")
 		}
 		api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
 		if err != nil {
@@ -53,7 +58,10 @@ var optimizeTarget = func(ctx context.Context, c common, consoleURL string) (*co
 		}
 		u, t, err := gcpdoctor.ConsoleAccess(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
 		if err != nil {
-			return nil, fmt.Errorf("the optimizer runs in the controller console: %w", err)
+			if errors.Is(err, gcpdoctor.ErrConsoleOff) {
+				return nil, errConsoleOff{err}
+			}
+			return nil, fmt.Errorf("the controller console has the data: %w", err)
 		}
 		if base == "" {
 			base = u
@@ -66,6 +74,55 @@ var optimizeTarget = func(ctx context.Context, c common, consoleURL string) (*co
 		return nil, err
 	}
 	return &consoleAPI{Base: base, Token: tok, HTTP: &http.Client{Timeout: 2 * time.Minute}}, nil
+}
+
+// errConsoleOff is the error of a command that needs the console, when the
+// controller does not serve it.
+type errConsoleOff struct{ err error }
+
+func (e errConsoleOff) Unwrap() error { return e.err }
+
+func (errConsoleOff) Error() string {
+	return `this command needs the JobVM console, and the console of this install is off.
+To turn it on:
+  1. Set enable_console = true in main.tf.
+  2. Run terraform apply (or tofu apply).
+These commands work without the console: jobvm status, jobvm doctor,
+jobvm logs JOB, jobvm cost, jobvm spend status, jobvm events, jobvm timeline.`
+}
+
+// notServed is the error for a plain 404: the controller does not have the
+// address. It asks the controller for its version, so the error names the
+// one cause and its fix.
+func (c *consoleAPI) notServed(ctx context.Context, what string) error {
+	v := gcpdoctor.ControllerVersion(ctx, c.HTTP, c.Base)
+	have, err := jobvmversion.Parse(v)
+	if want, werr := jobvmversion.Parse(version); err == nil && werr == nil && jobvmversion.Compare(have, want) < 0 {
+		return fmt.Errorf("the controller has JobVM %s, and this command needs a newer version (the CLI has %s). To see the upgrade steps, run: jobvm upgrade --to %s", v, version, version)
+	}
+	if err != nil {
+		v = "not known"
+	}
+	return fmt.Errorf("%s: HTTP 404 from %s: the console is off, or the controller (version: %s) is older than this CLI (version: %s). Make sure that main.tf has enable_console = true. Then compare the versions: jobvm version --project PROJECT", what, c.Base, v, version)
+}
+
+// reUnknownParam finds the parameter that a controller refused because it does
+// not know the name: of the console API, and of the optimizer API.
+var reUnknownParam = regexp.MustCompile(`no parameter "([a-z_]+)"|unknown field "(ignore_markers|no_marker)"`)
+
+// tooOld explains the error of a controller that does not know an option of
+// this CLI. Another error stays.
+func (c *consoleAPI) tooOld(ctx context.Context, e *optimizewire.ToolError) error {
+	m := reUnknownParam.FindStringSubmatch(e.Message)
+	if m == nil {
+		return e
+	}
+	flag := "--" + strings.ReplaceAll(m[1]+m[2], "_", "-")
+	v := gcpdoctor.ControllerVersion(ctx, c.HTTP, c.Base)
+	if v == "" {
+		v = "not known"
+	}
+	return &optimizewire.ToolError{Code: e.Code, Message: fmt.Sprintf("the controller (version: %s) does not know the option %s of this CLI (version: %s). Leave it out, or upgrade the controller: jobvm upgrade", v, flag, version)}
 }
 
 func firstNonEmpty(v ...string) string {
@@ -105,16 +162,21 @@ func (c *consoleAPI) post(ctx context.Context, tool string, body []byte) (json.R
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	return c.do(req, "optimizer API")
+}
+
+// do sends a request of the API what with the token, and reads the answer.
+func (c *consoleAPI) do(req *http.Request, what string) (json.RawMessage, error) {
 	req.Header.Set("Authorization", "Bearer "+c.Token)
-	progress.Say(ctx, "asks the controller")
+	progress.Say(req.Context(), "asks the controller")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("optimizer API: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return nil, fmt.Errorf("optimizer API: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if resp.StatusCode == http.StatusOK {
 		return bytes.TrimSpace(b), nil
@@ -125,14 +187,19 @@ func (c *consoleAPI) post(ctx context.Context, tool string, body []byte) (json.R
 	if json.Unmarshal(b, &e) != nil || e.Error == nil || e.Error.Code == "" {
 		if resp.StatusCode == http.StatusNotFound {
 			// The console answers a plain 404 when it has no token.
-			return nil, fmt.Errorf("optimizer API: HTTP 404 from %s: is the console on (Terraform enable_console = true)?", c.Base)
+			return nil, c.notServed(req.Context(), what)
 		}
-		return nil, fmt.Errorf("optimizer API: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s: HTTP %d", what, resp.StatusCode)
 	}
 	switch e.Error.Code {
+	case "invalid_argument":
+		return nil, c.tooOld(req.Context(), e.Error)
 	case "unauthorized":
-		return nil, fmt.Errorf("optimizer API: the console refused the token (HTTP 401): %s", e.Error.Message)
+		return nil, fmt.Errorf("%s: the console refused the token (HTTP 401): %s", what, e.Error.Message)
 	case "off":
+		if what == consoleAPIName {
+			return nil, e.Error
+		}
 		return nil, fmt.Errorf("optimizer API: %s (the controller has no optimizer: it needs the state bucket and the event reader)", e.Error.Message)
 	}
 	return nil, e.Error
@@ -164,8 +231,12 @@ func envelopeData(env json.RawMessage, v any) (truncated bool, err error) {
 }
 
 // SetStatus changes the status of a finding (POST .../v1/status).
-func (c *consoleAPI) SetStatus(ctx context.Context, id, status, reason string) (*optimizewire.Record, error) {
-	b, err := json.Marshal(map[string]string{"id": id, "status": status, "reason": reason})
+func (c *consoleAPI) SetStatus(ctx context.Context, id, status, reason string, noMarker bool) (*optimizewire.StatusResult, error) {
+	in := map[string]any{"id": id, "status": status, "reason": reason}
+	if noMarker {
+		in["no_marker"] = true // an older controller refuses a name that it does not know
+	}
+	b, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +244,7 @@ func (c *consoleAPI) SetStatus(ctx context.Context, id, status, reason string) (
 	if err != nil {
 		return nil, err
 	}
-	var r optimizewire.Record
+	var r optimizewire.StatusResult
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("optimizer API: bad answer: %w", err)
 	}
@@ -231,7 +302,7 @@ func (c *consoleAPI) GetInsightsFindings(ctx context.Context, days, limit int, r
 	}
 	if json.Unmarshal(b, &e) != nil || e.Error == nil || e.Error.Code == "" {
 		if resp.StatusCode == http.StatusNotFound {
-			return optimizewire.FactsReport{}, fmt.Errorf("insights API: HTTP 404 from %s: is the console on (Terraform enable_console = true)?", c.Base)
+			return optimizewire.FactsReport{}, c.notServed(ctx, "insights API")
 		}
 		return optimizewire.FactsReport{}, fmt.Errorf("insights API: HTTP %d", resp.StatusCode)
 	}
@@ -247,8 +318,11 @@ func (c *consoleAPI) GetInsightsFindings(ctx context.Context, days, limit int, r
 // OpenPR asks the controller to open a draft pull request for a finding
 // or stored proposal (POST .../v1/open_pr). The controller must have
 // optimizer_pull_requests = true (off by default).
-func (c *consoleAPI) OpenPR(ctx context.Context, findingID, proposalID, path string) (*optimizewire.OpenPRResult, error) {
-	in := map[string]string{"finding_id": findingID}
+func (c *consoleAPI) OpenPR(ctx context.Context, findingID, proposalID, path string, noMarker bool) (*optimizewire.OpenPRResult, error) {
+	in := map[string]any{"finding_id": findingID}
+	if noMarker {
+		in["no_marker"] = true
+	}
 	if proposalID != "" {
 		in["proposal_id"] = proposalID
 	}

@@ -692,3 +692,45 @@ func TestPoolZeroRemainingAndSoonestRetryAt(t *testing.T) {
 		t.Fatalf("5m then 50m: got %v, want RetryAt %v", err, rA)
 	}
 }
+
+// Three Apps: the pool uses the third one. One call makes at most two tries,
+// so a call that finds two new limits fails, and the next one goes to the
+// third App at once.
+func TestPoolThreeApps(t *testing.T) {
+	f := newFake(t)
+	p, c, now := twoApps(t, f)
+	k3, _ := rsa.GenerateKey(rand.Reader, 2048)
+	f.installs[3] = []map[string]any{{"id": 31, "account": map[string]any{"login": "acme"}}}
+	creds := []Credential{p.creds[0].Credential, p.creds[1].Credential, {Name: "jobvm-3", Slug: "jobvm-3", App: &App{AppID: 3, Key: k3, BaseURL: f.srv.URL}}}
+	p.Load(creds)
+	reset := now.Add(20 * time.Minute)
+	limited := func(w http.ResponseWriter) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		w.WriteHeader(403)
+		w.Write([]byte(`{"message":"API rate limit exceeded."}`))
+	}
+	f.set(11, limited)
+	f.set(21, limited)
+	f.set(31, ok(3000, reset))
+	ctx := context.Background()
+	if _, err := c.FindRunner(ctx, acme, "x"); !IsRateLimited(err) || len(f.calls) != 2 {
+		t.Fatalf("two new limits in one call: %v, calls %v", err, f.calls)
+	}
+	if _, err := c.FindRunner(ctx, acme, "x"); err != nil || !strings.HasPrefix(f.lastCall(), "31:") || len(f.calls) != 3 {
+		t.Fatalf("the third App: %v, calls %v", err, f.calls)
+	}
+	v := p.Status().AppPool("https://github.example", nil)
+	if len(v.Apps) != 3 || v.Boosters() != 2 || !v.Apps[0].Primary || len(v.Owners) != 1 || v.Owners[0].Remaining != 3000 || v.Owners[0].Apps != 3 || v.Advice != AdviceFine {
+		t.Errorf("view %+v", v)
+	}
+	if low := v.Lowest(); low == nil || !strings.EqualFold(low.Owner, "acme") {
+		t.Errorf("lowest %+v", low)
+	}
+	// After the reset, the old values are not the budget.
+	*now = now.Add(30 * time.Minute)
+	if v = p.Status().AppPool("", nil); v.Owners[0].Read != 0 || v.Advice != AdviceUnknown {
+		t.Errorf("after the reset: %+v", v)
+	}
+}

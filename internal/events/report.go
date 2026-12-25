@@ -5,8 +5,10 @@ package events
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -33,6 +35,31 @@ type Record struct {
 	Details  map[string]any `json:"details,omitempty"`
 	// Unchecked: the reader did not check who wrote the line (Why.Unchecked).
 	Unchecked bool `json:"-"`
+}
+
+// DetailRefused is the detail of the events of a refused job: a job of a public
+// repository that the guard refused (for example of a fork pull request), and
+// that never had a VM. The controller sets it at the end of the job.
+const DetailRefused = "refused"
+
+// Refused tells that the event is of a refused job (DetailRefused). An outsider
+// can make very many of them, so the console counts them and does not list them.
+func (r Record) Refused() bool { return r.Details[DetailRefused] == true }
+
+// RecordOf is the Record of an event that Emit writes at a time, with the
+// same limits. The values of Details have the types that JSON gives.
+func RecordOf(at time.Time, ev Event) Record {
+	r := Record{Time: at.UTC(), Event: string(ev.Name), Reason: string(ev.Reason), Repo: ev.Repo, Workflow: ev.Workflow, JobName: ev.JobName}
+	if ev.JobID != 0 {
+		r.JobID = strconv.FormatInt(ev.JobID, 10)
+	}
+	if ev.RunID != 0 {
+		r.RunID = strconv.FormatInt(ev.RunID, 10)
+	}
+	if b, err := json.Marshal(details(ev.Details)); err == nil {
+		_ = json.Unmarshal(b, &r.Details)
+	}
+	return r
 }
 
 // FromFields reads a Record from the JSON fields of a log line. ok is

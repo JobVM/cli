@@ -266,7 +266,7 @@ func (o *initOpts) checkPlanOwner(ctx context.Context, api gcpdoctor.API, p plan
 			owner = "an install"
 		}
 		return refuse("for the user: decide what this folder is for. For a second install, start with a new, empty --dir and a new --name and --env; copy no state and no backend block. "+
-			"To change this install on purpose (another name, region or project, or a part that you turn off), jobvm install does not do it: "+o.byHand()+". A new label of the module block needs a moved block. Do not run the same command again",
+			"To change this install on purpose (another name, region or project, or a part that you turn off), jobvm does not do it: "+o.byHand()+". A new label of the module block needs a moved block. Do not run the same command again",
 			"the Terraform state of %s is the state of %s, and this plan destroys %d of its resources that hold its identity or its data: %s. For a second install, use a new --dir, --name and --env, and copy no state. To change this install on purpose, %s",
 			o.Dir, owner, n, list, o.byHand())
 	}
@@ -277,7 +277,7 @@ func (o *initOpts) checkPlanOwner(ctx context.Context, api gcpdoctor.API, p plan
 		for _, a := range tainted {
 			cmds = append(cmds, cmd+core.ShellQuote(a))
 		}
-		return refuse("for the user: keep the data. Run "+strings.Join(cmds, " && ")+", then run jobvm install again. To replace the resources and lose their data, "+o.byHand(),
+		return refuse("for the user: keep the data. Run "+strings.Join(cmds, " && ")+", then run the same command again. To replace the resources and lose their data, "+o.byHand(),
 			"the Terraform state of %s has tainted resources that can hold data, and this plan deletes them and makes them again: %s. The plan does not create the controller, so this is not the repair of a failed first apply. To keep the data, run %sADDRESS for each one",
 			o.Dir, strings.Join(tainted, ", "), cmd)
 	}
@@ -289,7 +289,7 @@ func (o *initOpts) checkPlanOwner(ctx context.Context, api gcpdoctor.API, p plan
 		name, ok := strings.CutSuffix(tfStr(c.After, "account_id"), "-controller")
 		if !ok || project == "" {
 			return refuse("for the user: set name and project_id in main.tf to values that Terraform knows before the apply, for example a text or a variable with a value",
-				"the plan does not show the name or the project of the new install (%s), so jobvm install cannot check that the name is free", c.Address)
+				"the plan does not show the name or the project of the new install (%s), so jobvm cannot check that the name is free", c.Address)
 		}
 		exists, err := installExists(ctx, api, project, name)
 		if err != nil {

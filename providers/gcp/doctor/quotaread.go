@@ -117,7 +117,9 @@ type QuotaEvent struct {
 	Family string
 	Limit  string
 	Count  int
-	Last   time.Time
+	// AtLeast: the read stopped at maxQuotaLines, so there can be more.
+	AtLeast bool
+	Last    time.Time
 	// RegionLabelWait only: the region of the label region= and
 	// NeverFits (one VM needs more than the limit).
 	Region    string
@@ -151,6 +153,8 @@ type QuotaReport struct {
 	// a study).
 	GPUsAllRegions float64
 	HasGPULimit    bool
+
+	seen []QuotaRequest // SetUse
 }
 
 type computeQuota struct {
@@ -557,10 +561,13 @@ func quotaText(e LogEntry) string {
 	return t
 }
 
+// maxQuotaLines is the largest number of log lines that QuotaEvents reads.
+const maxQuotaLines = 2000
+
 // QuotaEvents counts the QUOTA_EXCEEDED and ZONE_RESOURCE_POOL_EXHAUSTED
 // launch errors of the controller in Cloud Logging since the given time.
 func QuotaEvents(ctx context.Context, api API, project, service string, since time.Time) ([]QuotaEvent, error) {
-	es, err := ReadLogs(ctx, api, project, quotaEventsFilter(project, service, since), 2000)
+	es, err := ReadLogs(ctx, api, project, quotaEventsFilter(project, service, since), maxQuotaLines)
 	if err != nil {
 		return nil, err
 	}
@@ -622,16 +629,25 @@ func QuotaEvents(ctx context.Context, api API, project, service string, since ti
 	}
 	var out []QuotaEvent
 	for _, k := range order {
+		by[k].AtLeast = len(es) >= maxQuotaLines
 		out = append(out, *by[k])
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
 	return out, nil
 }
 
+// times is the count for the report.
+func (e QuotaEvent) times() string {
+	if e.AtLeast {
+		return fmt.Sprintf("at least %dx", e.Count)
+	}
+	return fmt.Sprintf("%dx", e.Count)
+}
+
 // Text is one line for the report.
 func (e QuotaEvent) Text(now time.Time) string {
 	if e.Kind == "QUOTA_EXCEEDED" {
-		s := fmt.Sprintf("%dx QUOTA_EXCEEDED %s", e.Count, cmp.Or(e.Quota, "(quota not named)"))
+		s := fmt.Sprintf("%s QUOTA_EXCEEDED %s", e.times(), cmp.Or(e.Quota, "(quota not named)"))
 		if e.Family != "" {
 			s += " vm_family=" + e.Family
 		}
@@ -652,7 +668,7 @@ func (e QuotaEvent) Text(now time.Time) string {
 		return s
 	}
 	if e.Kind == RegionLabelWait {
-		s := fmt.Sprintf("%dx a job with region=%s waited for %s", e.Count, cmp.Or(e.Region, "?"), cmp.Or(e.Quota, "a quota"))
+		s := fmt.Sprintf("%s a job with region=%s waited for %s", e.times(), cmp.Or(e.Region, "?"), cmp.Or(e.Quota, "a quota"))
 		if e.Limit != "" {
 			s += " (limit " + e.Limit + ")"
 		}
@@ -661,5 +677,5 @@ func (e QuotaEvent) Text(now time.Time) string {
 		}
 		return s + ", last " + core.Short(now.Sub(e.Last)) + " ago (overflow_regions do not take a region= job; ask for more quota in that region, use a smaller shape, or remove region=)"
 	}
-	return fmt.Sprintf("%dx ZONE_RESOURCE_POOL_EXHAUSTED (a zone had no capacity; not a quota), last %s ago", e.Count, core.Short(now.Sub(e.Last)))
+	return fmt.Sprintf("%s ZONE_RESOURCE_POOL_EXHAUSTED (a zone had no capacity; not a quota), last %s ago", e.times(), core.Short(now.Sub(e.Last)))
 }

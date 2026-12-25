@@ -341,6 +341,8 @@ func TestInstallJSONNoPrompt(t *testing.T) {
 		t.Errorf("with --yes: exit %d", code)
 	}
 	for _, args := range [][]string{{"--json"}, {"--json", "--state-bucket", "acme-state"}} {
+		installFakes(t, "")
+		stdin = blockedStdin{t}
 		d, code, _, _ := runInstallJSON(t, installArgs(t.TempDir(), args...)...)
 		if code != 1 || !strings.Contains(d.Next, "--yes") {
 			t.Errorf("%v: exit %d, %+v", args, code, d)

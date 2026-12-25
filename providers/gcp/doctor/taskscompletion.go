@@ -52,7 +52,7 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 			if IsNotFound(err) {
 				return fail("terraform apply", "completion queue %s not found", lastPart(q))
 			}
-			return apiErr("get queue "+lastPart(q), err)
+			return c.apiErr("get queue "+lastPart(q), err)
 		}
 		if queue.State != "RUNNING" {
 			return fail("gcloud tasks queues resume "+lastPart(q), "completion queue %s is %s", lastPart(q), queue.State)
@@ -78,8 +78,9 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 		}
 		r.Details = append(r.Details, fmt.Sprintf("%s: %d tasks, %d retried 3+ times", lastPart(q), len(tasks), retried))
 		if retried > 0 {
-			r.Status = core.Worse(r.Status, provider.Warn)
-			r.Fix = "see the task errors in the controller logs"
+			r.Status = provider.Warn
+			r.Reason = fmt.Sprintf("tasks of the queue %s failed 3 times or more", lastPart(q))
+			r.Fix = c.taskFix()
 		}
 	}
 	return r

@@ -54,11 +54,12 @@ func UsualMS(phase string) int64 { return usualMS[phase] }
 var holdText = map[string]string{
 	"max_vms":            "the install was at its limit max_vms",
 	"max_vcpus":          "the install was at its limit max_vcpus",
+	"quota_vcpus":        "the vCPU quota of the cloud project was full",
 	"fleet":              "the fleet was at its limit max_vms",
 	"license":            "the install was at the limit of its license",
 	"license_count_wait": "the controller counted the running jobs for the license limit",
 	"spend_limit":        "the spend limit was reached",
-	"brake":              "the launch brake was on: new VMs got no job from GitHub",
+	"brake":              "JobVM slowed down new VMs, because the last VMs got no job from GitHub",
 	"max_parallel":       "the matrix was at its strategy.max-parallel",
 	"held":               "an operator set the install to draining or paused",
 	"quota":              "a quota of the cloud project was full",
@@ -67,6 +68,9 @@ var holdText = map[string]string{
 	"no_capacity":        "the cloud had no free machine of this type",
 	"launch_error":       "a launch failed, and JobVM tried again",
 }
+
+// HoldText is the sentence of one cause of wait_ms_by_reason, or "".
+func HoldText(cause string) string { return holdText[cause] }
 
 // StartOf explains the start of a job from its records, newest first. ok
 // is false when no record has the phases: the job did not end yet, or no

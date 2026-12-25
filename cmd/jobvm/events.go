@@ -10,8 +10,9 @@ import (
 	"flag"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
-	"text/tabwriter"
+	"sync"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
@@ -40,6 +41,8 @@ var eventSource = func(ctx context.Context, c common, since time.Time, event str
 // several reads (jobvm timeline) reads it and prints the note one time.
 func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Origin {
 	key := [3]string{c.project, c.region, c.name}
+	originsMu.Lock() // two reads at the same time read it one time
+	defer originsMu.Unlock()
 	if o, ok := origins[key]; ok {
 		return o
 	}
@@ -57,7 +60,10 @@ func readOrigin(ctx context.Context, api gcpdoctor.API, c common) gcpdoctor.Orig
 }
 
 // origins has the results of readOrigin: project, region and name.
-var origins = map[[3]string]gcpdoctor.Origin{}
+var (
+	originsMu sync.Mutex
+	origins   = map[[3]string]gcpdoctor.Origin{}
+)
 
 var eventsUsage = docsurl.Links(`usage: jobvm events --project P [--name jobvm] [--since 24h] [--event NAME] [--repo owner/name] [--list N] [--json]
 
@@ -94,7 +100,7 @@ func (r eventsReport) allRead() int {
 func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, eventsUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, eventsUsage) }
 	var c common
 	c.bind(fs)
 	since := fs.String("since", "24h", "period: days (7d) or a duration (36h)")
@@ -163,7 +169,7 @@ func printEvents(out io.Writer, rep eventsReport) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := texttable.New(out, 0)
 	fmt.Fprintln(tw, "EVENT\tREASON\tCOUNT")
 	for _, c := range rep.Counts {
 		fmt.Fprintf(tw, "%s\t%s\t%d\n", c.Event, c.Reason, c.N)
@@ -173,7 +179,7 @@ func printEvents(out io.Writer, rep eventsReport) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw = texttable.New(out, 0)
 	fmt.Fprintln(tw, "TIME (UTC)\tEVENT\tREASON\tJOB\tREPO\tRUNNER OR VM\tTRACE")
 	for _, r := range rep.Events {
 		who := r.VM

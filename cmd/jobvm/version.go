@@ -26,7 +26,7 @@ func versionCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	c.bindInstall(fs)
 	project := false
 	asJSON := fs.Bool("json", false, "print JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, versionUsage); err != nil {
 		return 2, err
 	}
 	fs.Visit(func(f *flag.Flag) {

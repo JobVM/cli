@@ -9,6 +9,429 @@ release before the upgrade. `jobvm upgrade` prints them first. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.3.1] - 2026-12-25
+
+### Highlights
+
+- The admin console (`enable_console = true`) opens its pages at once,
+  also on a busy install. Each page tells the period of its numbers.
+  JobVM keeps the jobs in a small database, which costs about 0.33 USD
+  in 30 days for 1,000 jobs a day. See
+  [docs/observability.md](https://jobvm.dev/docs/observability#the-database-of-the-console).
+- New console pages: Cost, Trends, Repositories, Fleet, Alerts, Weekly
+  report, Settings, Audit, Change markers, and Pause and resume.
+- The cost of a job now goes to the job that ran on the VM, so the cost
+  by repository and workflow is correct after a runner swap. See
+  [docs/cost-reporting.md](https://jobvm.dev/docs/cost-reporting#the-job-that-ran-on-the-vm).
+- Change markers: tell JobVM what changed and when, and measure from
+  that moment. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#change-markers).
+- The console, the CLI and `jobvm mcp` have the same data. An AI agent
+  can find out why a job failed, what costs the most and what you can
+  make smaller.
+- `jobvm apply` plans and applies a change of `main.tf` with one
+  question. `jobvm install` can open the GitHub setup page in your
+  browser.
+- GitHub shows more: why a job waits (off by default), a shorter job
+  summary, and a clear reason when a job reaches its time limit or fills
+  its disk.
+
+### Upgrade notes
+
+- Before the apply, cost: with the console on, the apply makes a
+  Firestore database, about 0.33 USD in 30 days for 1,000 jobs a day.
+  The console is on with `enable_console = true` or
+  `console_iap_members`. A daily limit keeps the cost of its reads,
+  writes and deletes below about 5 USD in 30 days (10 USD in the most
+  expensive regions). To have no database, set `console_database =
+  "none"` before the apply. With `kms_key`, JobVM makes no database.
+- Before the apply, permission: your account needs the right to make
+  this database, for example `roles/owner` or `roles/datastore.owner`.
+- Before the apply, scripts: change a script that reads the text of
+  `jobvm doctor`, `jobvm insights` or `jobvm timeline`, or that calls
+  the tools of `jobvm mcp`. Read `--json` in place of the text. Its
+  fields stay, and it has new ones. A tool of `jobvm mcp` takes only the
+  exact names of its arguments, and the answers are shorter.
+- After the apply, cost by repository and workflow: these numbers can
+  change, because the cost of a VM now goes to the job that ran on it.
+  The totals do not change, and no action is necessary. The page Cost
+  and `jobvm cost` keep the old split for the VMs from before the
+  upgrade. The metrics `jobvm_job_cost_estimate_usd` and
+  `jobvm_job_cost_github_usd` change too, so look at your own dashboards
+  and alerts that use them. See
+  [docs/cost-reporting.md](https://jobvm.dev/docs/cost-reporting#the-job-that-ran-on-the-vm).
+- After the apply, first hours of the console: JobVM fills the database
+  one time from the logs, and no action is necessary. The newest day
+  comes first, and no job waits for it. The pages show the days that are
+  ready and tell the period. The number of slow jobs comes last. See
+  [docs/upgrade.md](https://jobvm.dev/docs/upgrade#upgrade-from-130).
+- After the apply, alerts (`alerts` set): the alert policies have new
+  titles, so change each e-mail or chat filter that reads an old title.
+  An example is "JobVM: jobs start slowly". No threshold is different.
+- After the apply, savings: some savings are smaller or gone, and no
+  action is necessary. A smaller VM now needs jobs on 2 days or more,
+  and it must hold the highest memory use.
+- After the apply, failures: the console and `jobvm timeline` show
+  `oom_kill` and `disk_full` as "VM size" and not as "infrastructure".
+  The failure classes, the alert and the infrastructure failure rate do
+  not change.
+- After the apply, start timeline: the phase `vm_delete` is about 2.5 s
+  smaller, because it now ends at the delete call. The VM delete itself
+  is not faster. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#the-phases-and-their-sources).
+- Terraform variables: five are new, no variable is removed, and no
+  action is necessary. `console_database` and
+  `console_database_daily_writes` are for the database.
+  `console_actions`, `wait_check_run` and `weekly_report_webhook_secret`
+  are off by default. One older default is different:
+  `tasks_queue_shards` is now 16 (before: 4).
+- Rollback to 1.3.0: first remove these five variables from `main.tf`.
+  The plan then deletes the database of the console. The logs have its
+  data for 30 days by default. When jobs wait, also set
+  `tasks_queue_shards = 16`. See
+  [docs/upgrade.md](https://jobvm.dev/docs/upgrade#rollback).
+
+### Added
+
+- A small Firestore database for the console, on by default with the
+  console. `console_database` selects it (`none` turns it off), and
+  `console_database_daily_writes` limits its use. The plan of `jobvm
+  install` and `jobvm apply` shows the cost, and the page Cost shows the
+  use. The doctor check is `gcp.console-database`. See
+  [docs/observability.md](https://jobvm.dev/docs/observability#the-database-of-the-console).
+- Change markers: tell JobVM what changed and when, and VM sizes, Cache
+  and the findings measure from that moment. The charts show the
+  markers, and each marker compares the jobs before and after it. You
+  can ignore a marker for everybody or only in your view. New: the
+  console page Optimize > Change markers, `jobvm markers`,
+  `--ignore-markers` and the MCP tool `change_marker`. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#change-markers).
+- JobVM adds change markers itself, for example when you mark a finding
+  as fixed or open its pull request (`--no-marker` adds none). A new
+  size label, a new runner image and a new version get a note that does
+  not change the numbers. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#markers-that-jobvm-adds).
+- Console page Cost: the cost of the last 7, 14, 30 or 90 days by
+  repository, workflow file, machine type, spot or on-demand, and day.
+  It shows why the cost changed, the spend limits and the budget stop,
+  and it gives a CSV file. `jobvm cost report` and the MCP tool
+  `get_cost` have the same data. See
+  [docs/cost-reporting.md](https://jobvm.dev/docs/cost-reporting#the-console-pages-cost-and-trends).
+- Console page Trends: the start time, the run time, the failed jobs and
+  the stopped spot VMs of each day. `jobvm trends` has the same data.
+- Console pages for repositories: the failures, the cost, the workflows
+  and the most frequent errors of each one. `jobvm repos` and the MCP
+  tool `get_repos` have the same data.
+- Console page Alerts: the alerts that are open now, with the measured
+  value and a link to the cause. It also works with no alert policy.
+  `jobvm alerts` has the same data. See
+  [docs/observability.md](https://jobvm.dev/docs/observability#the-page-alerts-of-the-console).
+- Console page Weekly report: the jobs, the failed jobs, the cost and
+  the largest savings of the last 7 full days, compared with the 7 days
+  before. `jobvm report` prints it. With `weekly_report_webhook_secret`,
+  JobVM sends it to a Slack channel each Monday (off by default). See
+  [docs/observability.md](https://jobvm.dev/docs/observability#the-weekly-report).
+- Console page Fleet: how many places of `max_vms` are in use, which
+  jobs wait for a place, each VM with its job, the warm pools, and the
+  `runs-on` line of each fleet and preset. `jobvm fleet` has the same
+  data. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#the-page-fleet-of-the-console).
+- Console page Settings: the settings of the install with their
+  Terraform names, and which ones are not the default. It shows no
+  secret. `jobvm settings` has the same data. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#the-page-settings-of-the-console).
+- Console page Pause and resume: the operator mode, who set it and why.
+  With `console_actions = true` (default `false`), you can pause, drain
+  and resume the install, and run failed GitHub jobs again from the
+  console, with `jobvm jobs rerun` and with `jobvm mcp`. See
+  [docs/runner-lifecycle.md](https://jobvm.dev/docs/runner-lifecycle#actions-of-the-console).
+- Console page Audit: who changed something in the last 14 days, for
+  example the mode, a finding, a marker or a setting. `jobvm audit` has
+  the same data.
+- Console: log in with a passkey. After a login with the console token,
+  the console offers to make one. The token login stays, for example for
+  a lost device. See
+  [docs/architecture.md](https://jobvm.dev/docs/architecture#sign-in-with-a-passkey).
+- Console page Jobs: new filters for the workflow, the branch, the job
+  name and the cause, periods from 1 hour to 90 days, a sort by cost or
+  run time, the cost of each job, and a list as CSV and JSON. A link
+  shows the failed jobs with the same error. See
+  [docs/events.md](https://jobvm.dev/docs/events#console-jobs-page).
+- Console page of a job: it compares the run time, the start time and
+  the memory with the usual values of the same job. It has links to the
+  jobs with the same error, to the VM and to the logs, and all events of
+  the job.
+- Console: the overview shows how many jobs wait, run and failed in the
+  last 24 hours, with links to these jobs.
+- Console: each command is a block with one option on each line and a
+  button "Copy". The text runs in bash as it is.
+- The new commands `jobvm overview`, `jobvm jobs`, `jobvm jobs show ID`,
+  `jobvm github` and `jobvm capacity` show the data of the console pages
+  in a terminal. The console gives the same data as JSON at `GET
+  /console/api/v1/NAME`. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#console-cli-and-mcp).
+- `jobvm mcp` has the data of the console for an AI agent, not only the
+  findings. The new tools are `get_overview`, `list_jobs`, `get_job`,
+  `get_repos`, `get_health`, `get_capacity`, `get_performance`,
+  `get_cost`, `get_install`, `get_operations`, `get_change_markers` and
+  `query_events`. The tools that change the install need `--scope
+  operate`, which is off by default. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#jobvm-mcp).
+- `jobvm mcp` speaks MCP 2026-07-28 and the older versions. A client
+  that knows the extensions gets charts and tables in the chat (MCP
+  Apps), skills, tasks for long reads, and events, for example a failed
+  job or a new saving. `--extensions=false` turns them off. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#mcp-events).
+- Three skills (instructions for AI agents) in `docs/ai/skills`: why a
+  job failed or waits, why the cost went up, and how to make the jobs
+  cheaper.
+- `jobvm apply` plans and applies a change of `main.tf`. It shows the
+  install of the folder, checks the version and the plan, and asks
+  before the apply. It stops when the plan removes a resource outside of
+  the JobVM module. For scripts, `--approve-apply=FINGERPRINT` approves
+  one exact plan. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#jobvm-apply).
+- `jobvm install` can open the GitHub setup page in your browser. It
+  asks first, then it waits for the GitHub App and for the first job.
+  This works on a Linux desktop; in each other case the command prints
+  the steps. `--no-browser` turns it off. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#the-browser-step).
+- The setup page of the GitHub App, `jobvm install` and `jobvm doctor`
+  give a link that opens a new workflow file on GitHub with a test job.
+  You only click "Commit changes". See
+  [docs/github-apps.md](https://jobvm.dev/docs/github-apps#the-setup-page).
+- GitHub can show why a job waits. With `wait_check_run = true` (default
+  `false`), a commit gets one neutral check for each workflow run that
+  waits 3 minutes or more, and one when JobVM refuses a job of a public
+  repository. A public repository does not get the exact cause. It needs
+  the App permission Checks: read and write. See
+  [docs/github-apps.md](https://jobvm.dev/docs/github-apps#permission-checks).
+- A job that reaches the time limit of its VM (`max-hours=`) now tells
+  why. It gets a warning five minutes before the end and an error one
+  minute before it. See
+  [docs/runner-lifecycle.md](https://jobvm.dev/docs/runner-lifecycle#the-time-limit).
+- A job that filled its disk gets a warning on the page of the run with
+  a larger `disk=` value. See
+  [docs/troubleshooting.md](https://jobvm.dev/docs/troubleshooting#the-disk-was-full).
+- VM sizes, `jobvm rightsize` and the findings also suggest a `standard`
+  machine type for a job that uses little memory on a `highmem` VM.
+- The page Findings, `jobvm optimize` and the MCP tools tell the days
+  for which the insights dataset misses jobs, and the number of these
+  jobs. This needs the database of the console. The dataset misses about
+  5 minutes when you replace the origin value of the events. See
+  [docs/events.md](https://jobvm.dev/docs/events#a-new-origin-value).
+- New events: `console.login`, `console.passkey`, `console.rerun`,
+  `console.denied` and `spend.threshold` (a spend limit is near or
+  reached, or the budget stop started). See
+  [docs/events.md](https://jobvm.dev/docs/events#event-list).
+- New fields in events and log lines: the branch in `webhook.received`
+  and `job.steps` (`details.head_branch`), the workflow file and the OOM
+  kills in `job.usage`, the repository and the saving in
+  `optimizer.finding`, and `workflow_path`, `start_seconds` and
+  `job_seconds` in `cost: job estimate`.
+- `jobvm doctor --json`, the console API and the MCP tools: each check
+  has the short fields `headline`, `impact`, `items` and `steps`. See
+  [docs/ai/README.md](https://jobvm.dev/docs/ai/#the-short-form-of-a-check).
+- `jobvm console` opens the web console in your browser. With a passkey,
+  you need no token. The command prints the console token only with
+  `--show-token`. `jobvm status` now names this command, and not the
+  command that prints the secret.
+- `jobvm install` and a new `main.tf` tell the owner of an organization
+  that the JobVM cache is off, and which two settings turn it on.
+
+### Changed
+
+- Console: the pages open at once with the last result and its age, and
+  load the new data in the background. Before, a first view on a busy
+  install took 7 to 15 seconds. See
+  [docs/events.md](https://jobvm.dev/docs/events#how-new-the-data-of-the-console-is).
+- Console: easier to use on a phone, with a keyboard and with a screen
+  reader. Names are not cut, wide tables and the map fit on the screen,
+  and the flame graph is a list on a phone. Long lists have a filter and
+  pages.
+- Console, checks, CLI and MCP: shorter texts in plain words. Each text
+  says what you see, what it means for your jobs and what to do. "VM
+  start" is the one name for the start of a VM, and each quota has one
+  readable name, for example "N2D vCPUs, us-central1". No JSON field,
+  check ID or event has a new name.
+- Console: when a read fails, the page tells what it could not read, the
+  missing permission and what to do. It no longer shows "No job waits"
+  or "0+" as the result of a failed read.
+- Console: the page Optimize is now Findings. Each finding has a
+  headline, its effect, the steps to do and a link to the failed jobs
+  with the same error. Findings under 0.05 USD and under 10 minutes in
+  30 days are in one closed group; `jobvm optimize --small` lists them.
+  See [docs/optimize.md](https://jobvm.dev/docs/optimize#console).
+- VM sizes, Cache and the findings use the same jobs of the last 14
+  days, so a job has the same suggestion everywhere. Before, on a busy
+  install two of the pages used only the newest 5,000 events. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#two-views-of-one-job).
+- VM sizes suggests a smaller VM only when it also holds the highest
+  memory use of the period, and when no run had an OOM kill. A
+  suggestion needs jobs on 2 days or more.
+- Console, CLI and MCP: a job is slow when it ran more than 2 times, and
+  at least 30 s longer than, its usual time. The usual time is the
+  median of the last 20 passed runs of the same job, at most 14 days
+  old. It needs 5 such runs. With the database of the console, the mark
+  of a job does not change later. See
+  [docs/events.md](https://jobvm.dev/docs/events#console-jobs-page).
+- Console: VM sizes has views for jobs that can save, jobs with a VM
+  that is too small and jobs with few runs. The jobs of one matrix are
+  one row.
+- The console and `jobvm timeline` tell who can correct a failure:
+  infrastructure, VM size or job. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time).
+- Console: the number of waiting jobs has no upper limit any more.
+- Console, CLI and MCP: the canary jobs that JobVM starts to test the
+  install are hidden, and the numbers do not count them. A failed canary
+  is always there. `--canary show` shows all of them. See
+  [docs/observability.md](https://jobvm.dev/docs/observability#canary-jobs).
+- The console and the findings do not list or count the jobs of public
+  repositories that JobVM refuses, for example of a fork pull request.
+  These jobs never had a VM.
+- Console: Start times and failures and Event log have periods from 1
+  hour to 30 days. A longer period is there only when its numbers are
+  complete.
+- Console page Checks, and `jobvm doctor`: first the problems, each with
+  its effect on your jobs and numbered steps. Each WARN and each FAIL
+  tells what to do. A read that Google refuses is a SKIP that names the
+  missing permission. The passed checks are closed, and `jobvm doctor
+  -v` prints them. See
+  [docs/cli.md](https://jobvm.dev/docs/cli#the-page-checks-of-the-console).
+- The page Quotas and the check `gcp.quota-headroom` show one row for
+  each quota: the limit now, the value to ask for and the effect on your
+  jobs. `jobvm quota plan` and `jobvm quota request` ask for the same
+  value. Before, two places could show two values. See
+  [docs/quotas.md](https://jobvm.dev/docs/quotas#which-quota-to-ask-for).
+- Console pages Setup and GitHub: the state of each step and of each
+  GitHub App, and the API budget that is left for each account. They
+  tell if one more App helps. See
+  [docs/github-apps.md](https://jobvm.dev/docs/github-apps#how-to-add-an-app).
+- Console pages Version and license, and Telemetry: a short state, the
+  effect and what to do. `jobvm license status` starts with the same
+  short state.
+- Console login page: a link opens the secret with the token in Google
+  Cloud, and a password manager saves the token with the install name.
+- Console: "Run again" for the checks, "Update now" and "Look for
+  findings now" are buttons. The old addresses with `?refresh=1` start
+  no work. The page Spot capacity loads again by itself only when you
+  ask for it.
+- Alert titles tell what you see, for example "JobVM (NAME): jobs start
+  slowly", and the links of an alert open the page with the cause. See
+  [docs/observability.md](https://jobvm.dev/docs/observability#the-text-of-an-alert).
+- The GitHub job summary is shorter: one line with the time, the machine
+  and the cost, one hint for a better job, and all other values in a
+  part that you open. The job log has all lines as before. See
+  [docs/job-summary.md](https://jobvm.dev/docs/job-summary#example).
+- GitHub: the text of a job that JobVM refuses, or that got no VM, tells
+  the developer what to do. In a public repository, it does not tell the
+  reason. See
+  [docs/troubleshooting.md](https://jobvm.dev/docs/troubleshooting#jobvm-could-not-start-this-job).
+- `jobvm help` shows the commands in groups, and the help of each
+  command has examples, its own flags, the common flags and the exit
+  codes. An unknown command names the nearest one.
+- `jobvm cost`, `jobvm events`, `jobvm timeline`, `jobvm logs` and
+  `jobvm doctor` are faster.
+- `jobvm logs JOB` prints first why the job waits, was slow or failed,
+  and the next step. The exit code is 1 when JobVM does not know the
+  job.
+- `jobvm install` writes the largest `max_vms` that the quotas of the
+  project can run now, at most 10. It asks for a project, a region and
+  an owner that no flag gives, and it shows how many resources the apply
+  still has to make.
+- `jobvm upgrade` needs no `--to`: the default is the version of the
+  CLI. It finds `jobvm-install/main.tf`, asks before it changes the
+  file, and keeps the old one.
+- `jobvm mcp`: `left_out` names what is not in an answer, and the
+  findings come with the largest saving first.
+- When many jobs come at the same time, more of them start at once.
+  JobVM uses 16 task queues in place of 4 (`tasks_queue_shards`), and it
+  records new jobs faster.
+- Jobs on a stock image start sooner: the VM downloads the cache program
+  during the other steps of its start.
+- The VM stops sooner after a job: it measures the full tool cache only
+  when the job ends with 70 % or more of the disk in use. The new size
+  `toolcache_job` shows the tools that the job installed. See
+  [docs/ebpf.md](https://jobvm.dev/docs/ebpf).
+- `jobvm uninstall --dry-run` prints numbered steps, and only the steps
+  that your install needs. It names the data that `terraform destroy`
+  deletes, with the database of the console. One command deletes all
+  images. New: `--json` and `--dir`. The command itself still deletes
+  nothing.
+- CLI: one form for amounts and periods. `jobvm insights` prints `3.52
+  USD` in place of `$3.52`, and `jobvm timeline` prints MEDIAN in place
+  of P50. The help names `--since` for each period, and `--days` still
+  works. In a terminal with less than 120 columns, a table that does not
+  fit drops its last columns and names them. `--json` does not change.
+
+### Fixed
+
+- Cost: when a job ran on the VM that JobVM made for another job (a
+  runner swap), the cost now goes to the job that ran. Before, the other
+  job had the cost, also under its repository and workflow. This
+  corrects the pages Jobs, Cost and Repositories, `jobvm jobs`, `jobvm
+  cost`, the MCP tools and the two cost metrics. The totals do not
+  change. `jobvm cost --billing-table` and `--real` use the job that the
+  VM was made for, as the bill does. The log line `cost: job estimate`
+  has new fields `ran_*`. See
+  [docs/cost-reporting.md](https://jobvm.dev/docs/cost-reporting#the-job-that-ran-on-the-vm).
+- A job cannot stop the end of the VM with a named pipe in the log
+  folder of the runner. Before, such a file could hide the profile and
+  the security summary of the job.
+- When the vCPU quota of the project is full, the jobs that wait longest
+  start first, also after Google Cloud refused their VM. Before, newer
+  jobs went first. This works with `max_vms` or `max_vcpus`. The metric
+  `jobvm_cap_waits_total` counts this wait as `quota_vcpus`. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#a-job-over-a-cap-waits).
+- `max_vms` and `max_vcpus`: free places start all waiting jobs that
+  fit, at most 20 at a time. Before, they started 2 jobs at a time. A
+  job that lost its VM to another job keeps its place in the order.
+  Before, it went to the end.
+- `max_vms` and `max_vcpus`: after a canceled job gave its place back,
+  the next waiting job could wait up to 5 minutes for this free place,
+  and several such waits could add up. The controller now looks a second
+  time for the next job. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#a-job-over-a-cap-waits).
+- A waiting job no longer starts two times when a VM delete frees its
+  place. Before, the second start stopped with an error in the log. No
+  job got two VMs.
+- In rare cases, a VM with no job stayed until its `max-hours` limit (6
+  hours by default). JobVM now stops it at the idle limit.
+- Ctrl-C in `jobvm install` waits for Terraform, and then the command
+  stops. Before, it killed Terraform, and the state could stay locked.
+- Spend limit: the job log of a public repository no longer shows the
+  estimate and the limit in USD. See
+  [docs/spend-controls.md](https://jobvm.dev/docs/spend-controls#when-a-limit-is-reached).
+- A new console token (`terraform apply -replace` of
+  `random_password.console_token`) now works after the apply. Before,
+  the running controller kept the old token.
+- The search for findings has a memory limit. Before, on a large install
+  the controller could stop in the middle of the search, and jobs then
+  waited. See
+  [docs/optimize.md](https://jobvm.dev/docs/optimize#rules-run).
+- One answer 403 of GitHub to a check no longer stops all checks of the
+  App installation for 6 hours when the App has the permission.
+- The console no longer shows "no permission" for the checks that read
+  the state bucket, for example `gcp.quota-headroom` and
+  `gcp.pool-advisor`. No new IAM role is necessary.
+- VM sizes: a workflow with `run-name` now gets suggestions. Before, it
+  was a different workflow in each run.
+- Quotas: when more than 2,000 log lines tell a launch error, the count
+  says "at least".
+- Console: the cost on the page of a job includes the disk, as on the
+  page Cost.
+- Console: the page of a job that waits and has no event yet shows the
+  reason, not "no data".
+- Console: a cache miss with no cost shows "none" with the reason, and
+  not a value below 0. A time that is not known is no longer "0 s".
+- `jobvm mcp --exclude` hides a repository in more places: in a path, an
+  address, an error text and the result of the doctor.
+- `gcp.errors` finds an older error also when the log has more than
+  3,000 warnings in 24 hours.
+- Error texts of Google in the results of the doctor no longer have HTML
+  entities, for example `&#39;`, and do not stop in the middle of a
+  word.
+
 ## [1.3.0] - 2026-12-24
 
 ### Highlights
@@ -6979,6 +7402,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.3.1]: https://github.com/jobvm/cli/releases/tag/v1.3.1
 [1.3.0]: https://github.com/jobvm/cli/releases/tag/v1.3.0
 [1.2.1]: https://github.com/jobvm/cli/releases/tag/v1.2.1
 [1.2.0]: https://github.com/jobvm/cli/releases/tag/v1.2.0

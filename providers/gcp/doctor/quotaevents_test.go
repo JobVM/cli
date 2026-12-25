@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -85,6 +86,22 @@ func TestQuotaEventsFilter(t *testing.T) {
 		` AND NOT logName="projects/p1/logs/run.googleapis.com%2Frequests"`, ` AND NOT jsonPayload.event="job.timeline"`} {
 		if !strings.Contains(p.filters[0], w) {
 			t.Errorf("the filter has no %s: %s", w, p.filters[0])
+		}
+	}
+}
+
+// A read that stops at its limit gives the least count.
+func TestQuotaEventsAtLeast(t *testing.T) {
+	for n, want := range map[int]string{maxQuotaLines - 1: "1999x ZONE", maxQuotaLines: "at least 2000x ZONE"} {
+		lines := make([]any, n)
+		for i := range lines {
+			lines[i] = map[string]any{"timestamp": ts(time.Minute), "insertId": fmt.Sprint(i), "textPayload": "ZONE_RESOURCE_POOL_EXHAUSTED"}
+		}
+		f := newFake()
+		f.set("POST", loggingAPI+"entries:list", map[string]any{"entries": lines})
+		es, err := QuotaEvents(t.Context(), f, "p1", "jobvm-controller", now.Add(-time.Hour))
+		if err != nil || len(es) != 1 || !strings.HasPrefix(es[0].Text(now), want) {
+			t.Errorf("%d lines: %+v %v", n, es, err)
 		}
 	}
 }

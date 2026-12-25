@@ -62,16 +62,71 @@ func CostFilter(q provider.CostQuery) string {
 		q.EventOrigin
 	if q.Repo != "" {
 		// ":" is a case-insensitive "has" match; the report filters exactly.
-		f += fmt.Sprintf(` AND jsonPayload.repo:%q`, q.Repo)
+		// repo is the repository that the VM was made for, ran_repo the one
+		// of the job that ran.
+		f += fmt.Sprintf(` AND (jsonPayload.repo:%q OR jsonPayload.ran_repo:%q)`, q.Repo, q.Repo)
 	}
 	return f
 }
 
 // Estimates implements provider.CostSource.
 func (c *CostSource) Estimates(ctx context.Context, q provider.CostQuery) ([]provider.CostRecord, error) {
-	es, err := ReadLogs(ctx, c.API, q.Project, CostFilter(q), MaxCostLines)
+	// A busy install has 2,000 lines in one day: the calls of one period
+	// run at the same time.
+	var out []provider.CostRecord
+	err := readTogether(ctx, c.API, q.Project, CostFilter(q), q.Since, MaxCostLines, nil, "reads cost lines", func(at time.Time, f map[string]any) func() error {
+		rec, ok := cost.FromFields(at, f)
+		if !ok {
+			return nil
+		}
+		return func() error {
+			out = append(out, rec)
+			return nil
+		}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read cost lines from Cloud Logging: %w", err)
+	}
+	return out, nil
+}
+
+// ReadCostLines calls fn for each cost line of the install from since to
+// before until, at most max: the newest first, or the oldest first. With an
+// error, fn already got the lines without a hole. The console keeps the sums
+// of these lines (internal/console/coststore.go).
+func ReadCostLines(ctx context.Context, api API, q provider.CostQuery, until time.Time, newest bool, max int, fn func(provider.CostRecord) error) error {
+	order := "timestamp asc"
+	if newest {
+		order = "timestamp desc"
+	}
+	// CostFilter has full seconds. A border between two reads can be any time.
+	filter := CostFilter(q) + fmt.Sprintf(` AND timestamp>=%q AND timestamp<%q`, q.Since.UTC().Format(time.RFC3339Nano), until.UTC().Format(time.RFC3339Nano))
+	return readLogsOrder(bulkLogs(ctx), api, q.Project, filter, order, max, 1000, func(es []LogEntry) error {
+		for _, r := range ParseCostEntries(es) {
+			if err := fn(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// maxJobCostLines limits the cost lines of one job: one for each VM.
+const maxJobCostLines = 50
+
+// ReadJobCost reads the cost lines of one job from q.Since to until. Cloud
+// Logging has no index for the job ID: a short time makes the read fast.
+// The result also has the lines of the VM vm (empty: not known) under another
+// job: a line of an older controller names the job that the VM was made for.
+func ReadJobCost(ctx context.Context, api API, q provider.CostQuery, until time.Time, jobID, vm string) ([]provider.CostRecord, error) {
+	filter := CostFilter(q) + fmt.Sprintf(` AND timestamp<=%q AND (jsonPayload.job=%q OR jsonPayload.ran_job=%q`, until.UTC().Format(time.RFC3339), jobID, jobID)
+	if vm != "" {
+		filter += fmt.Sprintf(` OR jsonPayload.vm=%q`, vm)
+	}
+	filter += ")"
+	es, err := ReadLogs(ctx, api, q.Project, filter, maxJobCostLines)
+	if err != nil {
+		return nil, fmt.Errorf("read the cost lines of a job from Cloud Logging: %w", err)
 	}
 	return ParseCostEntries(es), nil
 }
@@ -338,7 +393,7 @@ func (c *Checker) billingExport(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply (billing_export_dataset)", "BigQuery dataset %s.%s not found", project, dataset)
 		}
-		return apiErr("get dataset", err)
+		return c.apiErr("get dataset", err)
 	}
 	var tables struct {
 		Tables []struct {
@@ -348,7 +403,7 @@ func (c *Checker) billingExport(ctx context.Context) provider.Result {
 		} `json:"tables"`
 	}
 	if err := c.API.Get(ctx, base+"/tables?maxResults=1000", &tables); err != nil {
-		return apiErr("list tables", err)
+		return c.apiErr("list tables", err)
 	}
 	found := ""
 	for _, prefix := range billingTables {
@@ -398,7 +453,7 @@ func (c *Checker) billingExportTable(ctx context.Context, full string) provider.
 			r.Details = append(r.Details, "no read access to the table for this caller; the check did not read it")
 			return r
 		}
-		return apiErr("get table", err)
+		return c.apiErr("get table", err)
 	}
 	r := pass("billing export table %s (in another project; Terraform billing_export_table)", full)
 	if meta.Type != "" {

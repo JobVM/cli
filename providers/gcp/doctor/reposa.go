@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/identity"
 	"github.com/jobvm/cli/provider"
 )
@@ -89,13 +90,16 @@ func (c *Checker) repoServiceAccounts(ctx context.Context) provider.Result {
 	}
 	pp, err := c.projectPolicy(ctx)
 	if err != nil {
-		return apiErr("project IAM policy", err)
+		return c.apiErr("project IAM policy", err)
 	}
 	ctl := c.F.ControllerSA()
 	var fails, warns, details []string
 	fix := ""
-	for _, sa := range m.Accounts() {
-		p := c.checkRepoSA(ctx, pp, ctl, sa)
+	accounts := m.Accounts()
+	problems := make([]repoSAProblems, len(accounts))
+	together(len(accounts), func(i int) { problems[i] = c.checkRepoSA(ctx, pp, ctl, accounts[i]) })
+	for i, sa := range accounts {
+		p := problems[i]
 		for _, s := range p.fail {
 			fails = append(fails, sa+": "+s)
 		}
@@ -113,10 +117,18 @@ func (c *Checker) repoServiceAccounts(ctx context.Context) provider.Result {
 	switch {
 	case len(fails) > 0:
 		r := fail(fix, "%d of %d repository service accounts cannot run jobs", countAccounts(fails), len(m.Accounts()))
+		r.Items = append(core.FactItems(provider.High, fails...), core.FactItems(provider.Medium, warns...)...)
+		r.Details = details
+		return r
+	case len(warns) > 0 && fix == "":
+		// Each line is about a refused or failed read (addWarn with no fix).
+		r := skip("%d of %d repository service accounts not checked: cannot read the accounts or their roles", countAccounts(warns), len(m.Accounts()))
+		r.Fix = "give your account the right to read IAM policies (roles/iam.securityReviewer) on project " + c.F.Project + ", then run " + runThis
 		r.Details = details
 		return r
 	case len(warns) > 0:
 		r := warn(fix, "%d of %d repository service accounts lack roles, have broad roles or are not checked", countAccounts(warns), len(m.Accounts()))
+		r.Items = core.FactItems(provider.Medium, warns...)
 		r.Details = details
 		return r
 	}

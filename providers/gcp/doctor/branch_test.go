@@ -171,9 +171,9 @@ func TestHTTPAPIGCSStateAndTargets(t *testing.T) {
 	if IsProjectNotReady(&HTTPError{Code: 500, Reason: "USER_PROJECT_DENIED"}) {
 		t.Fatal("IsProjectNotReady accepted 500")
 	}
-	long := strings.Repeat("x", 250) + "\nsecond"
-	if got := firstLine(long); len(got) != 200 {
-		t.Errorf("firstLine len = %d, want 200", len(got))
+	long := strings.Repeat("a word ", 50) + "\nsecond"
+	if got := firstLine(long); len(got) > 300 || !strings.HasSuffix(got, "a word...") && !strings.HasSuffix(got, " a...") {
+		t.Errorf("firstLine = %q", got)
 	}
 
 	// HTTP Server for HTTPAPI, GCSState, UsageTarget, ControllerEnv, SpendTarget.
@@ -293,7 +293,7 @@ func TestHTTPAPIGCSStateAndTargets(t *testing.T) {
 	if _, env, lim, err := UsageTarget(ctx, hapi, opts); err != nil || env != "staging" || lim != 100 {
 		t.Fatalf("UsageTarget(ok) = %q, %d, %v", env, lim, err)
 	}
-	if v, ok := ControllerEnv(ctx, hapi, opts, "JOBVM_ENV"); !ok || v != "staging" {
+	if v, ok := ControllerEnv(ctx, hapi, opts); !ok || v["JOBVM_ENV"] != "staging" {
 		t.Fatalf("ControllerEnv(ok) = %q, %v", v, ok)
 	}
 	if _, env, sp, err := SpendTarget(ctx, hapi, opts); err != nil || env != "staging" || sp.MaxVMs != 10 {
@@ -318,7 +318,7 @@ func TestHTTPAPIGCSStateAndTargets(t *testing.T) {
 	if _, _, _, err := SpendTarget(ctx, hapi, opts); err == nil {
 		t.Fatal("SpendTarget(404) succeeded")
 	}
-	if _, ok := ControllerEnv(ctx, hapi, opts, "JOBVM_ENV"); ok {
+	if _, ok := ControllerEnv(ctx, hapi, opts); ok {
 		t.Fatal("ControllerEnv(404) = true")
 	}
 
@@ -338,6 +338,7 @@ func TestHTTPAPIGCSStateAndTargets(t *testing.T) {
 		t.Fatalf("NewHTTPAPI(gcloud) = %+v, %v", cli, err)
 	}
 	_ = os.WriteFile(gcloud, []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	t.Setenv("CLOUDSDK_CONFIG", t.TempDir()) // another configuration: the kept token is not good
 	if _, err := NewHTTPAPI(ctx, "test-proj"); err == nil {
 		t.Fatal("NewHTTPAPI(both failing) succeeded")
 	}

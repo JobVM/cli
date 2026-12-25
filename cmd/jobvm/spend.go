@@ -45,6 +45,9 @@ const spendUsage = `usage: jobvm spend status|resume --project P [--region R] [-
 func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprint(out, spendUsage)
+		if len(args) > 0 && slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+			return 0, nil
+		}
 		return 2, nil
 	}
 	sub := args[0]
@@ -53,7 +56,7 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "status: print JSON")
 	by := fs.String("by", "", "resume: the operator name in the state (default: $USER)")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := parseFlags(fs, args[1:], out, spendUsage); err != nil {
 		return 2, err
 	}
 	if sub != "status" && sub != "resume" {
@@ -111,7 +114,7 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 
 func limitText(v float64) string {
 	if v <= 0 {
-		return "off"
+		return "none"
 	}
 	return fmt.Sprintf("%.2f USD", v)
 }
@@ -135,7 +138,7 @@ func writeSpendStatus(out io.Writer, c common, s spend.Status, budget bool) {
 	}
 	caps := func(n int) string {
 		if n <= 0 {
-			return "off"
+			return "no limit"
 		}
 		return fmt.Sprint(n)
 	}

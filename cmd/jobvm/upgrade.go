@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	_ "embed"
 	"errors"
@@ -206,12 +207,15 @@ type upgradeOpts struct {
 	DryRun          bool
 	ControllerImage string
 	Dir             string // the Terraform root that jobvm init wrote
-	AllowDowngrade  bool
-	Changelog       string // CHANGELOG.md text
+	// DirFound: the user gave no --dir, and ./jobvm-install has a main.tf of
+	// this install. The command then asks before it changes the file.
+	DirFound       bool
+	AllowDowngrade bool
+	Changelog      string // CHANGELOG.md text
 }
 
 func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
-	o, err := parseUpgrade(args)
+	o, err := parseUpgrade(args, out)
 	if err != nil {
 		return 2, err
 	}
@@ -223,21 +227,27 @@ func upgradeCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 }
 
 // parseUpgrade reads and checks the arguments of "jobvm upgrade".
-func parseUpgrade(args []string) (upgradeOpts, error) {
+func parseUpgrade(args []string, out io.Writer) (upgradeOpts, error) {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	var o upgradeOpts
 	o.c.bindInstall(fs)
-	fs.StringVar(&o.To, "to", "", "the target release version, for example 0.2.0 (required)")
+	fs.StringVar(&o.To, "to", "", "the target release version, for example 0.2.0 (default: the version of this CLI)")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan and the steps; change no file")
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image of the target version (default: the current image path with the tag TO)")
-	fs.StringVar(&o.Dir, "dir", "", "the Terraform root (jobvm init folder). Without --dry-run, the command updates its main.tf (a local file only)")
+	fs.StringVar(&o.Dir, "dir", "", "the Terraform root with the main.tf of the install. Without --dry-run, the command updates main.tf (a local file only) and keeps a copy (default: ./jobvm-install when it has the main.tf of this install; then the command asks first)")
 	fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "allow a target version lower than the installed version (a rollback)")
 	clPath := fs.String("changelog", "", "read the release notes of this file (CHANGELOG.md or docs/release-notes.md) instead of the copy in the binary")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, upgradeUsage); err != nil {
 		return o, err
 	}
-	if o.To == "" || fs.NArg() > 0 {
-		return o, errors.New("usage: jobvm upgrade --to VERSION [--dry-run] [--dir DIR] [--controller-image IMAGE] --project P")
+	if fs.NArg() > 0 {
+		return o, errors.New("usage: jobvm upgrade [--to VERSION] [--dry-run] [--dir DIR] [--controller-image IMAGE] --project P")
+	}
+	if o.To == "" {
+		if !releaseCLI() {
+			return o, errors.New("this CLI is a development build: give the target version with --to VERSION")
+		}
+		o.To = version
 	}
 	if _, err := jobvmversion.Parse(o.To); err != nil {
 		return o, fmt.Errorf("--to: %w", err)
@@ -248,8 +258,16 @@ func parseUpgrade(args []string) (upgradeOpts, error) {
 			return o, err
 		}
 	}
+	if o.Dir == "" {
+		if _, ok := readMainTF(installDir); ok {
+			o.Dir, o.DirFound = installDir, true
+		}
+	}
 	if err := o.useMainTF(); err != nil {
-		return o, err
+		if !o.DirFound {
+			return o, err
+		}
+		o.Dir, o.DirFound = "", false // the folder is of another install
 	}
 	if err := o.c.check(); err != nil {
 		return o, err
@@ -264,6 +282,9 @@ func parseUpgrade(args []string) (upgradeOpts, error) {
 	}
 	return o, nil
 }
+
+// installDir is the default folder of jobvm install.
+const installDir = "jobvm-install"
 
 // useMainTF takes the project, the region and the name of the install from
 // the main.tf of --dir. The command changes that file, so a flag with
@@ -342,6 +363,9 @@ type upgradePlan struct {
 	// main.tf has no controller_image line, so the module version pins
 	// the image (terraform/release.tf). Then no image build is necessary.
 	Public bool
+	// Upload is true when a bundle of the target version is not there and the
+	// controller does not copy it.
+	Upload bool
 	// CopyFrom is the release location (release_base_url) when the
 	// controller of the target version copies the missing bundles at
 	// start. "" when the bundles need an upload.
@@ -508,16 +532,19 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 			ok, err := gcpdoctor.ObjectExists(ctx, api, bk, name)
 			switch {
 			case err != nil:
+				p.Upload = true
 				p.add(upWarn, "%s %s: cannot read %s: %v", b.name, arch, obj, err)
 			case ok:
 				p.add(upOK, "%s %s of %s is in the bucket", b.name, arch, o.To)
 			default:
 				relPath, copies := releasePath(name)
 				if p.CopyFrom == "" || bk != v.ArtifactsBucket || !copies {
+					p.Upload = true
 					p.add(upBlock, "%s %s of %s is not in the bucket (%s); upload it before the controller (step 1)", b.name, arch, o.To, obj)
 					continue
 				}
 				if err := rel.Head(ctx, o.To, relPath); err != nil {
+					p.Upload = true
 					p.add(upWarn, "%s %s of %s is not in the bucket (%s); the copy will fail: %v; upload it before the controller (step 1)", b.name, arch, o.To, obj, err)
 					continue
 				}
@@ -535,6 +562,13 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 		var b []byte
 		b, tfErr = os.ReadFile(filepath.Join(o.Dir, "main.tf"))
 		tfText = string(b)
+	}
+	if ferr == nil && jobvmversion.Compare(tv, fv) == 0 && len(v.Mismatch()) == 0 && o.ControllerImage == "" && len(p.Checks) == okChecks(p.Checks) {
+		same, _, _ := rewriteMainTF(tfText, o.To, "")
+		if o.Dir == "" || tfErr == nil && same == tfText {
+			fmt.Fprintf(out, "jobvm upgrade: %s on %s/%s\nNothing to do: the install has version %s, and each part of it has this version.\n", o.c.name, o.c.project, o.c.region, o.To)
+			return 0, nil
+		}
 	}
 	p.Public = o.ControllerImage == "" && usesPublicImage(tfText, o.Dir != "" && tfErr == nil, v.Image)
 	p.Image = o.ControllerImage
@@ -588,12 +622,80 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 	}
 	if o.Dir != "" && p.TFNew != "" && !o.DryRun {
 		path := filepath.Join(o.Dir, "main.tf")
+		if o.DirFound && !confirmMainTF(out, path) {
+			fmt.Fprintf(out, "\n%s did not change. To change it with no question: --dir %s\n", path, core.ShellQuote(o.Dir))
+			return 0, nil
+		}
+		old, err := keepMainTF(path, p.From, tfText)
+		if err != nil {
+			return 2, err
+		}
 		if err := os.WriteFile(path, []byte(p.TFNew), 0o644); err != nil {
 			return 2, err
 		}
-		fmt.Fprintf(out, "\nUpdated %s. Run step 3 now: terraform init -upgrade, then plan, then apply.\n", path)
+		fmt.Fprintf(out, "\nUpdated %s. The file of before is %s.\nRun step 3 now: %s init -upgrade, then plan, then apply. Or: jobvm apply --dir %s\n", path, old, defaultIaC(), core.ShellQuote(o.Dir))
 	}
 	return 0, nil
+}
+
+// okChecks counts the checks with no problem.
+func okChecks(cs []upCheck) (n int) {
+	for _, c := range cs {
+		if c.Status == upOK {
+			n++
+		}
+	}
+	return n
+}
+
+// confirmMainTF asks before the change of a main.tf that no flag named.
+// With no terminal, the answer is no.
+func confirmMainTF(out io.Writer, path string) bool {
+	if !atTerminal() {
+		return false
+	}
+	fmt.Fprintf(out, "\nChange %s now (the lines of step 3)? [y/N]: ", path)
+	line, _ := bufio.NewReader(stdin).ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
+}
+
+// keepMainTF writes a copy of main.tf beside it. A copy of the same version
+// stays: a second run before the apply must not replace the first file.
+func keepMainTF(path, from, text string) (string, error) {
+	if _, err := jobvmversion.Parse(from); err != nil {
+		from = "upgrade"
+	}
+	old := path + ".before-" + from
+	f, err := os.OpenFile(old, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return old, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(text)
+	return old, errors.Join(err, f.Close())
+}
+
+// summary is the first sentence of the plan.
+func (p *upgradePlan) summary(from string) string {
+	count := func(status, word string) string {
+		n := 0
+		for _, c := range p.Checks {
+			if c.Status == status {
+				n++
+			}
+		}
+		if n == 1 {
+			return "1 " + word
+		}
+		return fmt.Sprintf("%d %ss", n, word)
+	}
+	if p.blocked() {
+		return fmt.Sprintf("You cannot change this install from %s to %s yet: %s, %s (see Checks).", from, p.To, count(upBlock, "problem"), count(upWarn, "warning"))
+	}
+	return fmt.Sprintf("You can change this install from %s to %s: 0 problems, %s. Jobs that run now finish on their VMs.", from, p.To, count(upWarn, "warning"))
 }
 
 func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
@@ -604,6 +706,7 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		from = "unknown"
 	}
 	w("jobvm upgrade: %s on %s/%s, %s -> %s", o.c.name, o.c.project, o.c.region, from, p.To)
+	w("%s", p.summary(from))
 	w("")
 	w("Installed parts:")
 	for _, part := range v.Parts() {
@@ -650,20 +753,22 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	if tfdir == "" {
 		tfdir = "DIR"
 	}
+	iac := defaultIaC()
 	w("Steps (in this order):")
-	if p.CopyFrom != "" && (p.CachePath != "" || p.OtelPath != "") {
-		w("1. Bundles of %s: no upload is necessary. After step 3, the controller of %s copies the missing bundles from %s into the artifacts bucket.", p.To, p.To, p.CopyFrom)
-		w("   A VM that starts before the copy ends has no cache in its first job. To prevent this, or when a check says that the copy will fail, upload the bundles first:")
-	} else {
+	switch {
+	case p.CachePath == "" && p.OtelPath == "":
+		w("1. Bundles: nothing to do (the cache and jobvm-otelcol are off).")
+	case !p.Upload && p.CopyFrom != "":
+		w("1. Bundles of %s: nothing to do. After step 3, the controller copies the missing bundles from the release. To upload them before: %s", p.To, docsurl.URL("docs/upgrade.md#order-of-the-upgrade-steps"))
+	case !p.Upload:
+		w("1. Bundles of %s: nothing to do (they are in the bucket).", p.To)
+	default:
 		w("1. Upload the bundles of %s. Upload first: running VMs keep the old folder, and new VMs get the new folder only after step 3.", p.To)
-	}
-	if p.Repo != "" {
-		writeReleaseBundleSteps(w, p)
-	} else {
-		writeSourceBundleSteps(w, p)
-	}
-	if p.CachePath == "" && p.OtelPath == "" {
-		w("   (no bundles: the cache and jobvm-otelcol are off)")
+		if p.Repo != "" {
+			writeReleaseBundleSteps(w, p)
+		} else {
+			writeSourceBundleSteps(w, p)
+		}
 	}
 	img := p.Image
 	if img == "" {
@@ -703,10 +808,16 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	} else {
 		w("   in the module block: source ...?ref=v%s, controller_image = %q, jobvm_version = %q", p.To, img, p.To)
 	}
-	w("   terraform -chdir=%s init -upgrade && terraform -chdir=%s plan -out tfplan", core.ShellQuote(tfdir), core.ShellQuote(tfdir))
+	w("   %s -chdir=%s init -upgrade && %s -chdir=%s plan -out tfplan", iac, core.ShellQuote(tfdir), iac, core.ShellQuote(tfdir))
 	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths), and the changes that the upgrade notes name.")
 	w("   With alerts on, expect also a replacement of time_sleep.alert_metrics[0]. It is only a timer (60 s): no alert and no data goes. Then:")
-	w("   terraform -chdir=%s apply tfplan", core.ShellQuote(tfdir))
+	w("   %s -chdir=%s apply tfplan", iac, core.ShellQuote(tfdir))
+	w("   When the apply stops with \"API has not been used in project\", a new API is not ready yet. Wait 5 minutes, then run the plan and the apply again: Terraform continues where it stopped.")
+	down := ""
+	if o.AllowDowngrade {
+		down = " --allow-downgrade"
+	}
+	w("   Or let jobvm run these commands, check the plan and ask you: jobvm apply --dir %s%s", core.ShellQuote(tfdir), down)
 	w("4. Verify:")
 	w("   jobvm doctor %s --stage deployed --only gcp.versions,gcp.cache,gcp.run", flags)
 	w("   jobvm doctor %s", flags)

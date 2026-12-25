@@ -12,6 +12,8 @@ import (
 	"context"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/events"
+	"strings"
 	"time"
 
 	"github.com/jobvm/cli/internal/provision"
@@ -34,11 +36,11 @@ func (c *Checker) provisioning(ctx context.Context) provider.Result {
 	now := c.now()
 	b, err := provision.ReadBrake(ctx, st, env)
 	if err != nil {
-		return apiErr("launch brake state", err)
+		return c.stateErr("launch brake state", err)
 	}
 	fs, err := provision.ReadFailures(ctx, st, env)
 	if err != nil {
-		return apiErr("provisioning failure state", err)
+		return c.stateErr("provisioning failure state", err)
 	}
 	recent := provision.Since(fs, now.Add(-provisionWindow))
 	var details []string
@@ -59,19 +61,30 @@ func (c *Checker) provisioning(ctx context.Context) provider.Result {
 	if !b.LastAssign.IsZero() {
 		details = append(details, "last job assignment: "+b.LastAssign.UTC().Format(time.RFC3339))
 	}
+	details = append(details, fmt.Sprintf("the launch brake was on %d times so far", b.Trips))
+	nJobs := fmt.Sprintf("%d jobs", len(recent))
+	if len(recent) == 1 {
+		nJobs = "1 job"
+	}
 	var res provider.Result
 	switch {
 	case b.On:
-		res = warn("check https://www.githubstatus.com and the runner VM logs; the brake goes off at the next job assignment",
-			"launch brake ON since %s: %d new VMs got no job from GitHub; new launches wait (one probe VM at a time)",
+		res = warn("check https://www.githubstatus.com and the runner VM logs; this ends when GitHub gives a job to a new VM",
+			"JobVM starts only one VM at a time since %s: the last %d new VMs got no job from GitHub. New jobs wait",
 			b.Since.UTC().Format(time.RFC3339), b.Launches)
 	case len(recent) > 0:
-		res = warn("read the reason of each job; for quota run `jobvm quota`, for capacity allow more zones or families; "+
+		res = warn("read the reason of each job; if a quota is full, run `jobvm quota plan`; if Google has no free VM, allow more zones or families; "+
 			docsurl.Links("add the App permission \"checks: write\" to show a check run on the commit (docs/github-apps.md)"),
-			"%d jobs got no runner after all retries in the last 24 h (newest: job %d, %s)", len(recent), recent[0].JobID, recent[0].Reason)
+			"JobVM could not start a VM for %s in the last 24 hours (newest: job %d, %s)", nJobs, recent[0].JobID, recent[0].Reason)
 	default:
-		res = pass("launch brake off; no provisioning failure in the last 24 h (brake trips so far: %d)", b.Trips)
+		res = pass("Each job got a VM in the last 24 hours")
 	}
 	res.Details = details
+	if res.Status == provider.Warn {
+		for _, f := range recent {
+			res.Items = append(res.Items, provider.Item{Name: fmt.Sprintf("Job %d, %s", f.JobID, f.Repo), Severity: provider.High,
+				Problem: strings.TrimSuffix(events.ReasonWords(events.ProvisionFailed, events.Reason(f.Reason))+": "+f.Detail, ": ")})
+		}
+	}
 	return res
 }

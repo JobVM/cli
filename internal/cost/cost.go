@@ -73,6 +73,8 @@ type Job struct {
 	// WorkflowName is the workflow name as GitHub gives it. Workflow is
 	// its GCE label value.
 	WorkflowName string
+	WorkflowPath string  // provider.CostRecord.WorkflowPath
+	StartSeconds float64 // provider.CostRecord.StartSeconds
 	Created      time.Time
 	Deleted      time.Time
 	// Stopped is the power-off of a VM that was not live at the delete
@@ -89,6 +91,9 @@ type Job struct {
 	// VM of a hedge pair). Its record has no GitHub-hosted price: a job
 	// has that price once, in the record of the VM that ran it.
 	Unused bool
+	// Ran is the job that ran on the VM, when it is not the job above (a
+	// runner swap). The workflow file and the times are then of this job.
+	Ran *provider.CostJob
 }
 
 // Record computes the estimate of a job and the GitHub-hosted price for the same minutes.
@@ -134,6 +139,11 @@ func (j Job) Record() provider.CostRecord {
 		rec.Unused = true
 		return rec
 	}
+	if x := j.Ran; x != nil {
+		rec.MadeFor = &provider.CostJob{Job: rec.Job, Repo: rec.Repo, Workflow: rec.Workflow, WorkflowName: rec.WorkflowName}
+		rec.Job, rec.Repo, rec.Workflow, rec.WorkflowName = x.Job, x.Repo, x.Workflow, x.WorkflowName
+	}
+	rec.WorkflowPath, rec.StartSeconds, rec.JobSeconds = j.WorkflowPath, max(j.StartSeconds, 0), max(j.JobSeconds, 0)
 	if p, ok := GitHubPerMinute(j.Arch, j.CPU, j.GPU); ok {
 		rec.GitHubMinutes = BilledMinutes(ghSecs)
 		rec.GitHubUSD = rec.GitHubMinutes * p
@@ -142,16 +152,25 @@ func (j Job) Record() provider.CostRecord {
 }
 
 // LogArgs returns the slog key-value pairs of the "cost: job estimate" line.
-// FromFields reads them back.
+// FromFields reads them back. After a runner swap, "job", "repo" and the
+// workflow stay those of the VM labels, and the fields "ran_*" have all facts
+// of the job that ran: no field names a fact of the other job.
 func LogArgs(r provider.CostRecord, hourly float64) []any {
-	return []any{
+	var ran []any
+	if r.MadeFor != nil {
+		ran = []any{"ran_job", r.Job, "ran_repo", r.Repo, "ran_workflow", r.Workflow, "ran_workflow_name", r.WorkflowName,
+			"ran_workflow_path", r.WorkflowPath, "ran_start_seconds", round(r.StartSeconds, 1), "ran_job_seconds", round(r.JobSeconds, 1)}
+		r = r.ByMadeFor()
+	}
+	return append([]any{
 		"job", r.Job, "vm", r.VM, "repo", r.Repo, "workflow", r.Workflow,
 		"machine_type", r.MachineType, "family", r.Family, "region", r.Region,
 		"spot", r.Spot, "seconds", round(r.Seconds, 1), "run_seconds", round(r.RunSeconds, 1), "usd", round(r.USD, 6),
 		"hourly_usd", round(hourly, 6),
 		"github_minutes", r.GitHubMinutes, "github_usd", round(r.GitHubUSD, 6),
 		"unused", r.Unused, "on_demand_usd", round(r.OnDemandUSD, 6), "workflow_name", r.WorkflowName,
-	}
+		"workflow_path", r.WorkflowPath, "start_seconds", round(r.StartSeconds, 1), "job_seconds", round(r.JobSeconds, 1),
+	}, ran...)
 }
 
 func round(v float64, digits int) float64 {
@@ -172,14 +191,45 @@ func FromFields(t time.Time, f map[string]any) (provider.CostRecord, bool) {
 	if _, ok := f["usd"]; !ok {
 		return provider.CostRecord{}, false
 	}
-	return provider.CostRecord{
+	r := provider.CostRecord{
 		Time: t, Job: str(f["job"]), VM: str(f["vm"]), Repo: str(f["repo"]), Workflow: str(f["workflow"]),
 		MachineType: str(f["machine_type"]), Family: str(f["family"]), Region: str(f["region"]),
 		Spot: str(f["spot"]) == "true", Seconds: num(f["seconds"]), RunSeconds: num(f["run_seconds"]), USD: num(f["usd"]),
 		GitHubMinutes: num(f["github_minutes"]), GitHubUSD: num(f["github_usd"]),
 		Unused: str(f["unused"]) == "true", OnDemandUSD: num(f["on_demand_usd"]),
-		WorkflowName: str(f["workflow_name"]),
-	}, true
+		WorkflowName: str(f["workflow_name"]), WorkflowPath: str(f["workflow_path"]),
+		StartSeconds: num(f["start_seconds"]), JobSeconds: num(f["job_seconds"]),
+	}
+	if repo := str(f["ran_repo"]); repo != "" {
+		r.MadeFor = &provider.CostJob{Job: r.Job, Repo: r.Repo, Workflow: r.Workflow, WorkflowName: r.WorkflowName}
+		r.Job, r.Repo, r.Workflow, r.WorkflowName = str(f["ran_job"]), repo, str(f["ran_workflow"]), str(f["ran_workflow_name"])
+		r.WorkflowPath, r.StartSeconds, r.JobSeconds = str(f["ran_workflow_path"]), num(f["ran_start_seconds"]), num(f["ran_job_seconds"])
+	}
+	return r, true
+}
+
+// RanOn tells which job ran on a VM, from the events that a reader has in
+// memory. A cost line of a controller before the fields "ran_*" names only the
+// job that the VM was made for.
+type RanOn map[string]string // VM name: job ID; "": two jobs name the VM
+
+// Add notes that the job ran on the VM.
+func (x RanOn) Add(vm, job string) {
+	if vm == "" || job == "" || job == "0" {
+		return
+	}
+	if old, ok := x[vm]; ok && old != job {
+		job = ""
+	}
+	x[vm] = job
+}
+
+// Job is the job that gets the cost of the record.
+func (x RanOn) Job(r provider.CostRecord) string {
+	if r.Unused || r.MadeFor != nil || x[r.VM] == "" {
+		return r.Job
+	}
+	return x[r.VM]
 }
 
 func str(v any) string {

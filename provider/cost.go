@@ -26,16 +26,18 @@ const LabelJob = "jobvm-job"
 
 // CostRecord is one "cost: job estimate" log line of the controller.
 type CostRecord struct {
-	Time        time.Time `json:"time"`
-	Job         string    `json:"job,omitempty"` // GitHub job ID; empty for a VM without a job
-	VM          string    `json:"vm,omitempty"`
-	Repo        string    `json:"repo"` // owner/name
-	Workflow    string    `json:"workflow"`
-	MachineType string    `json:"machine_type"`
-	Family      string    `json:"family,omitempty"`
-	Region      string    `json:"region,omitempty"`
-	Spot        bool      `json:"spot"`
-	Seconds     float64   `json:"seconds"` // VM life, create to delete
+	Time time.Time `json:"time"`
+	// Job, Repo and the workflow are of the job that ran on the VM. For a VM
+	// that ran no job, they are of the job that the VM was made for.
+	Job         string  `json:"job,omitempty"` // GitHub job ID; empty for a VM without a job
+	VM          string  `json:"vm,omitempty"`
+	Repo        string  `json:"repo"` // owner/name
+	Workflow    string  `json:"workflow"`
+	MachineType string  `json:"machine_type"`
+	Family      string  `json:"family,omitempty"`
+	Region      string  `json:"region,omitempty"`
+	Spot        bool    `json:"spot"`
+	Seconds     float64 `json:"seconds"` // VM life, create to delete
 	// RunSeconds is the run time of a VM that powered off before its
 	// delete: create to the power-off. The VM part of USD ends there, and
 	// the disk part ends at the delete. 0: the VM ran to the delete.
@@ -57,6 +59,34 @@ type CostRecord struct {
 	// the GCE label value of it (lowercase, [a-z0-9_-], 63 characters at
 	// most), the value of the billing export label. Empty: not known.
 	WorkflowName string `json:"workflow_name,omitempty"`
+	// WorkflowPath is the workflow file of the run
+	// (".github/workflows/ci.yml"), when the controller knew it without a
+	// call. A workflow with run-name has another WorkflowName in each run.
+	WorkflowPath string `json:"workflow_path,omitempty"`
+	// StartSeconds is the time from the job creation to the job start, and
+	// JobSeconds the time from the job start to the job end. 0: not known (a
+	// controller before these fields, or a VM with no job).
+	StartSeconds float64 `json:"start_seconds,omitempty"`
+	JobSeconds   float64 `json:"job_seconds,omitempty"`
+	// MadeFor is the job that the controller made the VM for, when another
+	// job ran on the VM (a runner swap). Nil: the same job. The labels of the
+	// VM, and so the billing export, name this job. It is not in the JSON: a
+	// reader with an exclude list must not see its repository.
+	MadeFor *CostJob `json:"-"`
+}
+
+// CostJob names a job in a cost record. The fields are those of CostRecord.
+type CostJob struct{ Job, Repo, Workflow, WorkflowName string }
+
+// ByMadeFor is the record under the job that the VM was made for, as the
+// billing export has it. It has the cost of the VM. The workflow file and
+// the times are of the job that ran, so it does not have them.
+func (r CostRecord) ByMadeFor() CostRecord {
+	if m := r.MadeFor; m != nil {
+		r.Job, r.Repo, r.Workflow, r.WorkflowName, r.MadeFor = m.Job, m.Repo, m.Workflow, m.WorkflowName, nil
+		r.WorkflowPath, r.StartSeconds, r.JobSeconds = "", 0, 0
+	}
+	return r
 }
 
 // BillingRow is the real cost of one group from a billing export.

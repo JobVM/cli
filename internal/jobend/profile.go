@@ -25,6 +25,7 @@ import (
 
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/jsonguard"
+	"github.com/jobvm/cli/provider"
 )
 
 // AttrProfile is the guest attribute of the job profile.
@@ -65,7 +66,6 @@ var (
 	profileWaits  = []string{"io", "fsync", "net", "lock", "sleep", "child", "pipe", "poll", "page", "preempt", "other"}
 	profileMgrs   = []string{"apt", "npm", "pnpm", "yarn", "pip", "uv", "poetry", "go", "maven", "gradle", "cargo", "gem", "composer", "dotnet"}
 	devRE         = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
-	profileURLRE  = regexp.MustCompile(`^gs://[a-z0-9._-]{3,222}/[A-Za-z0-9._/-]{0,512}$`)
 	maxProfileCnt = uint64(maxCount)
 )
 
@@ -554,7 +554,7 @@ func (t *ProfileTLS) clean() {
 // folder sizes, the counts and the action refs.
 
 // InvSizes are the folder labels of the inventory (jobprof.Size*).
-var InvSizes = []string{"work", "workspace", "home_cache", "npm", "go_mod", "gradle", "m2", "cargo", "toolcache", "tmp",
+var InvSizes = []string{"work", "workspace", "home_cache", "npm", "go_mod", "gradle", "m2", "cargo", "toolcache", "toolcache_job", "tmp",
 	"docker_images", "docker_volumes", "docker_build_cache"}
 
 // InvCacheSizes are the tool cache folders (their sum is
@@ -933,7 +933,7 @@ func parseProfile(s string, limit int) (Profile, bool) {
 		p.CacheUse.clean()
 	}
 	p.cleanCut()
-	if !profileURLRE.MatchString(p.URL) || strings.Contains(p.URL, "..") {
+	if l, ok := provider.ParseFileLocation(p.URL); !ok || l.Prefix == "" {
 		p.URL = ""
 	}
 	errs := []string{}

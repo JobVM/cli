@@ -231,7 +231,7 @@ func (p Policy) Resolve(name, arch string) (Choice, error) {
 	if _, ok := p.Aliases[lower]; !ok {
 		ro, isRO := RunsOn[lower]
 		if !isRO {
-			return Choice{}, fmt.Errorf("%w: unknown image alias %q; this install has: %s", ErrUnknown, name, p.known())
+			return Choice{}, fmt.Errorf("%w: there is no image %q; this install has: %s", ErrUnknown, name, p.known())
 		}
 		if ro.Arch != arch {
 			return Choice{}, fmt.Errorf("%w: image %s is for arch %s, but the job asks for arch=%s", ErrUnknown, name, ro.Arch, arch)

@@ -31,12 +31,11 @@ import (
 
 func setupCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] != "gitlab" {
-		const usage = "usage: jobvm setup gitlab [--tag T] [--max-projects N] [--no-scan] [--rotate] [--yes] [--json]"
 		if len(args) == 1 && slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
-			fmt.Fprintln(out, usage)
+			fmt.Fprint(out, setupUsage)
 			return 0, nil
 		}
-		return 2, errors.New(usage)
+		return 2, errors.New("setup: want the subcommand gitlab. For the help, run: jobvm setup gitlab -h")
 	}
 	fs := flag.NewFlagSet("setup gitlab", flag.ContinueOnError)
 	var c common
@@ -49,7 +48,7 @@ func setupCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	rotate := fs.Bool("rotate", false, "give each runner of the plan a new token (with --yes); a VM that waits for a job with the old token gets no job")
 	wait := fs.Duration("wait", 2*time.Minute, "with --yes: how long to wait for the controller")
 	asJSON := fs.Bool("json", false, "print JSON")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := parseFlags(fs, args[1:], out, setupUsage); err != nil {
 		return 2, err
 	}
 	if c.provider == "gcp" {

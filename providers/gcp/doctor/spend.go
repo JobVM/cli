@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/progress"
 	"io"
 	"net/http"
@@ -87,6 +88,7 @@ func (c *Checker) spendCheck(ctx context.Context) provider.Result {
 	}
 	if len(problems) > 0 {
 		r := fail(docsurl.Links("fix the Terraform variables spend_limit_daily_usd, spend_limit_monthly_usd and budget_amount (docs/spend-controls.md), then terraform apply"), "spend settings do not fit together: %s", problems[0])
+		r.Items = core.FactItems(provider.Medium, problems...)
 		r.Details = problems
 		return r
 	}
@@ -115,6 +117,7 @@ func (c *Checker) spendCheck(ctx context.Context) provider.Result {
 	}
 	if len(warns) > 0 {
 		r := warn(docsurl.Links("check the Terraform variables spend_limit_daily_usd, spend_limit_monthly_usd and budget_amount (docs/spend-controls.md)"), "%s", warns[0])
+		r.Items = core.FactItems(provider.Medium, warns...)
 		r.Details = append(details, warns...)
 		return r
 	}
@@ -144,7 +147,7 @@ func (c *Checker) budgetSubscription(ctx context.Context, s SpendSettings) (prov
 		if IsNotFound(err) {
 			return fail(fix, "the budget push subscription %s does not exist", s.Subscription), false
 		}
-		return apiErr("get the budget push subscription", err), false
+		return c.apiErr("get the budget push subscription", err), false
 	}
 	want := strings.TrimRight(c.F.ControllerURL(), "/") + "/budget"
 	switch {

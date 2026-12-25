@@ -83,8 +83,10 @@ after the plan. Ask one time. After a yes:
    With `--json`, stdout has one JSON object at the end of the run
    ([README.md](README.md), "Read the install JSON"). The progress text
    goes to stderr.
-   Add `--fit-quotas` when the user selects it, and
-   `--state-bucket BUCKET` for a production install. When the user asks
+   The command writes the largest `max_vms` that the quotas can run now,
+   at most 10, and a smaller boot disk when the disk quota is the limit.
+   Tell the user the values of `settings` and the lines of the quota step.
+   Add `--state-bucket BUCKET` for a production install. When the user asks
    for a limit of runner VMs or vCPUs, or for another egress mode, add
    `--max-vms N`, `--max-vcpus N` or `--egress MODE`.
 2. The command stops with exit code 3 before the apply. `--yes` does
@@ -102,7 +104,9 @@ after the plan. Ask one time. After a yes:
    not fix: `gcp.installs`, `gcp.sa-controller`, `gcp.sa-runner`, and
    `gcp.run` "not found". Give the user the steps of the GitHub App
    (manual step 6). Do not run the `output -raw setup_url` command
-   yourself.
+   yourself. Do not run `jobvm install` in a terminal that you control
+   (tmux, a pty) to open the setup page: that step is for the user. With
+   `--no-browser` or `JOBVM_NO_BROWSER=1`, the command opens no page.
 5. After the user installed the App, do manual step 6 (the `github`
    stage) and manual step 7 (the first job).
 
@@ -113,6 +117,12 @@ when it changes something), then run the same command again. It reads
 the state and skips the done steps. Exit code 2 is an error; report it.
 Exit code 3 is the stop before the apply: the plan needs the approval
 of the user (step 2). Exit code 3 is not a FAIL.
+
+To change an install later, edit `main.tf`, then run
+`jobvm apply --dir jobvm-install --json`. It stops with exit code 3. Show
+the user `plan.summary` and `plan.cautions`. Only after a clear yes, run
+`approve_command`: it has the fingerprint of the plan. Run it only in the
+folder of the user's own install: a `main.tf` is code.
 
 When a job waits in the queue or fails, read
 [../troubleshooting.md](https://jobvm.dev/docs/troubleshooting).
@@ -416,6 +426,9 @@ approval) `terraform -chdir=jobvm-install apply tfplan`. The URL is
 user reads the login token with
 `gcloud secrets versions access latest --secret=NAME-console-token --project=PROJECT`
 (`NAME` is the install name, default `jobvm`).
+After this login, the console offers a passkey, so the user does not need
+the token each time
+([architecture.md](https://jobvm.dev/docs/architecture#sign-in-with-a-passkey)).
 
 ## IAM for apply
 
@@ -447,6 +460,11 @@ user. `pre.gcp.iam` then shows if a permission is missing.
 - `roles/logging.configWriter`
 - `roles/bigquery.admin` (it has the permissions of
   `roles/bigquery.dataEditor` and `roles/bigquery.dataOwner`)
+- `roles/datastore.owner`, only with `enable_console = true` or
+  `console_iap_members`: the apply makes the
+  [database of the console](https://jobvm.dev/docs/observability#the-database-of-the-console).
+  `pre.gcp.iam` does not test this permission. Without the role, set
+  `console_database = "none"`.
 - `roles/pubsub.admin` (the egress alert topic, on by default:
   `egress_baseline`)
 - `roles/monitoring.editor` in place of

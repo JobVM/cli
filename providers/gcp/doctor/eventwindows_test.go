@@ -67,16 +67,25 @@ func (l *timeLogs) Post(ctx context.Context, _ string, in, out any) error {
 			return err
 		}
 	}
+	// The limits of the filter, read one time: there can be 20,000 lines.
+	type limit struct {
+		op string
+		at time.Time
+	}
+	var limits []limit
+	for _, m := range reTime.FindAllStringSubmatch(filter, -1) {
+		b, err := time.Parse(time.RFC3339Nano, m[2])
+		if err != nil {
+			return err
+		}
+		limits = append(limits, limit{m[1], b})
+	}
 	var match []timeLine
 	for _, x := range l.lines {
 		ok := true
-		for _, m := range reTime.FindAllStringSubmatch(filter, -1) {
-			b, err := time.Parse(time.RFC3339Nano, m[2])
-			if err != nil {
-				return err
-			}
-			c := x.at.Compare(b)
-			ok = ok && (m[1] == ">=" && c >= 0 || m[1] == "<=" && c <= 0 || m[1] == "<" && c < 0)
+		for _, m := range limits {
+			c := x.at.Compare(m.at)
+			ok = ok && (m.op == ">=" && c >= 0 || m.op == "<=" && c <= 0 || m.op == "<" && c < 0)
 		}
 		if ok {
 			match = append(match, x)
@@ -170,9 +179,9 @@ func TestReadEventsTogetherSame(t *testing.T) {
 func TestReadEventsTogetherBorders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		since, end := now.Add(-24*time.Hour), now.Add(-time.Minute)
-		step := end.Sub(since) / eventWindows
+		step := end.Sub(since) / (readerWindows * eventReaders)
 		ls := []timeLine{{now, "n0"}, {end, "e0"}, {end, "e1"}, {end, "e2"}}
-		for i := 1; i <= eventWindows; i++ {
+		for i := 1; i <= (readerWindows * eventReaders); i++ {
 			at := end.Add(-time.Duration(i) * step)
 			ls = append(ls, timeLine{at.Add(1), fmt.Sprint("a", i)}, timeLine{at, fmt.Sprint("b", i)}, timeLine{at.Add(-1), fmt.Sprint("c", i)})
 		}
@@ -236,7 +245,7 @@ func TestReadEventsTogetherCalls(t *testing.T) {
 		l = &timeLogs{lines: even, cap: 220, took: 3 * time.Second}
 		start := time.Now()
 		got, err := readWindows(t.Context(), l, 5000)
-		if took := time.Since(start); err != nil || len(got) != 5000 || l.calls > 23+eventWindows || took > 27*time.Second {
+		if took := time.Since(start); err != nil || len(got) != 5000 || l.calls > 23+(readerWindows*eventReaders) || took > 27*time.Second {
 			t.Errorf("%d lines, %d calls in %s, %v", len(got), l.calls, took, err)
 		}
 	})
@@ -432,14 +441,18 @@ func TestReadEventsTogetherMemory(t *testing.T) {
 func TestEventLinesKeep(t *testing.T) {
 	const line = `{"insertId":"a","timestamp":"2026-12-22T10:00:00.5Z","logName":"l","jsonPayload":{"jobvm_event":1,"event":"job.timeline","reason":"complete","job_id":"7","attempt":2,"spot":true,"duration_ms":1500,"details":{"phases_ms":{"job":1000,"boot":null},"profile":{"a":[1,2]},"conclusion":"success"}}}`
 	read := func(keep []string) events.Record {
-		p := eventPage{Entries: eventLines{keep: keep}}
+		var got events.Record
+		p := eventPage{Entries: eventLines{keep: keep, parse: eventLineParser(func(r events.Record) error { got = r; return nil })}}
 		if err := json.Unmarshal([]byte(`{"entries":[`+line+`,{"insertId":"b","textPayload":"no event"}],"nextPageToken":"n"}`), &p); err != nil {
 			t.Fatal(err)
 		}
-		if ls := p.Entries.lines; len(ls) != 2 || !ls[0].ok || ls[1].ok || p.Next != "n" {
+		if ls := p.Entries.lines; len(ls) != 2 || ls[0].give == nil || ls[1].give != nil || p.Next != "n" {
 			t.Fatalf("lines %+v", p)
 		}
-		return p.Entries.lines[0].rec
+		if err := p.Entries.lines[0].give(); err != nil {
+			t.Fatal(err)
+		}
+		return got
 	}
 	var e LogEntry
 	if err := json.Unmarshal([]byte(line), &e); err != nil {

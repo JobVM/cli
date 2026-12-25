@@ -50,6 +50,8 @@ func (c *Checker) ebpfMetrics(ctx context.Context) provider.Result {
 	worse := func(f, line string) {
 		r.Status = core.Worse(r.Status, provider.Warn)
 		warns = append(warns, line)
+		r.Items = append(r.Items, core.FactItem(provider.Low, line))
+		r.Steps = core.AddStep(r.Steps, f)
 		if fix == "" {
 			fix = f
 		}

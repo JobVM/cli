@@ -24,11 +24,10 @@ type CheckRun struct {
 	At         time.Time
 }
 
-// CreateCheckRun posts a completed check run and returns its ID.
-func (c *Client) CreateCheckRun(ctx context.Context, t Target, cr CheckRun) (int64, error) {
+// body is the JSON body of a completed check run.
+func (cr CheckRun) body() map[string]any {
 	body := map[string]any{
 		"name":         cr.Name,
-		"head_sha":     cr.HeadSHA,
 		"status":       "completed",
 		"conclusion":   cr.Conclusion,
 		"completed_at": cr.At.UTC().Format(time.RFC3339),
@@ -37,6 +36,20 @@ func (c *Client) CreateCheckRun(ctx context.Context, t Target, cr CheckRun) (int
 	if cr.DetailsURL != "" {
 		body["details_url"] = cr.DetailsURL
 	}
+	return body
+}
+
+// UpdateCheckRun writes a completed check run again (a new title, text or
+// conclusion). HeadSHA is not used: a check run keeps its commit.
+func (c *Client) UpdateCheckRun(ctx context.Context, t Target, id int64, cr CheckRun) error {
+	path := fmt.Sprintf("/repos/%s/%s/check-runs/%d", url.PathEscape(t.Owner), url.PathEscape(t.Repo), id)
+	return c.do(ctx, t.InstallationID, http.MethodPatch, path, cr.body(), nil)
+}
+
+// CreateCheckRun posts a completed check run and returns its ID.
+func (c *Client) CreateCheckRun(ctx context.Context, t Target, cr CheckRun) (int64, error) {
+	body := cr.body()
+	body["head_sha"] = cr.HeadSHA
 	var out struct {
 		ID int64 `json:"id"`
 	}

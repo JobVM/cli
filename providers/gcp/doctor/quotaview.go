@@ -502,14 +502,13 @@ func BurstRequest(h quotawire.Hint) QuotaRequest {
 			h.Region, num(h.Ask), h.Unit(), num(h.Limit), h.Fits)}
 }
 
-// burstHints adds the burst hints of the quota view of the controller to
-// the result of gcp.quota-headroom: a WARN with the hint for each quota
-// that skipped launch options in the last 24 h. It returns the hints and
-// the stored view.
+// burstHints returns the burst hints of the stored quota view of the
+// controller, one for each quota that skipped launch options in the last 24 h,
+// and the view.
 func (c *Checker) burstHints(ctx context.Context, st apiState, r *provider.Result) ([]quotawire.Hint, quotawire.Snapshot) {
 	raw, _, err := st.Get(ctx, quotawire.StateKey(c.F.Get("JOBVM_ENV", "production")))
 	if err != nil {
-		r.Details = append(r.Details, r.ReadErrors.Line("cannot read the quota view of the launcher: "+core.Trunc(err.Error(), 100)))
+		r.Details = append(r.Details, r.ReadErrors.Line("cannot read the quota view of the launcher: "+err.Error()))
 	}
 	if err != nil || len(raw) == 0 {
 		return nil, quotawire.Snapshot{}
@@ -519,30 +518,40 @@ func (c *Checker) burstHints(ctx context.Context, st apiState, r *provider.Resul
 		r.Details = append(r.Details, r.ReadErrors.Line("bad quota view state of the launcher: "+core.Trunc(err.Error(), 100)))
 		return nil, quotawire.Snapshot{}
 	}
-	hs := quotawire.Hints(s, c.now())
-	if len(hs) == 0 {
-		return nil, s
+	return quotawire.Hints(s, c.now()), s
+}
+
+// askAs gives the hints the values of the requests, so a hint and its request
+// name one value.
+func askAs(hs []quotawire.Hint, reqs []QuotaRequest) {
+	for i, h := range hs {
+		for _, q := range reqs {
+			if q.Key == KeyForMetric(h.Region, h.Metric) {
+				hs[i].Ask = q.Value
+			}
+		}
 	}
-	var texts, names []string
+}
+
+// burstTexts adds the hints to the result of gcp.quota-headroom: a WARN with
+// one line for each.
+func burstTexts(r *provider.Result, hs []quotawire.Hint, reqs []QuotaRequest) {
+	if len(hs) == 0 {
+		return
+	}
+	askAs(hs, reqs)
+	var texts []string
 	for _, h := range hs {
 		texts = append(texts, h.Text())
-		names = append(names, h.Name()+" "+h.Region)
 		r.Details = append(r.Details, "burst: "+h.Text())
 	}
 	if r.Status != provider.Fail {
 		r.Status = provider.Warn
 	}
 	msg := strings.Join(texts, "; ")
-	// The hints start with the quota that skipped the most launch options.
-	brief := "quotas limit bursts (24 h): " + firstNames(names)
-	if old := cmp.Or(r.Brief, r.Reason); old != "" {
-		brief += "; " + old
-	}
-	r.Brief = brief
 	if r.Reason == "" {
 		r.Reason = msg
 	} else {
 		r.Reason = msg + "; " + r.Reason
 	}
-	return hs, s
 }

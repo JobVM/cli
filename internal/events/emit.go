@@ -51,6 +51,10 @@ type Event struct {
 	// table has at most 10,000 columns: no key comes from a job, a workflow
 	// file or a repository. Use a list of objects with a name.
 	Details map[string]any
+
+	// At is the time of the log line. Emit sets it before it calls the
+	// observers, so that a store of the events has the same time as the log.
+	At time.Time `json:"-"`
 }
 
 // Emitter writes events. A nil *Emitter writes nothing.
@@ -136,6 +140,11 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	if !Valid(ev.Name, ev.Reason) {
 		ev.Reason = Other
 	}
+	now := time.Now
+	if e.Now != nil {
+		now = e.Now
+	}
+	ev.At = now().UTC().Truncate(time.Millisecond)
 	if e.Count != nil {
 		e.Count(ctx, string(ev.Name), string(ev.Reason))
 	}
@@ -154,11 +163,7 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	if e.Log == nil {
 		return
 	}
-	now := time.Now
-	if e.Now != nil {
-		now = e.Now
-	}
-	r := slog.NewRecord(now().UTC().Truncate(time.Millisecond), slog.LevelInfo, "event "+string(ev.Name), 0)
+	r := slog.NewRecord(ev.At, slog.LevelInfo, "event "+string(ev.Name), 0)
 	r.AddAttrs(slog.Int("jobvm_event", SchemaVersion),
 		slog.String("event", string(ev.Name)), slog.String("reason", string(ev.Reason)))
 	str := func(k, v string) {

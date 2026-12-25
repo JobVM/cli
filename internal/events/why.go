@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/quotaname"
 	"github.com/jobvm/cli/internal/scrub"
 	"github.com/jobvm/cli/internal/textcut"
 )
@@ -493,7 +494,7 @@ func explainRecord(r *Record, all []Record) (Why, bool) {
 		case Denied:
 			return explainDenied(r)
 		case Error:
-			return why("the controller could not put the job in its queue", "wait 10 minutes: the controller asks GitHub for the webhook again. If the job still waits, "+nextErrors)
+			return why("JobVM could not accept the job", "wait 10 minutes: JobVM asks GitHub for the job again. If the job still waits, "+nextErrors)
 		case Ignored:
 			if a := r.text("action"); a != "" && a != "queued" {
 				return why("GitHub holds the job (state "+a+"), and it sent no \"queued\" webhook yet",
@@ -501,16 +502,16 @@ func explainRecord(r *Record, all []Record) (Why, bool) {
 			}
 			return done, true // the job started or ended before this webhook
 		case Queued, Duplicate:
-			return why("JobVM got the job, and no launch reported a result yet", "wait 1 minute, then run the command again. After 5 minutes, "+nextErrors)
+			return why("JobVM is starting a VM for the job", "wait 1 minute, then look again. After 5 minutes, "+nextErrors)
 		}
 	case LaunchStart:
-		return why("JobVM makes a VM for the job now", "wait 1 minute, then run the command again")
+		return why("JobVM is creating a VM for the job", "wait 1 minute, then look again")
 	case LaunchDone:
 		if r.text("forge") == "gitlab" {
 			return gitlabCanRun(r)
 		}
 		vm := cmp.Or(cleanText(r.VM), "of the job")
-		return why("JobVM made the runner "+vm+", and this job did not start yet. Another job with the same labels can have the runner: this job then gets a different one",
+		return why("The VM "+vm+" is ready, but this job did not start yet. Another job with the same labels may use it. This job then gets a different VM",
 			"wait 2 minutes. Then read the log of the VM (jobvm logs VM_NAME) and run jobvm doctor --stage first-job (gcp.boot-failures)")
 	case LaunchFail:
 		return explainFail(r)
@@ -554,7 +555,7 @@ func gitlabCanRun(r *Record) (Why, bool) {
 }
 
 func explainDenied(r *Record) (Why, bool) {
-	w := Why{Code: string(Denied), Reason: "JobVM refused the job", Next: "read the line \"webhook:\" above"}
+	w := Why{Code: string(Denied), Reason: "JobVM refused the job", Next: "check allowed_owners and the runs-on label of the job"}
 	switch d := r.text("why"); {
 	case d == "":
 	case d == "owner not allowed":
@@ -617,11 +618,11 @@ func explainSkip(r *Record) (Why, bool) {
 	case LicenseCountWait:
 		return why("the controller counts the running jobs for the license limit", nextWait)
 	case Brake:
-		return why("the launch brake is on: new VMs got no job from GitHub", "check https://www.githubstatus.com. "+nextWait+" after the brake")
+		return why("JobVM starts only one VM at a time, because the last VMs got no job from GitHub", "check https://www.githubstatus.com. "+nextWait)
 	case QuotaWait, QuotaWaitDelayed:
 		reason := "a quota of the project is full"
 		if q := r.text("quotas"); q != "" {
-			reason += " (" + q + ")"
+			reason += " (" + quotaname.Text(q) + ")"
 		}
 		if r.text("never_fits") == "true" {
 			return why(reason+", and one VM needs more than the limit", "use a smaller cpu=, or ask for a larger quota (jobvm quota plan)")

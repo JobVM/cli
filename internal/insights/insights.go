@@ -12,13 +12,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/span30"
@@ -837,31 +837,31 @@ func WriteText(out io.Writer, rep Report) {
 		}
 		fmt.Fprintln(out, "Note: a BigQuery query reached the --max row limit. The totals and the ranks have only a part of the jobs. "+next)
 	}
-	costPart := fmt.Sprintf("%s est.", usd(s.EstUSD))
+	costPart := fmt.Sprintf("%s est.", usdText(s.EstUSD))
 	if s.RealCostUSD != nil {
-		costPart += fmt.Sprintf(", %s real", usd(*s.RealCostUSD))
+		costPart += fmt.Sprintf(", %s real", usdText(*s.RealCostUSD))
 	}
 	if s.GitHubUSD > 0 {
-		costPart += fmt.Sprintf(" (%s GitHub, %s saved)", usd(s.GitHubUSD), usd(s.SavedVsGitHubUSD))
+		costPart += fmt.Sprintf(" (%s GitHub, %s saved)", usdText(s.GitHubUSD), usdText(s.SavedVsGitHubUSD))
 	}
 	fmt.Fprintf(out, "Summary: %d jobs (%d ok, %d failed, %d cancelled), %.1f min, %s\n",
 		s.Jobs, s.Successes, s.Failures, s.Cancelled, s.JobMinutes, costPart)
 
 	var waste []string
 	if s.FailedEstUSD > 0 {
-		waste = append(waste, "failed "+usd(s.FailedEstUSD))
+		waste = append(waste, "failed "+usdText(s.FailedEstUSD))
 	}
 	if s.CancelledEstUSD > 0 {
-		waste = append(waste, "cancelled "+usd(s.CancelledEstUSD))
+		waste = append(waste, "cancelled "+usdText(s.CancelledEstUSD))
 	}
 	if s.UnusedVMUSD > 0 {
-		waste = append(waste, "unused VMs "+usd(s.UnusedVMUSD))
+		waste = append(waste, "unused VMs "+usdText(s.UnusedVMUSD))
 	}
 	if s.PreemptedJobs > 0 || s.PreemptedEstUSD > 0 {
-		waste = append(waste, fmt.Sprintf("preempted %s (%d)", usd(s.PreemptedEstUSD), s.PreemptedJobs))
+		waste = append(waste, fmt.Sprintf("preempted %s (%d)", usdText(s.PreemptedEstUSD), s.PreemptedJobs))
 	}
 	if s.FlakyAttempts > 0 {
-		waste = append(waste, fmt.Sprintf("flaky %s (%d, %.1f min)", usd(s.FlakyEstUSD), s.FlakyAttempts, s.FlakyWaitMinutes))
+		waste = append(waste, fmt.Sprintf("flaky %s (%d, %.1f min)", usdText(s.FlakyEstUSD), s.FlakyAttempts, s.FlakyWaitMinutes))
 	}
 	if s.OOMJobs > 0 {
 		waste = append(waste, fmt.Sprintf("OOM %d", s.OOMJobs))
@@ -894,11 +894,11 @@ func WriteText(out io.Writer, rep Report) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := texttable.New(out, 0)
 	fmt.Fprintln(tw, "RANK\tKIND\tSCOPE\tCOUNT\tUSD/30D\tMIN/30D\tDETAIL")
 	for _, it := range rep.Items {
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%.2f\t%s\t%s\n",
-			it.Rank, it.Kind, CleanText(it.Scope()), it.Count, it.USD30d, fmtMin(it.Minutes30d), CleanText(it.Summary))
+			it.Rank, it.Kind, CleanText(it.Scope()), it.Count, it.USD30d, fmtMin(it.Minutes30d), textUSD(CleanText(it.Summary)))
 	}
 	tw.Flush()
 	fmt.Fprintln(out)
@@ -959,6 +959,15 @@ func usd(v float64) string {
 	}
 	return fmt.Sprintf("$%.2f", v)
 }
+
+// usdText is an amount in the text output, as in the other commands. The
+// summary of an item (usd) is a value of --json, so it keeps its form there.
+func usdText(v float64) string { return textUSD(usd(v)) }
+
+var reDollar = regexp.MustCompile(`\$(\d+\.\d\d)`)
+
+// textUSD writes each amount of a text as "3.52 USD".
+func textUSD(s string) string { return reDollar.ReplaceAllString(s, "$1 USD") }
 
 func isBad(v float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) }
 func finite(v float64) float64 {

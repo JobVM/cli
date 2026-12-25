@@ -79,7 +79,7 @@ func (c *Checker) bundleHash(ctx context.Context) (out provider.Result) {
 		r = warn("run jobvm doctor again in a minute",
 			"the controller has not read the release manifest yet")
 	case bc.Mode == bundlecheck.ModeEnforce && len(missing) > 0:
-		r = fail(`upload the release bundles of the controller version (jobvm doctor gcp.versions), or set bundle_hash_check = "warn" for your own bundles (`+bundleHashDoc+")",
+		r = fail(`upload the release bundles of the controller version (jobvm doctor --only gcp.versions), or set bundle_hash_check = "warn" for your own bundles (`+bundleHashDoc+")",
 			"bundle_hash_check = enforce, but the VMs get no release hash for %s: the VMs refuse it, and jobs run without it", strings.Join(missing, ", "))
 	case len(missing) > 0:
 		r = warn(`use a release controller and the release bundles, then bundle_hash_check = "auto" (`+bundleHashDoc+")",

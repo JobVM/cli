@@ -28,7 +28,8 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 	web := g.web()
 	h, err := github.ParseHost(web)
 	if err != nil {
-		return provider.Result{Status: provider.Warn, Reason: "the GitHub web URL " + web + " is not known: " + err.Error()}
+		return provider.Result{Status: provider.Warn, Reason: "the GitHub web URL " + web + " is not known: " + err.Error(),
+			Fix: "set github_host to github.com, NAME.ghe.com or the host name of your GitHub Enterprise Server"}
 	}
 	switch h.Kind() {
 	case github.Dotcom:
@@ -43,7 +44,8 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 		InstalledVersion string `json:"installed_version"`
 	}
 	if _, err := g.GH.Get(ctx, g.CLIToken, "/meta", &meta); err != nil {
-		r := provider.Result{Status: provider.Warn, Reason: "GHES " + h.Name() + ": GET /meta: " + err.Error()}
+		r := provider.Result{Status: provider.Warn, Reason: "GHES " + h.Name() + ": GET /meta: " + err.Error(),
+			Fix: "check that this machine reaches https://" + h.Name() + "/api/v3/meta, then run jobvm doctor --only gh.host"}
 		if g.CLIToken == "" {
 			r.Fix = "export GITHUB_TOKEN with a token of " + h.Name() + " (a private-mode instance needs one for /meta)"
 		}
@@ -52,7 +54,8 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 	v, err := github.ParseVersion(meta.InstalledVersion)
 	if err != nil {
 		return provider.Result{Status: provider.Warn,
-			Reason: fmt.Sprintf("GHES %s: installed_version %q is not a version", h.Name(), meta.InstalledVersion)}
+			Reason: fmt.Sprintf("GHES %s: installed_version %q is not a version", h.Name(), meta.InstalledVersion),
+			Fix:    "no action, if the release is " + github.MinGHES.String() + " or later: see it at https://" + h.Name() + "/api/v3/meta"}
 	}
 	if v.Less(github.MinGHES) {
 		return provider.Result{Status: provider.Fail,

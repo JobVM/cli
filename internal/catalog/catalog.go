@@ -180,6 +180,10 @@ func Builtin() map[string]*Preset {
 	return out
 }
 
+// IsBuiltin tells that a preset is a default one that the catalog of the
+// install did not replace.
+func (c *Catalog) IsBuiltin(preset string) bool { return c.builtin[preset] }
+
 // Load reads the catalog from JSON text, or from a file when text is empty.
 // Both empty gives the built-in presets only. The sizer of the provider
 // checks that each preset and fleet has a machine; nil skips that check.

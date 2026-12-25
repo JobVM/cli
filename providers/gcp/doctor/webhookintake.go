@@ -50,7 +50,7 @@ func (c *Checker) webhookIntake(ctx context.Context) provider.Result {
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
 	es, err := ReadLogs(ctx, c.API, c.F.Project, intakeFilter(c.origin(ctx), install, since), intakeMaxLines)
 	if err != nil {
-		return apiErr("read events from Cloud Logging", err)
+		return c.apiErr("read events from Cloud Logging", err)
 	}
 	var hooks, scans, badSig, badPings, scansAfter int
 	var lastHook time.Time

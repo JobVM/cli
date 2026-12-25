@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,10 @@ func TestManifestFlow(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("the install step has no %q", want)
 		}
+	}
+	// The form for the first workflow needs no session and goes to GitHub.
+	if !strings.Contains(rec.Body.String(), `action="/setup/workflow"`) || !strings.Contains(rec.Body.String(), `name="owner" value="acme"`) {
+		t.Error("no form for the first workflow")
 	}
 	if len(store.saved) != 1 || store.saved[0].AppID != 42 || store.saved[0].WebhookSecret != "whs" || done == nil {
 		t.Errorf("saved %+v", store.saved)
@@ -914,5 +919,31 @@ func TestManifestCallbackURL(t *testing.T) {
 	hook, _ := m["hook_attributes"].(map[string]any)
 	if got := hook["url"]; got != "https://jobvm-controller-1.us-central1.run.app/webhook" {
 		t.Errorf("webhook url %v", got)
+	}
+}
+
+// The setup flow adds more Apps than two, each with its own name.
+func TestAddMoreApps(t *testing.T) {
+	id := 42
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id++
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]any{"id": id, "slug": "jobvm-p-" + strconv.Itoa(id), "pem": "pem", "webhook_secret": "whs", "owner": map[string]any{"login": "acme", "type": "Organization"}})
+	}))
+	defer gh.Close()
+	store := &memAppsStore{apps: []AppConfig{{Name: "jobvm-1", AppID: 42, Slug: "jobvm-p", PrivateKey: "pem1", Owner: "acme"}}}
+	h := &Handler{Token: "tok", ServiceURL: "https://ctl.example", AppName: "JobVM p", APIURL: gh.URL, WebURL: "https://github.example", Store: store,
+		Configured: func() bool { return true }, Log: quiet(), Page: PageOn,
+		OwnerType: func(context.Context, string) (string, error) { return "Organization", nil }}
+	c := newClient(t, h)
+	c.login("tok")
+	for n := 2; n <= 4; n++ {
+		state := c.formState("/setup?add=1&owner=acme")
+		if rec := c.get("/setup/callback?code=c&state=" + url.QueryEscape(state)); rec.Code != 200 {
+			t.Fatalf("App %d: %d %s", n, rec.Code, rec.Body)
+		}
+		if len(store.apps) != n || store.apps[n-1].Name != "jobvm-"+strconv.Itoa(n) || store.apps[0].AppID != 42 {
+			t.Fatalf("after App %d: %+v", n, store.apps)
+		}
 	}
 }

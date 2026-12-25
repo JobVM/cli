@@ -78,7 +78,7 @@ func TestResolve(t *testing.T) {
 		{"multi", "arm64", nil, Choice{Path: fullA, Alias: "multi"}, ""},
 		{"multi", "x64", nil, Choice{Path: full, Alias: "multi"}, ""},
 		{"x64", "arm64", nil, Choice{}, "image alias x64 has no arm64 image (it has: x64); use arch=x64"},
-		{"nope", "x64", nil, Choice{}, `unknown image alias "nope"; this install has: default, full, multi, slim, ubuntu26, ubuntu26-full, ubuntu26-slim, x64`},
+		{"nope", "x64", nil, Choice{}, `there is no image "nope"; this install has: default, full, multi, slim, ubuntu26, ubuntu26-full, ubuntu26-slim, x64`},
 		// RunsOn ids.
 		{"ubuntu24-full-x64", "x64", nil, Choice{Path: full, Alias: "full", MinDiskGB: 100}, ""},
 		{"ubuntu24-full-x64", "arm64", nil, Choice{}, "image ubuntu24-full-x64 is for arch x64, but the job asks for arch=arm64"},

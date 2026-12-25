@@ -27,7 +27,7 @@ import (
 // It needs no cloud access: the public key and the envelope are files.
 func attestCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] != "verify" {
-		fmt.Fprintln(out, "usage: jobvm attest verify --key PUB.pem [--artifact FILE | --digest sha256:HEX] [--repo OWNER/REPO] [--isolation strict] [--job-url URL] [--files DIR] [--json] ENVELOPE.intoto.jsonl")
+		fmt.Fprint(out, attestUsage)
 		if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 			return 0, nil
 		}
@@ -49,7 +49,7 @@ func attestVerify(_ context.Context, args []string, out io.Writer) (int, error) 
 	jobURL := fs.String("job-url", "", "the GitHub job URL that the attestation must have")
 	files := fs.String("files", "", "a copy of the job folder: check the digest of each file of the statement that is in it")
 	asJSON := fs.Bool("json", false, "print the statement as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, attestUsage); err != nil {
 		return 2, err
 	}
 	if fs.NArg() != 1 || *keyFile == "" {

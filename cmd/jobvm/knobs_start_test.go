@@ -98,7 +98,7 @@ func TestKnobsStartHereValues(t *testing.T) {
 		notes[s.Name] = s.Note
 	}
 	for name, want := range map[string]string{
-		"max_vms":                 fmt.Sprintf("write `%d`", defaultMaxVMs),
+		"max_vms":                 fmt.Sprintf("writes `%d`", defaultMaxVMs),
 		"disk_default_gb":         fmt.Sprintf("means %d GB", labels.Defaults().DiskGB),
 		"spend_limit_daily_usd":   "`--production` writes `" + productionValue("spend_limit_daily_usd") + "`",
 		"spend_limit_monthly_usd": "`--production` writes `" + productionValue("spend_limit_monthly_usd") + "`",

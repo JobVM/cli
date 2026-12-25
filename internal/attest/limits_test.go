@@ -5,7 +5,11 @@ package attest
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
+	"encoding/binary"
+	"hash/crc32"
+	"io"
 	"runtime"
 	"strings"
 	"testing"
@@ -15,18 +19,60 @@ import (
 // repeats.
 func bigGzip(t *testing.T, line string, n int) []byte {
 	t.Helper()
-	var b bytes.Buffer
-	w, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
-	chunk := []byte(strings.Repeat(line, (1<<20)/len(line)+1)[:(1<<20)/len(line)*len(line)])
-	for written := 0; written < n; written += len(chunk) {
-		if _, err := w.Write(chunk); err != nil {
+	chunk := []byte(strings.Repeat(line, (1<<20)/len(line)))
+	return repeatGzip(t, "", chunk, (n+len(chunk)-1)/len(chunk), "")
+}
+
+// repeatGzip returns a gzip file with one member: head, n times the chunk,
+// and tail. It compresses the chunk one time and repeats the compressed
+// bytes: with -race, the compression of 200 MiB took about 1 minute.
+// The bytes can repeat because a flush ends on a full byte, and the writer
+// is new, so they refer only to the chunk itself.
+func repeatGzip(t *testing.T, head string, chunk []byte, n int, tail string) []byte {
+	t.Helper()
+	deflate := func(data []byte, last bool) []byte {
+		var b bytes.Buffer
+		w, err := flate.NewWriter(&b, flate.BestCompression)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err = w.Write(data); err == nil {
+			if last {
+				err = w.Close()
+			} else {
+				err = w.Flush()
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
 	}
-	if err := w.Close(); err != nil {
+	out := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255} // the gzip header
+	out = append(out, deflate([]byte(head), false)...)
+	out = append(out, bytes.Repeat(deflate(chunk, false), n)...)
+	out = append(out, deflate([]byte(tail), true)...)
+	sum := crc32.NewIEEE()
+	_, _ = sum.Write([]byte(head))
+	for range n {
+		_, _ = sum.Write(chunk)
+	}
+	_, _ = sum.Write([]byte(tail))
+	out = binary.LittleEndian.AppendUint32(out, sum.Sum32())
+	return binary.LittleEndian.AppendUint32(out, uint32(len(head)+n*len(chunk)+len(tail)))
+}
+
+// The file of repeatGzip is a good gzip file: the reader checks the
+// length and the CRC-32 at the end.
+func TestRepeatGzip(t *testing.T) {
+	r, err := gzip.NewReader(bytes.NewReader(repeatGzip(t, "head", []byte("a chunk, a chunk\n"), 3000, "tail")))
+	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Bytes()
+	got, err := io.ReadAll(r)
+	if want := "head" + strings.Repeat("a chunk, a chunk\n", 3000) + "tail"; err != nil || string(got) != want {
+		t.Errorf("%d bytes, want %d: %v", len(got), len(want), err)
+	}
 }
 
 // allocated returns the bytes that fn allocates.
@@ -73,19 +119,11 @@ func TestCountLinesStreams(t *testing.T) {
 // TM-4: one very long line in the flow file costs no memory and is
 // skipped; the good lines stay.
 func TestParseFlowsLongLine(t *testing.T) {
-	var b bytes.Buffer
-	w := gzip.NewWriter(&b)
-	_, _ = w.Write([]byte(`{"host":"a.example","addr":"10.0.0.1","port":443}` + "\n"))
-	_, _ = w.Write([]byte(`{"host":"`))
-	chunk := bytes.Repeat([]byte("x"), 1<<20)
-	for i := 0; i < 100; i++ {
-		_, _ = w.Write(chunk)
-	}
-	_, _ = w.Write([]byte(`.example","addr":"10.0.0.2","port":443}` + "\n"))
-	_, _ = w.Write([]byte(`{"host":"b.example","addr":"10.0.0.3","port":443}` + "\n"))
-	_ = w.Close()
+	b := repeatGzip(t, `{"host":"a.example","addr":"10.0.0.1","port":443}`+"\n"+`{"host":"`,
+		bytes.Repeat([]byte("x"), 1<<20), 100,
+		`.example","addr":"10.0.0.2","port":443}`+"\n"+`{"host":"b.example","addr":"10.0.0.3","port":443}`+"\n")
 	var net []Network
-	got := allocated(func() { net, _, _ = ParseFlows(b.Bytes()) })
+	got := allocated(func() { net, _, _ = ParseFlows(b) })
 	if len(net) != 2 || net[0].Hostname != "a.example" || net[1].Hostname != "b.example" {
 		t.Errorf("entries %+v, want a.example and b.example", net)
 	}

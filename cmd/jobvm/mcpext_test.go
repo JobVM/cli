@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -84,7 +85,7 @@ func extServer(t *testing.T, doc doctorRun, emit func(context.Context, events.Ev
 	if err != nil {
 		t.Fatal(err)
 	}
-	ext := &mcpExt{Skills: sk, Doctor: doc}
+	ext := &mcpExt{Skills: sk, Doctor: doc, All: true}
 	g := &mcpGuard{Scope: optimizewire.ScopeRead, Ext: ext, Emit: emit}
 	return &mcpServer{Call: g.Call, Version: "test", Ext: ext}
 }
@@ -95,14 +96,55 @@ func okDoctor(context.Context, string, string) (json.RawMessage, error) {
 	return json.RawMessage(doctorJSON), nil
 }
 
+// modernMeta is the _meta of a request of the revision 2026-07-28.
+func modernMeta(exts ...string) map[string]any {
+	e := map[string]any{}
+	for _, x := range exts {
+		e[x] = map[string]any{}
+		if x == extApps {
+			e[x] = map[string]any{"mimeTypes": []string{appMime}}
+		}
+	}
+	return map[string]any{metaVersion: mcpModern, metaCaps: map[string]any{"extensions": e}, metaPrefix + "clientInfo": map[string]any{"name": "test", "version": "1"}}
+}
+
+// modern adds the _meta to the params of a request.
+func modern(p map[string]any, exts ...string) map[string]any {
+	out := map[string]any{"_meta": modernMeta(exts...)}
+	for k, v := range p {
+		out[k] = v
+	}
+	return out
+}
+
+func setGrace(t *testing.T, d time.Duration) {
+	old := taskGrace
+	taskGrace = d
+	t.Cleanup(func() { taskGrace = old })
+}
+
 var tasksInit = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{"extensions": map[string]any{extTasks: map[string]any{}}}}
 
-// Without --extensions the server is as before: same name, same five
-// tools, no new method, no new tool.
+// An older client that declares no MCP App sees no change without
+// --extensions: same name, same tools, no new method, no new tool. The
+// result is the same with --extensions=false (Ext is nil).
 func TestMCPExtOffByDefault(t *testing.T) {
 	newFakeConsole(t)
 	a, _ := optimizeTarget(context.Background(), common{}, "")
-	s := &mcpServer{Call: (&mcpGuard{API: a, Scope: optimizewire.ScopeRead}).Call, Version: "test"}
+	for _, on := range []bool{false, true} {
+		g := &mcpGuard{API: a, Scope: optimizewire.ScopeRead}
+		s := &mcpServer{Call: g.Call, Version: "test", Scope: optimizewire.ScopeRead}
+		if on {
+			s.Ext = extServer(t, okDoctor, nil).Ext
+			s.Ext.All = false
+			g.Ext = s.Ext
+		}
+		oldClientSeesNoChange(t, s)
+	}
+}
+
+func oldClientSeesNoChange(t *testing.T, s *mcpServer) {
+	t.Helper()
 	c := newFakeClient(t, s)
 	init := c.result("initialize", tasksInit)
 	if init["serverInfo"].(map[string]any)["name"] != "jobvm-optimize" {
@@ -111,10 +153,10 @@ func TestMCPExtOffByDefault(t *testing.T) {
 	if _, ok := init["capabilities"].(map[string]any)["extensions"]; ok {
 		t.Errorf("extensions offered: %v", init["capabilities"])
 	}
-	if n := len(c.result("tools/list", nil)["tools"].([]any)); n != 5 {
+	if n := len(c.result("tools/list", nil)["tools"].([]any)); n != len(mcpToolList(optimizewire.ScopeRead, false)) {
 		t.Errorf("tools %d", n)
 	}
-	for _, m := range []string{"server/discover", "skills/list", "resources/list", "tasks/get"} {
+	for _, m := range []string{"skills/list", "skills/get", "resources/list", "resources/read", "tasks/get", "events/list", "events/poll", "subscriptions/listen"} {
 		if e := c.call(m, map[string]any{"taskId": "x"})["error"].(map[string]any); e["code"].(float64) != rpcNoMethod {
 			t.Errorf("%s: %v", m, e)
 		}
@@ -127,8 +169,8 @@ func TestMCPExtOffByDefault(t *testing.T) {
 func TestMCPExtSkills(t *testing.T) {
 	c := newFakeClient(t, extServer(t, okDoctor, nil))
 
-	d := c.result("server/discover", nil)
-	if v := d["supportedVersions"].([]any); len(v) != 1 || v[0] != extRevision {
+	d := c.result("server/discover", modern(nil))
+	if v := d["supportedVersions"].([]any); len(v) != 1 || v[0] != mcpModern {
 		t.Errorf("discover %v", d)
 	}
 	exts := d["capabilities"].(map[string]any)["extensions"].(map[string]any)
@@ -139,36 +181,41 @@ func TestMCPExtSkills(t *testing.T) {
 		t.Errorf("directoryRead %v", exts[extSkills])
 	}
 
-	l := c.result("skills/list", nil)
+	l := c.result("skills/list", modern(nil))
 	if l["resultType"] != "complete" || l["cacheScope"] != "public" {
 		t.Errorf("list %v", l)
 	}
 	skills := l["skills"].([]any)
-	if len(skills) != 1 {
+	if len(skills) != 4 {
 		t.Fatalf("skills %v", skills)
 	}
-	sk := skills[0].(map[string]any)
-	if sk["name"] != "install-jobvm" || sk["uri"] != "skill://install-jobvm/SKILL.md" {
-		t.Errorf("skill %v", sk)
-	}
-	// The digest of each file is the sha256 of the bytes that skills/get
-	// returns.
-	for _, f := range sk["files"].([]any) {
-		f := f.(map[string]any)
-		g := c.result("skills/get", map[string]any{"uri": f["uri"]})
-		text := g["contents"].([]any)[0].(map[string]any)["text"].(string)
-		sum := sha256.Sum256([]byte(text))
-		if "sha256:"+hex.EncodeToString(sum[:]) != f["digest"] || int(f["size"].(float64)) != len(text) {
-			t.Errorf("%v: digest or size does not match the text", f["uri"])
+	files := 0
+	for _, x := range skills {
+		sk := x.(map[string]any)
+		fm := sk["frontmatter"].(map[string]any)
+		if sk["uri"] != "skill://"+fm["name"].(string)+"/SKILL.md" || !strings.Contains(fm["description"].(string), "JobVM") {
+			t.Errorf("skill %v", sk)
 		}
-	}
-	if !strings.Contains(sk["description"].(string), "JobVM") {
-		t.Errorf("description %v", sk["description"])
+		if g := c.result("skills/get", modern(map[string]any{"uri": sk["uri"]})); !reflect.DeepEqual(g["skill"], x) {
+			t.Errorf("skills/get %v, want %v", g, x)
+		}
+		// The digest of each file is the sha256 of the bytes that
+		// resources/read returns.
+		for _, f := range sk["resources"].([]any) {
+			f := f.(map[string]any)
+			files++
+			g := c.result("resources/read", modern(map[string]any{"uri": f["uri"]}))
+			text := g["contents"].([]any)[0].(map[string]any)["text"].(string)
+			sum := sha256.Sum256([]byte(text))
+			if "sha256:"+hex.EncodeToString(sum[:]) != f["digest"] || int(f["size"].(float64)) != len(text) {
+				t.Errorf("%v: digest or size does not match the text", f["uri"])
+			}
+		}
 	}
 
 	// Resources: the same files for a client with no skills extension.
-	if n := len(c.result("resources/list", nil)["resources"].([]any)); n != 4 {
-		t.Errorf("resources %d", n)
+	if n := len(c.result("resources/list", nil)["resources"].([]any)); n != files || n != 7 {
+		t.Errorf("resources %d, files %d", n, files)
 	}
 	r := c.result("resources/read", map[string]any{"uri": "skill://install-jobvm/references/gcp.md"})
 	if !strings.Contains(r["contents"].([]any)[0].(map[string]any)["text"].(string), "jobvm") {
@@ -286,22 +333,22 @@ func TestMCPExtDoctorTask(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
+	setGrace(t, 10*time.Millisecond)
 	c := newFakeClient(t, extServer(t, doc, nil))
-	c.result("initialize", tasksInit)
 
-	task := c.result("tools/call", map[string]any{"name": "doctor", "arguments": map[string]any{"stage": "deployed"}})
+	task := c.result("tools/call", modern(map[string]any{"name": "doctor", "arguments": map[string]any{"stage": "deployed"}}, extTasks))
 	id, _ := task["taskId"].(string)
 	if task["resultType"] != "task" || task["status"] != "working" || id == "" || task["pollIntervalMs"] == nil || task["ttlMs"] == nil {
 		t.Fatalf("task %v", task)
 	}
 	// The client can still ask other things while the task works.
-	if g := c.result("tasks/get", map[string]any{"taskId": id}); g["status"] != "working" || g["result"] != nil {
+	if g := c.result("tasks/get", modern(map[string]any{"taskId": id}, extTasks)); g["status"] != "working" || g["result"] != nil {
 		t.Errorf("working %v", g)
 	}
 	close(release)
 	var g map[string]any
 	for i := 0; i < 100; i++ {
-		if g = c.result("tasks/get", map[string]any{"taskId": id}); g["status"] != "working" {
+		if g = c.result("tasks/get", modern(map[string]any{"taskId": id}, extTasks)); g["status"] != "working" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -313,7 +360,7 @@ func TestMCPExtDoctorTask(t *testing.T) {
 	if res["isError"] != false || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), `"ok":true`) {
 		t.Errorf("result %v", res)
 	}
-	if e := c.call("tasks/get", map[string]any{"taskId": "t-nope"})["error"].(map[string]any); e["code"].(float64) != rpcInvalidParams {
+	if e := c.call("tasks/get", modern(map[string]any{"taskId": "t-nope"}, extTasks))["error"].(map[string]any); e["code"].(float64) != rpcInvalidParams {
 		t.Errorf("unknown task %v", e)
 	}
 }
@@ -325,34 +372,37 @@ func TestMCPExtDoctorTaskMetaAndCancel(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
+	setGrace(t, 10*time.Millisecond)
 	c := newFakeClient(t, extServer(t, doc, nil))
-	// The 2026-07-28 revision: the capability is in the _meta of the call.
-	task := c.result("tools/call", map[string]any{"name": "doctor", "_meta": map[string]any{
-		"io.modelcontextprotocol/clientCapabilities": map[string]any{"extensions": map[string]any{extTasks: map[string]any{}}}}})
+	task := c.result("tools/call", modern(map[string]any{"name": "doctor"}, extTasks))
 	id, _ := task["taskId"].(string)
 	if task["resultType"] != "task" || id == "" {
 		t.Fatalf("task %v", task)
 	}
 	<-started
-	if g := c.result("tasks/cancel", map[string]any{"taskId": id}); g["status"] != "cancelled" {
-		t.Errorf("cancel %v", g)
+	if g := c.result("tasks/cancel", modern(map[string]any{"taskId": id}, extTasks)); g["resultType"] != "complete" || g["status"] != nil {
+		t.Errorf("cancel %v: want an empty result", g)
+	}
+	if e := c.call("tasks/get", modern(map[string]any{"taskId": id}))["error"].(map[string]any); e["code"].(float64) != rpcMissingCapability {
+		t.Errorf("no tasks capability: %v", e)
 	}
 	time.Sleep(50 * time.Millisecond) // the worker sees the cancel and ends
-	if g := c.result("tasks/get", map[string]any{"taskId": id}); g["status"] != "cancelled" || g["result"] != nil {
+	if g := c.result("tasks/get", modern(map[string]any{"taskId": id}, extTasks)); g["status"] != "cancelled" || g["result"] != nil {
 		t.Errorf("after cancel %v", g)
 	}
 }
 
 func TestMCPExtDoctorTaskFailed(t *testing.T) {
 	doc := func(context.Context, string, string) (json.RawMessage, error) {
+		time.Sleep(100 * time.Millisecond)
 		return nil, toolErr("doctor_failed", "no credentials")
 	}
+	setGrace(t, time.Millisecond)
 	c := newFakeClient(t, extServer(t, doc, nil))
-	c.result("initialize", tasksInit)
-	id := c.result("tools/call", map[string]any{"name": "doctor"})["taskId"].(string)
+	id := c.result("tools/call", modern(map[string]any{"name": "doctor"}, extTasks))["taskId"].(string)
 	var g map[string]any
 	for i := 0; i < 100; i++ {
-		if g = c.result("tasks/get", map[string]any{"taskId": id}); g["status"] != "working" {
+		if g = c.result("tasks/get", modern(map[string]any{"taskId": id}, extTasks)); g["status"] != "working" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -363,13 +413,19 @@ func TestMCPExtDoctorTaskFailed(t *testing.T) {
 	}
 }
 
-// The mcp command: --extensions is off by default and on by the flag.
+// The mcp command: an older client gets the skills with --extensions, and a
+// client of 2026-07-28 gets them with no flag. --extensions=false is off for
+// each client.
 func TestMCPCommandExtensions(t *testing.T) {
 	newFakeConsole(t)
 	oldIn := mcpStdin
 	t.Cleanup(func() { mcpStdin = oldIn })
 	ask := func(args ...string) string {
 		mcpStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"skills/list"}` + "\n")
+		if len(args) > 0 && args[0] == "modern" {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "skills/list", "params": modern(nil)})
+			mcpStdin, args = bytes.NewReader(append(b, '\n')), args[1:]
+		}
 		var out bytes.Buffer
 		if _, err := run(context.Background(), append([]string{"mcp", "--project", "proj-p1", "--audit", filepath.Join(t.TempDir(), "a")}, args...), &out); err != nil {
 			t.Fatal(err)
@@ -382,6 +438,12 @@ func TestMCPCommandExtensions(t *testing.T) {
 	if out := ask("--extensions"); !strings.Contains(out, "install-jobvm") {
 		t.Errorf("--extensions: %s", out)
 	}
+	if out := ask("modern"); !strings.Contains(out, "install-jobvm") {
+		t.Errorf("a client of 2026-07-28: %s", out)
+	}
+	if out := ask("modern", "--extensions=false"); !strings.Contains(out, "method not found") {
+		t.Errorf("--extensions=false: %s", out)
+	}
 }
 
 // The embedded skills are copies of docs/ai. Run
@@ -389,18 +451,31 @@ func TestMCPCommandExtensions(t *testing.T) {
 func TestMCPSkillsMatchDocs(t *testing.T) {
 	needSourceRepo(t)
 	src := map[string]string{
-		"SKILL.md":              "../../../docs/ai/claude-skill/SKILL.md",
-		"references/README.md":  "../../../docs/ai/README.md",
-		"references/gcp.md":     "../../../docs/ai/gcp.md",
-		"references/homelab.md": "../../../docs/ai/homelab.md",
+		"install-jobvm/SKILL.md":              "../../../docs/ai/claude-skill/SKILL.md",
+		"install-jobvm/references/README.md":  "../../../docs/ai/README.md",
+		"install-jobvm/references/gcp.md":     "../../../docs/ai/gcp.md",
+		"install-jobvm/references/homelab.md": "../../../docs/ai/homelab.md",
+	}
+	more, err := filepath.Glob("../../../docs/ai/skills/*/SKILL.md")
+	if err != nil || len(more) == 0 {
+		t.Fatalf("no docs/ai/skills: %v", err)
+	}
+	for _, from := range more {
+		src[filepath.Base(filepath.Dir(from))+"/SKILL.md"] = from
+	}
+	if ds, _ := os.ReadDir("skills"); !*update && len(ds) != 1+len(more) {
+		t.Errorf("the folder skills has %d skills, docs/ai has %d", len(ds), 1+len(more))
 	}
 	for rel, from := range src {
 		want, err := os.ReadFile(from)
 		if err != nil {
 			t.Fatal(err)
 		}
-		to := filepath.Join("skills", "install-jobvm", filepath.FromSlash(rel))
+		to := filepath.Join("skills", filepath.FromSlash(rel))
 		if *update {
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(to, want, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -421,18 +496,18 @@ func TestMCPSkillsSpecRules(t *testing.T) {
 		t.Fatalf("%v %v", sk, err)
 	}
 	for _, s := range sk {
-		b, _ := skillsFS.ReadFile("skills/" + s.Name + "/SKILL.md")
-		if !strings.Contains(string(b), "\nname: "+s.Name+"\n") {
-			t.Errorf("%s: frontmatter name differs from the folder name", s.Name)
+		b, _ := skillsFS.ReadFile("skills/" + s.name + "/SKILL.md")
+		if !strings.Contains(string(b), "\nname: "+s.name+"\n") {
+			t.Errorf("%s: frontmatter name differs from the folder name", s.name)
 		}
 		total := 0
-		for _, f := range s.Files {
+		for _, f := range s.Resources {
 			total += f.Size
 		}
-		if len(s.Files) > 512 || total > 16<<20 {
-			t.Errorf("%s: %d files, %d bytes", s.Name, len(s.Files), total)
+		if len(s.Resources) > 512 || total > 16<<20 {
+			t.Errorf("%s: %d files, %d bytes", s.name, len(s.Resources), total)
 		}
-		for _, f := range s.Files {
+		for _, f := range s.Resources {
 			if strings.Contains(string(f.body), "ghp_") {
 				t.Errorf("%s: token shape", f.URI)
 			}

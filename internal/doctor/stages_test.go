@@ -109,6 +109,14 @@ func TestNextStep(t *testing.T) {
 	if s := NextStep([]Stage{Deployed}, ok, sd); !strings.Contains(s, "`terraform -chdir=out/fresh5 output -raw setup_url`") {
 		t.Errorf("deployed, dir: %q", s)
 	}
+	// The App exists for a long time: no setup page.
+	for d, setup := range map[string]bool{"JOBVM_GITHUB_APP: jobvm-github-app, 2 versions, newest 33d ago": false,
+		"JOBVM_GITHUB_APP: jobvm-github-app, 1 versions, newest 1h ago": true, "GITHUB_TOKEN: jobvm-github-token, 1 versions, newest 1h ago": false} {
+		rs := []Report{{ID: "gcp.secrets", Result: provider.Result{Status: provider.Pass, Details: []string{d}}}}
+		if s := NextStep([]Stage{Deployed}, rs, sd); strings.Contains(s, "setup_url") != setup || !strings.Contains(s, "--stage github --repo acme/app") {
+			t.Errorf("deployed, %s: %q", d, s)
+		}
+	}
 	// A folder with a space is quoted.
 	sd.Dir = "/Users/a b/jobvm install"
 	if s := NextStep([]Stage{Deployed}, ok, sd); !strings.Contains(s, "`terraform -chdir='/Users/a b/jobvm install' output -raw setup_url`") {

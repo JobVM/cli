@@ -47,7 +47,7 @@ func (c *Checker) jobUsage(ctx context.Context) provider.Result {
 	st := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}
 	r, err := usage.BuildReport(ctx, st, envName(c.F.Env["JOBVM_ENV"]), limit, 3, c.now())
 	if err != nil {
-		res := apiErr("job usage state", err)
+		res := c.stateErr("job usage state", err)
 		if res.Status == provider.Fail {
 			res.Status = provider.Warn // a soft meter never fails the doctor
 		}
@@ -97,12 +97,12 @@ func UsageTarget(ctx context.Context, api *HTTPAPI, o provider.DoctorOptions) (p
 	return &GCSState{API: api, Bucket: bucket, Prefix: "state/"}, envName(f.Env["JOBVM_ENV"]), limit, nil
 }
 
-// ControllerEnv returns the value of key in the env of the controller
+// ControllerEnv returns the env of the controller
 // service. ok is false when the service is not found.
-func ControllerEnv(ctx context.Context, api *HTTPAPI, o provider.DoctorOptions, key string) (v string, ok bool) {
+func ControllerEnv(ctx context.Context, api *HTTPAPI, o provider.DoctorOptions) (env map[string]string, ok bool) {
 	f := Discover(ctx, api, o)
 	if f.Service == nil {
-		return "", false
+		return nil, false
 	}
-	return f.Env[key], true
+	return f.Env, true
 }

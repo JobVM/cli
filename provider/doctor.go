@@ -26,17 +26,59 @@ const (
 
 // Result is the outcome of one check. Reason and Fix are one line each.
 // A check must never put a secret value in a Result.
+//
+// Headline, Impact, Items and Steps are the same facts for a person with a
+// phone. The JSON output has them next to reason, fix and details, which do
+// not change. A check sets those that it knows; core.Complete
+// (internal/doctor/headline.go) fills in the others.
 type Result struct {
 	Status  Status   `json:"status"`
 	Reason  string   `json:"reason"`
 	Fix     string   `json:"fix,omitempty"`
 	Details []string `json:"details,omitempty"`
-	// Brief is a shorter Reason for the text output of the doctor, when
-	// Reason is long. The JSON output has only Reason. Optional.
-	Brief string `json:"-"`
+	// Headline is the conclusion in plain words, one line of at most
+	// MaxHeadline characters. The text output of the doctor and the console
+	// show it in place of Reason.
+	Headline string `json:"headline,omitempty"`
+	// Impact tells in one line what a WARN or a FAIL means for the jobs.
+	Impact string `json:"impact,omitempty"`
+	// Items has one row for each thing that is wrong, the worst first.
+	Items []Item `json:"items,omitempty"`
+	// Steps tell what to do, one action in each step. Empty: Fix tells it.
+	Steps []string `json:"steps,omitempty"`
 	// ReadErrors are the lines of Details that tell about a failed read.
 	// The text output always shows them. Not in the JSON output.
 	ReadErrors ReadErrors `json:"-"`
+}
+
+// MaxHeadline is the largest count of characters of a Headline. A phone
+// shows about 45 characters in one line.
+const MaxHeadline = 90
+
+// Severity tells how much an Item hurts the jobs.
+type Severity string
+
+// The severities of an Item, the worst first.
+const (
+	High   Severity = "high"   // jobs wait or fail
+	Medium Severity = "medium" // jobs can wait or fail soon
+	Low    Severity = "low"    // the jobs go on
+)
+
+// Item is one thing that is wrong. Each text is one short line.
+type Item struct {
+	Name     string   `json:"name"`              // plain words: "IP addresses"
+	Where    string   `json:"where,omitempty"`   // the region, when the check has one: "us-central1"
+	ID       string   `json:"id,omitempty"`      // the name in the cloud: "IN_USE_ADDRESSES us-central1"
+	Problem  string   `json:"problem,omitempty"` // what is wrong
+	Severity Severity `json:"severity,omitempty"`
+	Now      string   `json:"now,omitempty"`  // the value now: "50"
+	Want     string   `json:"want,omitempty"` // the value that solves it: "75"
+	// UsedPct is the peak use of Now in percent. It can be more than 100.
+	// 0: no value.
+	UsedPct int    `json:"used_pct,omitempty"`
+	Command string `json:"command,omitempty"` // the command that solves only this item
+	Note    string `json:"note,omitempty"`    // why there is no command
 }
 
 // ReadErrors marks detail lines as read errors:

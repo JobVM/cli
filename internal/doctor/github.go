@@ -452,13 +452,21 @@ func (g *GitHubChecks) authApp(ctx context.Context, c provider.Credential) provi
 		}
 		if len(inst) == 0 {
 			fail("App "+info.Slug+" has no installations: GitHub sends no job to JobVM",
-				"install the App on a repository: open "+installURL+", select the owner, select \"Only select repositories\", select a repository that uses jobvm labels, click Install; then run the github stage again")
+				"install the App on a repository: open "+installURL+", select the owner, select \"Only select repositories\", select a repository that uses jobvm labels, click Install. Then run the checks again")
 		} else if g.Install != nil {
+			var none []string
 			for _, o := range g.Install.Owners {
 				if !slices.ContainsFunc(accounts, func(a string) bool { return strings.EqualFold(a, o) }) {
-					fail("App is not installed on allowed owner "+o+": GitHub sends no job of "+o+" to JobVM",
-						"open "+installURL+", select "+o+docsurl.Links(" and the repositories, click Install; then run the github stage again. A private App installs only on the account that owns it (docs/github-apps.md)"))
-					break
+					none = append(none, o)
+				}
+			}
+			if len(none) > 0 {
+				o := strings.Join(none, ", ")
+				fail("App is not installed on allowed owner "+o+": GitHub sends no job of "+o+" to JobVM",
+					"open "+installURL+", select "+o+docsurl.Links(" and the repositories, click Install. Then run the checks again. A private App installs only on the account that owns it (docs/github-apps.md)"))
+				r.Headline = "The GitHub App is not installed for " + o
+				if len(none) < len(g.Install.Owners) {
+					r.Impact = "Jobs of " + o + " do not start. Owners with the App are not affected."
 				}
 			}
 		}
@@ -509,7 +517,8 @@ func (g *GitHubChecks) workflowRunEvent(ctx context.Context) provider.Result {
 		return provider.Result{Status: provider.Pass, Reason: "App " + info.Slug + " has the event workflow_run"}
 	}
 	return provider.Result{Status: provider.Warn,
-		Reason: "App " + info.Slug + " has no event workflow_run: the insights view run_paths is empty, run_facts has no conclusion and no run times, and the optimizer rule path_filter finds nothing",
+		Headline: "The GitHub App does not send the results of workflow runs",
+		Reason:   "App " + info.Slug + " has no event workflow_run: the insights view run_paths is empty, run_facts has no conclusion and no run times, and the optimizer rule path_filter finds nothing",
 		Fix: `under "Subscribe to events", select "Workflow run" and save: ` + appSettingsLink(g.web(), info.Slug, info.Owner.Login, info.Owner.Type) +
 			docsurl.Links(" (docs/github-apps.md)"),
 		Details: []string{"the jobs run without this event", "the data starts with the next workflow run; GitHub does not send the old runs"}}
@@ -559,9 +568,10 @@ func (g *GitHubChecks) checksPermission(ctx context.Context) provider.Result {
 			link = g.web() + "/organizations/" + url.PathEscape(info.Owner.Login) + "/settings/apps/" + url.PathEscape(info.Slug) + "/permissions"
 		}
 		return provider.Result{Status: provider.Warn,
-			Reason:  `App ` + info.Slug + ` has no "checks: write": a job with no runner gets no failed check run on its commit`,
-			Fix:     `set "Repository permissions > Checks" to "Read and write" at ` + link + `, then accept it on each installation`,
-			Details: []string{docsurl.Links("docs/github-apps.md, section \"Permission: checks\"")}}
+			Headline: "The GitHub App cannot write checks on commits",
+			Reason:   `App ` + info.Slug + ` has no "checks: write": a job with no runner gets no failed check run on its commit`,
+			Fix:      `set "Repository permissions > Checks" to "Read and write" at ` + link + `, then accept it on each installation`,
+			Details:  []string{docsurl.Links("docs/github-apps.md, section \"Permission: checks\"")}}
 	}
 	var inst []struct {
 		ID      int64 `json:"id"`
@@ -1241,6 +1251,7 @@ func (g *GitHubChecks) stuck(ctx context.Context) provider.Result {
 			if age > stuckAge {
 				old++
 				ids, lines[j.ID] = append(ids, j.ID), len(r.Details)
+				r.Items = append(r.Items, provider.Item{Name: fmt.Sprintf("Job %d, %s", j.ID, repo), Problem: "Waits for " + Short(age) + ".", Severity: provider.High})
 				r.Details = append(r.Details, fmt.Sprintf("%s job %d queued %s: %s", repo, j.ID, Short(age), textcut.Printable(strings.Join(j.Labels, " "))))
 			}
 		}
@@ -1285,6 +1296,9 @@ func (g *GitHubChecks) addWhys(ctx context.Context, r *provider.Result, ids []in
 			continue
 		}
 		r.Details[lines[id]] += "; " + w.Line()
+		if i := slices.Index(ids, id); i < len(r.Items) && !w.Unchecked {
+			r.Items[i].Problem = strings.TrimSuffix(r.Items[i].Problem, ".") + ": " + w.Reason
+		}
 		// A VM of the project can write the lines of an Unchecked reason:
 		// it stays a detail with its note, and it is not the fix.
 		if first && !w.Unchecked {

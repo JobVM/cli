@@ -11,16 +11,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/oauth2/google"
 	"google.golang.org/api/option"
-	htransport "google.golang.org/api/transport/http"
 
 	"github.com/jobvm/cli/internal/progress"
+	"github.com/jobvm/cli/internal/textcut"
+	"github.com/jobvm/cli/providers/gcp/gclient"
 )
 
 // API is a JSON REST client for Google APIs. Post is used only for
@@ -37,6 +43,23 @@ type HTTPError struct {
 	// Reason is the reason of the first ErrorInfo detail, for example
 	// USER_PROJECT_DENIED. "": the answer has no ErrorInfo.
 	Reason string
+	// Permission is the IAM permission that the caller does not have, for
+	// example storage.buckets.get. "": the answer names none.
+	Permission string
+}
+
+// permissionRE finds the name of an IAM permission in an error message. A
+// host name has the same form (deniedPermission drops it).
+var permissionRE = regexp.MustCompile(`(?:^|[\s'"(])([a-z][A-Za-z]*(?:\.[A-Za-z]+){2,})(?:$|[\s'").,;])`)
+
+// deniedPermission returns the first IAM permission that msg names, or "".
+func deniedPermission(msg string) string {
+	for _, m := range permissionRE.FindAllStringSubmatch(msg, -1) {
+		if !strings.HasSuffix(m[1], ".com") {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Code, e.Msg) }
@@ -100,27 +123,83 @@ type HTTPAPI struct {
 
 	logs  logPace   // the entries:list calls
 	pages pageSlots // the pages of events in memory
+	// readers is the most calls at the same time of one read of events; 0:
+	// eventReaders. The CLI has more.
+	readers int
 }
 
-// NewHTTPAPI makes a client. quotaProject is billed for the API calls.
+const cloudPlatform = "https://www.googleapis.com/auth/cloud-platform"
+
+// NewHTTPAPI makes the client of the CLI. quotaProject is billed for the API
+// calls: user credentials need it. The controller uses NewControllerAPI.
 func NewHTTPAPI(ctx context.Context, quotaProject string) (*HTTPAPI, error) {
-	opts := []option.ClientOption{option.WithScopes("https://www.googleapis.com/auth/cloud-platform")}
+	opts := []option.ClientOption{option.WithScopes(cloudPlatform)}
 	if quotaProject != "" {
 		opts = append(opts, option.WithQuotaProject(quotaProject))
 	}
-	hc, _, err := htransport.NewClient(ctx, opts...)
+	hc, err := gclient.New(ctx, 60*time.Second, opts...)
 	if err == nil {
-		hc.Timeout = 60 * time.Second
-		return &HTTPAPI{Client: hc, QuotaProject: quotaProject}, nil
+		return &HTTPAPI{Client: hc, QuotaProject: quotaProject, readers: cliEventReaders}, nil
 	}
-	progress.Say(ctx, "waits for gcloud (a Google token)")
-	start := time.Now()
-	out, gerr := exec.CommandContext(ctx, "gcloud", "auth", "print-access-token").Output()
+	token, gerr := gcloudToken(ctx)
 	if gerr != nil {
 		return nil, fmt.Errorf("no Google credentials (ADC: %v; gcloud: %v). Fix: gcloud auth application-default login", err, gerr)
 	}
+	return &HTTPAPI{Client: gclient.NoRedirect(&http.Client{Timeout: 60 * time.Second}), Token: token, QuotaProject: quotaProject, readers: cliEventReaders}, nil
+}
+
+// NewControllerAPI makes the client of the controller itself. A service
+// account gets no quota project: Google uses the project of the account
+// (https://docs.cloud.google.com/docs/quotas/quota-project). The header
+// X-Goog-User-Project would need the permission
+// serviceusage.services.use, which the controller does not have, and Cloud
+// Storage refused each read with it. Only user credentials (a local run)
+// need the header.
+func NewControllerAPI(ctx context.Context, project string) (*HTTPAPI, error) {
+	creds, err := google.FindDefaultCredentials(ctx, cloudPlatform)
+	if err == nil && !bytes.Contains(creds.JSON, []byte(`"authorized_user"`)) {
+		project = ""
+	}
+	a, err := NewHTTPAPI(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	a.readers = 0 // eventReaders: the memory of the controller
+	return a, nil
+}
+
+// gcloud is the last token of gcloud. A command makes more than one client,
+// and gcloud needs 1 to 6 s for each token. The token stays in memory only,
+// and only for a short time: "jobvm mcp" runs for hours.
+var gcloud struct {
+	sync.Mutex
+	from  string // the program and its configuration folder
+	token string
+	at    time.Time
+}
+
+const gcloudKeep = 5 * time.Minute
+
+func gcloudToken(ctx context.Context) (string, error) {
+	gcloud.Lock()
+	defer gcloud.Unlock()
+	bin, err := exec.LookPath("gcloud")
+	if err != nil {
+		return "", err
+	}
+	from := bin + "\n" + os.Getenv("CLOUDSDK_CONFIG") + "\n" + os.Getenv("HOME")
+	if gcloud.from == from && time.Since(gcloud.at) < gcloudKeep {
+		return gcloud.token, nil
+	}
+	progress.Say(ctx, "waits for gcloud (a Google token)")
+	start := time.Now()
+	out, err := exec.CommandContext(ctx, bin, "auth", "print-access-token").Output()
+	if err != nil {
+		return "", err
+	}
 	noteSlowGcloud(ctx, time.Since(start))
-	return &HTTPAPI{Client: &http.Client{Timeout: 60 * time.Second}, Token: strings.TrimSpace(string(out)), QuotaProject: quotaProject}, nil
+	gcloud.from, gcloud.token, gcloud.at = from, strings.TrimSpace(string(out)), time.Now()
+	return gcloud.token, nil
 }
 
 // noteSlowGcloud tells a person at a terminal how to not wait for gcloud:
@@ -194,7 +273,8 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 			Error struct {
 				Message string `json:"message"`
 				Details []struct {
-					Reason string `json:"reason"`
+					Reason   string            `json:"reason"`
+					Metadata map[string]string `json:"metadata"`
 				} `json:"details"`
 			} `json:"error"`
 		}
@@ -203,14 +283,19 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		if msg == "" {
 			msg = strings.TrimSpace(string(data))
 		}
-		reason := ""
+		// Cloud Storage puts HTML entities (&#39;) in the message.
+		msg = html.UnescapeString(msg)
+		reason, perm := "", ""
 		for _, d := range e.Error.Details {
 			if d.Reason != "" {
-				reason = d.Reason
+				reason, perm = d.Reason, d.Metadata["permission"]
 				break
 			}
 		}
-		return &HTTPError{Code: resp.StatusCode, Msg: firstLine(msg), Reason: reason}
+		if perm == "" && resp.StatusCode == http.StatusForbidden {
+			perm = deniedPermission(msg)
+		}
+		return &HTTPError{Code: resp.StatusCode, Msg: firstLine(msg), Reason: reason, Permission: perm}
 	}
 	if err != nil {
 		// The time limit can end in the middle of an answer. The JSON error
@@ -240,10 +325,9 @@ func doing(host string) string {
 	return "waits for Google Cloud"
 }
 
+// firstLine returns the first line of an error message, cut between two
+// words.
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	return textcut.Words(strings.TrimSpace(s), 300, "...")
 }

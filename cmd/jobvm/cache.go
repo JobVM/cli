@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
-	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/cachehealth"
+	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/events"
@@ -21,7 +22,11 @@ import (
 	"github.com/jobvm/cli/internal/textcut"
 )
 
-var cacheUsage = docsurl.Links(`usage: jobvm cache report --project P [--name jobvm] [--since 14d] [--repo owner/name] [--json]
+var cacheUsage = docsurl.Links(`usage: jobvm cache report --project P [--name jobvm] [--since 14d]
+                          [--repo owner/name] [--json]
+       jobvm cache report --console --project P
+                          [--ignore-markers all|ID,ID]
+                          [--repo owner/name] [--json]
 
   The cache report (docs/cache-health.md): for each repository and cache
   key family, the hit rate, the bytes restored and saved, the restore and
@@ -30,6 +35,10 @@ var cacheUsage = docsurl.Links(`usage: jobvm cache report --project P [--name jo
   reads the events cache.op and job.timeline from Cloud Logging with your
   credentials (roles/logging.viewer). The keyless cache (the default)
   writes the events. It changes nothing.
+
+  The report has the full period of --since, also when the install has
+  change markers. --console prints the report of the console, which starts
+  at the markers; --ignore-markers leaves some or all of them out.
 `)
 
 // cacheReport is the JSON output of jobvm cache report.
@@ -38,6 +47,9 @@ type cacheReport struct {
 	Since     time.Time `json:"since"`
 	Repos     []string  `json:"repos,omitempty"`
 	Truncated bool      `json:"truncated"`
+	// With --console.
+	consoleapi.MarkerUse
+	Errors []string `json:"errors,omitempty"`
 	cachehealth.Report
 }
 
@@ -49,12 +61,13 @@ func cacheCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	fs := flag.NewFlagSet("cache report", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, cacheUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, cacheUsage) }
 	var c common
 	c.bind(fs)
 	since := fs.String("since", "14d", "period: days (14d) or a duration (36h)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	max := fs.Int("max", 100000, "the most events of each name to read")
+	con := bindConsoleReport(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2, err
 	}
@@ -65,6 +78,11 @@ func cacheCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if *max < 1 {
 		return 2, fmt.Errorf("--max must be 1 or more")
 	}
+	if con.on() {
+		if err := con.check(c); err != nil {
+			return 2, err
+		}
+	}
 	if c.provider == "gcp" {
 		if err := c.check(); err != nil {
 			return 2, err
@@ -72,6 +90,20 @@ func cacheCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	if con.on() {
+		v, err := readConsoleReport[consoleapi.Cache](ctx, c, con, consoleapi.CacheSpec)
+		if err != nil {
+			return 1, err
+		}
+		rep := cacheReport{Install: c.name, Repos: c.repos, Since: v.ReadAt.AddDate(0, 0, -v.Days), Truncated: v.Part != "", MarkerUse: v.MarkerUse, Errors: v.Errors, Report: v.Report}
+		if *asJSON {
+			return min(1, len(v.Errors)), writeIndented(out, rep)
+		}
+		printMarkerUse(out, v.MarkerUse)
+		code := printQuality(out, v.Read)
+		printCacheReport(out, rep)
+		return code, nil
+	}
 	win := span30.Last(time.Now(), d)
 	from := win.Since
 	ops, cutOps, err := readEvents(ctx, c, from, string(events.CacheOp), *max)
@@ -114,7 +146,7 @@ func printCacheReport(out io.Writer, rep cacheReport) {
 	fmt.Fprintf(out, "Cache report of install %s%s since %s: %s, %s, %s\n",
 		rep.Install, ofRepos(rep.Repos), rep.Since.Format(time.RFC3339), plural.N(rep.Ops, "cache event", "cache events"), plural.N(rep.Jobs, "job time", "job times"), plural.N(len(rep.Groups), "key family", "key families"))
 	if rep.Truncated {
-		fmt.Fprintf(out, "Note: the read stopped at the --max limit (the newest events). The values come from a part of the period%s. Use a larger --max or a shorter --since.\n", inParens(rep.DaysText()))
+		fmt.Fprintf(out, "Note: there are more events than --max, so the values come only from the newest ones%s. Use a larger --max or a shorter --since.\n", inParens(rep.DaysText()))
 	}
 	if rep.Ops+rep.Jobs == 0 && len(rep.Repos) > 0 {
 		fmt.Fprintln(out, noDataOf("cache.op", rep.Repos))
@@ -125,7 +157,7 @@ func printCacheReport(out io.Writer, rep cacheReport) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := texttable.New(out, 0)
 	fmt.Fprintln(tw, "REPO\tFAMILY\tLOOKUPS\tHIT %\tEXACT\tPARTIAL\tMISS\tSAVES\tKEYS\tRESTORED MIB\tSAVED MIB\tRESTORE S\tUPLOAD S\tMISS COST S")
 	for _, g := range rep.Groups {
 		mc := "-"
@@ -146,6 +178,8 @@ func printCacheReport(out io.Writer, rep cacheReport) {
 	for i, f := range rep.Findings {
 		saves := "saving not measured"
 		switch {
+		case f.NotEnough:
+			saves = fmt.Sprintf("not enough data yet (%s on %s)", plural.N(f.Events, "cache event", "cache events"), plural.N(f.EventDays, "day", "days"))
 		case f.PartlyKnown:
 			saves = fmt.Sprintf("saves at least %.1f min per 30 days (partly measured%s)", f.Minutes30d, daysSuffix(f.Span))
 		case f.NoSaving():

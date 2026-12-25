@@ -581,6 +581,21 @@ func Installs(svcs []ProjectService) []string {
 	return out
 }
 
+// InstallRegions returns the regions that have a controller of install id.
+func InstallRegions(svcs []ProjectService, id string) []string {
+	var out []string
+	for _, s := range svcs {
+		if s.Kind == "job" {
+			continue
+		}
+		if v, ok := controllerInstall(s.Service); ok && v == id && !slices.Contains(out, s.Region) {
+			out = append(out, s.Region)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // whoUses names a Cloud Run service or job for a "keep it" line. own is
 // true for the controller, the tasks and console services, and the
 // serverless runners of install own in region: terraform destroy deletes

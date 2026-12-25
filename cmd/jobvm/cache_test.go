@@ -27,7 +27,8 @@ func TestCacheReportCmd(t *testing.T) {
 			t.Errorf("since %v", since)
 		}
 		var rs []events.Record
-		for i := range 4 {
+		for i := range 5 {
+			at := at.Add(time.Duration(i) * 7 * time.Hour) // 2 days
 			vm := fmt.Sprintf("jobvm-%d", i)
 			key := fmt.Sprintf("deps-%040x", i)
 			switch event {
@@ -49,7 +50,7 @@ func TestCacheReportCmd(t *testing.T) {
 		t.Fatalf("code %d err %v", code, err)
 	}
 	s := out.String()
-	for _, want := range []string{"acme/web", "deps-*", "key_churn", "hashFiles", "4 saves", "saving not measured",
+	for _, want := range []string{"acme/web", "deps-*", "key_churn", "hashFiles", "5 saves", "saving not measured",
 		"saves at least ", "(partly measured, ", "\nTotal: at least "} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
@@ -63,7 +64,7 @@ func TestCacheReportCmd(t *testing.T) {
 		t.Fatalf("json: %d %v", code, err)
 	}
 	var rep cacheReport
-	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || len(rep.Groups) != 1 || rep.Groups[0].Saves != 4 || len(rep.Findings) == 0 {
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || len(rep.Groups) != 1 || rep.Groups[0].Saves != 5 || len(rep.Findings) == 0 {
 		t.Fatalf("json %+v %v", rep, err)
 	}
 	if code, _ := run(context.Background(), []string{"cache", "nope"}, &out); code != 2 {
@@ -80,6 +81,11 @@ func TestCacheReportNotMeasured(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+	out.Reset()
+	printCacheReport(&out, cacheReport{Report: cachehealth.Report{Ops: 1, Groups: []cachehealth.Group{{}}, Findings: []cachehealth.Finding{{Kind: "never_hit", Events: 12, EventDays: 1, NotEnough: true}}}})
+	if !strings.Contains(out.String(), "not enough data yet (12 cache events on 1 day)") {
+		t.Errorf("few data:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "0.0 min") {
 		t.Errorf("a number for a saving that is not known:\n%s", out.String())

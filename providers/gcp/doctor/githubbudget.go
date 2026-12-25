@@ -41,7 +41,7 @@ func (c *Checker) githubBudget(ctx context.Context) provider.Result {
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
 	es, err := ReadLogs(ctx, c.API, c.F.Project, budgetFilter(c.origin(ctx), install, since), budgetMaxLines)
 	if err != nil {
-		return apiErr("read events from Cloud Logging", err)
+		return c.apiErr("read events from Cloud Logging", err)
 	}
 	steps := map[string]int{}
 	owners := map[string]int{}

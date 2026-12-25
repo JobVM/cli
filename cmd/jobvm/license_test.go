@@ -102,12 +102,14 @@ func TestLicenseStatusEnforce(t *testing.T) {
 		want    []string
 		notWant string
 	}{
-		{"false", true, []string{"not enforced (license_enforce = false): no runner cap", "Degraded mode is not enforced"}, "at most"},
+		{"false", true, []string{"not enforced (license_enforce = false): no runner cap", "License: No license\nAll jobs run. Without a valid license, JobVM shows this warning.\n1. Get a license ID. https://jobvm.dev/pricing/\n", "Degraded mode is not enforced"}, "at most"},
 		{"", true, []string{"not enforced (license_enforce = false)"}, "at most"},
 		{"true", true, []string{"degraded mode: at most 2 runners", "Degraded mode: at most 2 runners"}, "not enforced"},
 		{"", false, []string{"degraded mode only with license_enforce = true", "Degraded mode: at most 2 runners"}, "not enforced"},
 	} {
-		licenseEnforceTarget = func(context.Context, common, string) (string, bool) { return c.env, c.known }
+		licenseEnvTarget = func(context.Context, common, string) (map[string]string, bool) {
+			return map[string]string{"JOBVM_LICENSE_ENFORCE": c.env}, c.known
+		}
 		var out bytes.Buffer
 		if code, err := run(context.Background(), []string{"license", "status", "--project", "proj-p1"}, &out); err != nil || code != 0 {
 			t.Fatal(code, err)

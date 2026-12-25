@@ -49,6 +49,30 @@ type Window struct {
 	// limit: the time before it is not in the data. Zero: the read has all
 	// records.
 	Cut time.Time
+	// From is a start in the window: the data of a job counts only from a
+	// change marker on (internal/markers). Zero: the full window counts.
+	From time.Time
+}
+
+// Start is the window with the data from a time on. A time before the
+// window changes nothing. The scale counts a short time after From as 3 days
+// (Min): one busy hour after a change is not a rate.
+func (w Window) Start(from time.Time) Window {
+	if from.After(w.Since) {
+		w.From = from
+		if !w.Cut.After(from) {
+			w.Cut = time.Time{} // all data that counts is there
+		}
+	}
+	return w
+}
+
+// first is the time of the oldest record that counts; zero: each one.
+func (w Window) first() time.Time {
+	if w.From.After(w.Cut) {
+		return w.From
+	}
+	return w.Cut
 }
 
 // Last is the window of the period before until.
@@ -104,7 +128,7 @@ func (w Window) Group(all Span, cs []Count) Span {
 	if n >= MinGroup {
 		return w.Of(cs)
 	}
-	all.from, all.few = w.Cut, true // each record of the group counts
+	all.from, all.few = w.first(), true // each record of the group counts
 	return all
 }
 
@@ -121,7 +145,10 @@ func (w Window) Of(cs []Count) Span {
 	if s.cut && w.Cut.After(start) {
 		start = w.Cut
 	}
-	s.from = w.Cut
+	if w.From.After(start) {
+		start = w.From
+	}
+	s.from = w.first()
 	p := w.Until.Sub(start)
 	asked := w.Until.Sub(w.Since)
 	if asked <= 0 || p < 0 {
@@ -131,11 +158,14 @@ func (w Window) Of(cs []Count) Span {
 	if s.cut {
 		least = max(least, min(MinCut, asked))
 	}
+	if !w.From.IsZero() {
+		least = min(Min, asked)
+	}
 	s.div = max(p, least)
 	in := make([]Count, 0, len(cs))
 	var n int64
 	for _, c := range cs {
-		if c.At.IsZero() || c.N <= 0 || (s.cut && c.At.Before(start)) {
+		if c.At.IsZero() || c.N <= 0 || (!s.from.IsZero() && c.At.Before(start)) {
 			continue
 		}
 		in = append(in, c)
@@ -189,7 +219,7 @@ func (s Span) Days() float64 {
 
 // Note is the sentence for a value from less than a week of data; "" for
 // more data, or for no record.
-func (s Span) Note() string { return s.note("This value comes") }
+func (s Span) Note() string { return s.note("This is an estimate") }
 
 func (s Span) note(what string) string {
 	if s.data <= 0 || s.data >= Week {
@@ -202,12 +232,9 @@ func (s Span) note(what string) string {
 		text = fmt.Sprintf(" from only %.1f days of data", d)
 	}
 	if s.div > s.data+time.Hour {
-		text += " (the scale counts it as " + daysOf(math.Round(s.div.Hours()/2.4)/10) + ")"
+		text += " (it counts as " + daysOf(math.Round(s.div.Hours()/2.4)/10) + ")"
 	}
-	if s.cut {
-		what = "The read has only a part of the period. " + what
-	}
-	return what + text + ", so it is not exact"
+	return what + text
 }
 
 // Few tells that the group has less than MinGroup records, so the scale
@@ -264,13 +291,13 @@ func (r Range) Text() string {
 	case r.few == r.n:
 		return DaysText(r.read.Days(), true)
 	}
-	return fmt.Sprintf("%s; for %d of %d values, %s", text, r.few, r.n, DaysText(r.read.Days(), true))
+	return fmt.Sprintf("%s; %d of %d values come from only a few jobs", text, r.few, r.n)
 }
 
 // Note is the note of the value with the least data.
 func (r Range) Note() string {
 	if least, _ := r.Days(); least > 0 {
-		return r.min.note("A part of this value comes")
+		return r.min.note("Part of this is an estimate")
 	}
 	return r.min.Note()
 }
@@ -289,11 +316,8 @@ func daysOf(days float64) string {
 // value has few records, so the days are of the install and not of the
 // job. "" for 0 days (no record, or a finding of an older version).
 func DaysText(days float64, few bool) string {
-	if few && days > 1 {
-		return "few runs: scaled with the " + daysOf(days) + " of the install"
-	}
 	if few && days > 0 {
-		return "few runs: scaled with " + daysOf(days) + " of the install"
+		return "only a few jobs in " + daysOf(days)
 	}
 	return daysRange(0, days)
 }

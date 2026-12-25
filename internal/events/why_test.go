@@ -35,7 +35,7 @@ func TestExplain(t *testing.T) {
 		{"owner", []Record{rec(WebhookReceived, Denied, "why", "owner not allowed")}, "denied", "allowed_owners"},
 		{"public", []Record{rec(WebhookReceived, Denied, "why", "public repository not allowed")}, "denied", "allowed_public_repos"},
 		{"approval", []Record{rec(WebhookReceived, Ignored, "action", "waiting")}, "ignored", "approval"},
-		{"only queued", []Record{queued}, "queued", "no launch"},
+		{"only queued", []Record{queued}, "queued", "JobVM is starting a VM"},
 		{"newest wins", []Record{rec(LaunchSkip, Held, "mode", "paused"), rec(LaunchFail, Quota), queued}, "held", "paused"},
 		{"started", []Record{rec(RunnerStarted, "queued"), rec(LaunchSkip, CapWait)}, "", ""},
 		{"capacity", []Record{rec(JobCheck, Queued), rec(LaunchFail, NoCapacity)}, "launch_no_capacity", "no free machine"},
@@ -101,7 +101,7 @@ func TestExplainTrue(t *testing.T) {
 		// A second webhook starts no launch, so it does not change the reason.
 		{"late webhook after the scan launched the job", []Record{at(9, rec(WebhookReceived, Duplicate)), at(5, rec(LaunchSkip, CapWait, "cap", "max_vms")), at(4, rec(JobRelaunch, ScanLostWebhook))}, "cap_wait", "set a larger max_vms"},
 		{"late webhook and a task line", []Record{at(9, rec(WebhookReceived, Duplicate)), at(8, LineRecord("task: wait, will retry", "old instance is STOPPING"))}, "wait", "STOPPING"},
-		{"only a second webhook", []Record{at(9, rec(WebhookReceived, Duplicate))}, "duplicate", "JobVM got the job"},
+		{"only a second webhook", []Record{at(9, rec(WebhookReceived, Duplicate))}, "duplicate", "JobVM is starting a VM"},
 		// The task handler writes its line after the event of the launch.
 		{"the event of the same launch", []Record{wait(5, "cap full"), at(5, rec(LaunchSkip, CapWait, "cap", "max_vms")), queued}, "cap_wait", "set a larger max_vms"},
 		{"the permission", []Record{at(6, LineRecord("task: failure, will retry", "HTTP 403")), at(5, rec(LaunchFail, Error, "missing_permission", "administration:write", "fix", "accept it")), queued}, "launch_error", "accept it"},

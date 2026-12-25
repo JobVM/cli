@@ -227,11 +227,24 @@ func runCheck(t *testing.T, c *Checker, id string) provider.Result {
 	t.Helper()
 	for _, ch := range c.Checks() {
 		if ch.ID == id {
-			return ch.Run(context.Background())
+			r := ch.Run(context.Background())
+			guided(t, id, r)
+			return r
 		}
 	}
 	t.Fatalf("no check %s", id)
 	return provider.Result{}
+}
+
+// guided tells an error for a WARN or a FAIL that does not tell what to do.
+func guided(t *testing.T, id string, r provider.Result) {
+	t.Helper()
+	if (r.Status == provider.Warn || r.Status == provider.Fail) && strings.TrimSpace(r.Fix) == "" {
+		t.Errorf("%s: %s %q has no guidance: fix %q", id, r.Status, r.Reason, r.Fix)
+	}
+	if strings.Contains(r.Fix, thisCheck) {
+		t.Errorf("%s: the fix has no check ID: %q", id, r.Fix)
+	}
 }
 
 func want(t *testing.T, r provider.Result, s provider.Status, sub string) {

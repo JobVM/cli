@@ -82,6 +82,14 @@ func (g *GitHubChecks) repoAccess(ctx context.Context) provider.Result {
 		return r
 	}
 	r.Reason = strings.Join(reasons, "; ")
+	r.Steps = fixes
+	for _, x := range missing {
+		r.Items = append(r.Items, provider.Item{Name: x, Problem: "The App is not installed on this repository.", Severity: provider.High})
+	}
+	for _, x := range suspended {
+		r.Items = append(r.Items, provider.Item{Name: x, Problem: "The installation of the App is suspended.", Severity: provider.High})
+	}
+	r.Items = append(r.Items, FactItems(provider.Medium, unread...)...)
 	r.Fix = strings.Join(fixes, "; ") + docsurl.Links(" (docs/troubleshooting.md)")
 	return r
 }

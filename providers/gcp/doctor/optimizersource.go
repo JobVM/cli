@@ -71,7 +71,7 @@ func (c *Checker) optimizerSource(ctx context.Context) provider.Result {
 	sa := c.F.ControllerSA()
 	p, err := c.projectPolicy(ctx)
 	if err != nil {
-		return ret(apiErr("project IAM policy", err))
+		return ret(c.apiErr("project IAM policy", err))
 	}
 	have := p.roles("serviceAccount:" + sa)
 	var missing []string
@@ -93,7 +93,7 @@ func (c *Checker) optimizerSource(ctx context.Context) provider.Result {
 			if IsNotFound(err) {
 				return ret(fail("terraform apply (insights = true)", "insights dataset %s not found", ds))
 			}
-			return ret(apiErr("get dataset "+ds, err))
+			return ret(c.apiErr("get dataset "+ds, err))
 		}
 		for _, a := range d.Access {
 			if (strings.EqualFold(a.UserByEmail, sa) || a.IAMMember == "serviceAccount:"+sa) && slices.Contains(datasetReadRoles, a.Role) {

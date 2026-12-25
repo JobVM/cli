@@ -20,6 +20,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/firstjob"
 	"github.com/jobvm/cli/internal/vendortel"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
@@ -75,6 +76,7 @@ type initOpts struct {
 	// Results of the checks, for the next steps.
 	apisCmd    string          // the command that turns on the APIs; "": all on
 	quotaShort bool            // the quotas hold fewer jobs than the planned peak
+	fitDefault bool            // jobvm install turned --fit-quotas on: it never stops the install
 	fitted     bool            // --fit-quotas changed the settings
 	egressSet  bool            // the user gave --egress: --fit-quotas keeps it
 	image      imageState      // the controller image (pre.gcp.controller-image)
@@ -684,10 +686,7 @@ func (o *initOpts) nextSteps() []string {
 // the default needs the label part env=ENV: a job without it goes to the
 // install with the default env.
 func (o *initOpts) runsOn() string {
-	if o.Env == "" || o.Env == "production" {
-		return "jobvm/cpu=2"
-	}
-	return "jobvm/cpu=2/env=" + o.Env
+	return firstjob.Label(o.Env)
 }
 
 // imageState is what the read-only check pre.gcp.controller-image found
@@ -978,6 +977,7 @@ func gcpMainTF(o *initOpts, knobs []Knob) string {
 		w("\n  # controller_image is not set: the module uses the public JobVM image\n")
 		w("  # (ghcr.io, pinned by digest; release.tf of the module). Set it to use your image.\n")
 	}
+	w("\n  # The JobVM cache is off for an organization. To turn it on, read\n  # %s\n", orgCacheURL)
 	if o.MaxVMs > 0 || o.MaxVCPUs > 0 || o.Egress != "" || o.DiskGB > 0 {
 		switch {
 		case o.fitted:

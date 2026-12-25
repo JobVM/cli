@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"strings"
-	"text/tabwriter"
 	"time"
 
+	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/events"
@@ -23,14 +24,21 @@ import (
 )
 
 var rightsizeUsage = docsurl.Links(`usage: jobvm rightsize --project P [--name jobvm] [--since 14d] [--repo owner/name] [--all] [--json]
+       jobvm rightsize --console --project P [--ignore-markers all|ID,ID] [--repo owner/name] [--all] [--json]
 
   Shape suggestions from the measured CPU and memory use of the jobs
   (docs/rightsizing.md). For each repository, workflow, job name and
   vCPU count: the p95 CPU and memory use against the VM shape, and a
-  smaller vCPU count when the p95 use fits with headroom, with the saving
-  from the price catalog and the job times. It reads the event job.usage
+  smaller vCPU count when the use fits with headroom, with the saving
+  from the price catalog and the job times. A group with few runs, or with
+  runs on one day only, has "not enough data yet". An OOM kill in the
+  period keeps the memory. It reads the events job.usage and job.failure
   from Cloud Logging with your credentials (roles/logging.viewer). It
   never changes a shape: you change the runs-on labels.
+
+  The report has the full period of --since, also when the install has
+  change markers. --console prints the report of the console, which starts
+  at the markers; --ignore-markers leaves some or all of them out.
 `)
 
 // rightsizePrices is the price catalog. Tests replace it.
@@ -43,20 +51,27 @@ type rightsizeReport struct {
 	Repos     []string  `json:"repos,omitempty"`
 	Truncated bool      `json:"truncated"`
 	PriceDate string    `json:"price_date"`
+	// With --console.
+	consoleapi.MarkerUse
+	Errors []string `json:"errors,omitempty"`
 	rightsize.Report
 }
+
+// rightsizeNow is the clock of the command; a test sets it.
+var rightsizeNow = time.Now
 
 // rightsizeCmd is "jobvm rightsize".
 func rightsizeCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("rightsize", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, rightsizeUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, rightsizeUsage) }
 	var c common
 	c.bind(fs)
 	since := fs.String("since", "14d", "period: days (14d) or a duration (36h)")
 	all := fs.Bool("all", false, "also print the groups without a suggestion")
 	asJSON := fs.Bool("json", false, "print JSON")
-	max := fs.Int("max", 100000, "the most job.usage events to read")
+	max := fs.Int("max", 100000, "the most events of one type to read")
+	con := bindConsoleReport(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2, err
 	}
@@ -67,6 +82,11 @@ func rightsizeCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	if *max < 1 {
 		return 2, fmt.Errorf("--max must be 1 or more")
 	}
+	if con.on() {
+		if err := con.check(c); err != nil {
+			return 2, err
+		}
+	}
 	if c.provider == "gcp" {
 		if err := c.check(); err != nil {
 			return 2, err
@@ -74,14 +94,32 @@ func rightsizeCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	win := span30.Last(time.Now(), d)
+	if con.on() {
+		v, err := readConsoleReport[consoleapi.Sizes](ctx, c, con, consoleapi.SizesSpec)
+		if err != nil {
+			return 1, err
+		}
+		rep := rightsizeReport{Install: c.name, Repos: c.repos, Since: v.ReadAt.AddDate(0, 0, -v.Days), PriceDate: v.PriceDate, Truncated: v.Part != "", MarkerUse: v.MarkerUse, Errors: v.Errors, Report: v.Report}
+		if *asJSON {
+			return min(1, len(v.Errors)), writeIndented(out, rep)
+		}
+		printMarkerUse(out, v.MarkerUse)
+		code := printQuality(out, v.Read)
+		printRightsize(out, rep, *all)
+		return code, nil
+	}
+	win := span30.Last(rightsizeNow(), d)
 	from := win.Since
 	rs, cut, err := readEvents(ctx, c, from, string(events.JobUsage), *max)
 	if err != nil {
 		return 1, err
 	}
-	rep := rightsizeReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second), Truncated: cut,
-		PriceDate: machine.PriceDate, Report: rightsize.Analyze(rs, cutWindow(win, rs, cut), rightsizePrices)}
+	failed, cutFailed, err := readEvents(ctx, c, from, string(events.JobFailure), *max, rightsize.KillDetails...)
+	if err != nil {
+		return 1, err
+	}
+	rep := rightsizeReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second), Truncated: cut || cutFailed,
+		PriceDate: machine.PriceDate, Report: rightsize.Analyze(append(rs, failed...), cutWindow(win, rs, cut), rightsizePrices)}
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -123,7 +161,7 @@ func printRightsize(out io.Writer, rep rightsizeReport, all bool) {
 	fmt.Fprintf(out, "Right-sizing of install %s%s since %s: %s in %s (list prices of %s)\n",
 		rep.Install, ofRepos(rep.Repos), rep.Since.Format(time.RFC3339), plural.N(rep.Jobs, "sampled job", "sampled jobs"), plural.N(rep.Groups, "group", "groups"), rep.PriceDate)
 	if rep.Truncated {
-		fmt.Fprintf(out, "Note: the read stopped at the --max limit (the newest events). The values come from a part of the period%s. Use a larger --max or a shorter --since.\n", inParens(rep.DaysText()))
+		fmt.Fprintf(out, "Note: there are more events than --max, so the values come only from the newest ones%s. Use a larger --max or a shorter --since.\n", inParens(rep.DaysText()))
 	}
 	if rep.Jobs == 0 && len(rep.Repos) > 0 {
 		fmt.Fprintln(out, noDataOf("job.usage", rep.Repos))
@@ -134,8 +172,8 @@ func printRightsize(out io.Writer, rep rightsizeReport, all bool) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "REPO\tWORKFLOW\tJOB\tJOBS\tTYPE\tCPU P95\tMEM P95\tUSD/MONTH\tSUGGESTION\tSAVES USD/MONTH\tNOTES\tDATA")
+	tw := texttable.New(out, 0)
+	fmt.Fprintln(tw, "REPO\tWORKFLOW\tJOB\tRUNS\tTYPE\tCPU P95\tMEM P95\tMEM MAX\tUSD/MONTH\tSUGGESTION\tSAVES USD/MONTH\tNOTES\tDATA")
 	shown := 0
 	for _, s := range rep.Suggestions {
 		if s.SuggestCPU == 0 && !all {
@@ -143,12 +181,14 @@ func printRightsize(out io.Writer, rep rightsizeReport, all bool) {
 		}
 		shown++
 		sug := s.Change()
-		if sug == "" {
+		if s.NotEnough {
+			sug = "not enough data yet"
+		} else if sug == "" {
 			sug = "keep"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%.1f of %d (%.0f %%)\t%.1f of %.0f GB (%.0f %%)\t%s\t%s\t%s\t%s\t%s\n",
-			dash(s.Repo), dash(s.Workflow), dash(s.JobName), s.Jobs, dash(s.MachineType),
-			s.CoresP95, s.VCPUs, s.CPUP95Pct, s.MemP95GB, s.MemGB, s.MemP95Pct, s.CostText(), sug, s.SaveText(), dash(strings.Join(s.Notes, ",")), dash(s.Span.Text()))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%.1f of %d (%.0f %%)\t%.1f of %.0f GB (%.0f %%)\t%.1f GB\t%s\t%s\t%s\t%s\t%s\n",
+			dash(s.Repo), dash(s.Workflow), dash(s.JobName), s.DataNote(), dash(s.MachineType),
+			s.CoresP95, s.VCPUs, s.CPUP95Pct, s.MemP95GB, s.MemGB, s.MemP95Pct, s.MemMaxGB, s.CostText(), sug, s.SaveText(), dash(strings.Join(s.Notes, ",")), dash(s.Span.Text()))
 	}
 	tw.Flush()
 	if shown == 0 {
@@ -172,7 +212,10 @@ func printRightsize(out io.Writer, rep rightsizeReport, all bool) {
 			fmt.Fprintf(out, "Note: %s.\n", rep.Note)
 		}
 	}
-	fmt.Fprintf(out, "Rule: the p95 CPU use is at most %.0f %% of the new vCPUs, and the p95 peak memory at most %.0f %% of the new memory; %d jobs or more.\n",
-		100*rightsize.TargetCPU, 100*rightsize.TargetMem, rightsize.MinJobs)
+	if rep.NotEnough > 0 {
+		fmt.Fprintf(out, "Not enough data yet: %s. --all prints them.\n", plural.N(rep.NotEnough, "group", "groups"))
+	}
+	fmt.Fprintf(out, "Rule: the p95 CPU use is at most %.0f %% of the new vCPUs, the p95 peak memory at most %.0f %% and the highest peak at most %.0f %% of the new memory; %d runs or more on %d days or more. An OOM kill stops the suggestion.\n",
+		100*rightsize.TargetCPU, 100*rightsize.TargetMem, 100*rightsize.MaxMem, rightsize.MinJobs, rightsize.MinDays)
 	fmt.Fprintln(out, "JobVM changes no shape. Change the runs-on label (for example cpu=4) and compare the job times.")
 }

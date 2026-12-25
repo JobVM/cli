@@ -29,8 +29,10 @@ func (c *Checker) licenseCheck(ctx context.Context) provider.Result {
 	st := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}
 	s, err := license.Read(ctx, st, envName(c.F.Env["JOBVM_ENV"]), license.DefaultVerifier(), c.now(), c.F.Project)
 	if err != nil {
-		res := apiErr("license state", err)
-		res.Status = provider.Warn
+		res := c.stateErr("license state", err)
+		if res.Status == provider.Fail {
+			res.Status = provider.Warn
+		}
 		return res
 	}
 	// The text tells if the runner cap applies (license_enforce).

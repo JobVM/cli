@@ -96,7 +96,9 @@ type QuotaError struct {
 	Region string // the region of the quota; empty for QuotaAll
 	Family string // the machine family of the request (QuotaFamily)
 	Scope  QuotaScope
-	Err    error // the provider error
+	// Limit is the limit of the quota in the provider error; 0: not known.
+	Limit float64
+	Err   error // the provider error
 	// Forecast tells that the quota view of the controller refused the
 	// request before an insert (internal/quotaview). The provider did not
 	// see the request.

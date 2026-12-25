@@ -55,6 +55,8 @@ func (c *Checker) egressBaseline(ctx context.Context) (out provider.Result) {
 	worse := func(fix, line string) {
 		r.Status = core.Worse(r.Status, provider.Warn)
 		warns = append(warns, line)
+		r.Items = append(r.Items, core.FactItem(provider.Low, line))
+		r.Steps = core.AddStep(r.Steps, fix)
 		if r.Fix == "" {
 			r.Fix = fix
 		}
@@ -83,7 +85,7 @@ func (c *Checker) egressBaseline(ctx context.Context) (out provider.Result) {
 				r.Details = details
 				return r
 			}
-			d := apiErr("get topic "+lastPart(topic), err)
+			d := c.apiErr("get topic "+lastPart(topic), err)
 			d.Details = details
 			return d
 		}

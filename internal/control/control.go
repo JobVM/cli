@@ -11,7 +11,8 @@
 //	control/<env>/mode   the mode, the reason, who set it and when, the
 //	                     last changes, and the announcement mark
 //
-// "jobvm control set-mode" writes the object. Each controller instance
+// "jobvm control set-mode" and, with Terraform console_actions, the
+// console write the object. Each controller instance
 // reads it again after CacheTTL. One instance announces each change: it
 // writes the log line and the event control.mode once (Announce).
 package control
@@ -27,6 +28,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jobvm/cli/internal/scrub"
 	"github.com/jobvm/cli/internal/textcut"
 	"github.com/jobvm/cli/provider"
 )
@@ -63,18 +65,23 @@ const MaxBy = 100
 
 // CleanText makes operator text safe to keep and to show: it changes
 // each control character (below 0x20, 0x7f and 0x80 to 0x9f) to a space,
-// removes bytes that are not UTF-8, trims the spaces at the two ends and
+// removes bytes that are not UTF-8 and the Unicode format characters (for
+// example U+202E, which turns the direction of the text), puts [REDACTED]
+// in place of a value that looks like a secret, trims the spaces at the two ends and
 // cuts the text to limit bytes on a character boundary. Thus a reason or a
 // name cannot add a line to a log or move the cursor of a terminal.
 func CleanText(s string, limit int) string {
 	s = strings.ToValidUTF8(s, "")
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
 		}
 		return r
 	}, s)
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(scrub.Text(s))
 	return strings.TrimSpace(textcut.Bytes(s, limit))
 }
 
@@ -98,6 +105,55 @@ type Change struct {
 	Reason string    `json:"reason,omitempty"`
 	By     string    `json:"by,omitempty"`
 	At     time.Time `json:"at"`
+	// Via is how the person came in when the change is from the console
+	// (ViaToken, ViaPasskey, ViaIAP). "": "jobvm control set-mode", and By
+	// is then a claim that nothing checked.
+	Via string `json:"via,omitempty"`
+	// Client is the program that sent the change to the console API
+	// (ClientCLI, ClientMCP). It is a claim. "": a page of the console.
+	Client string `json:"client,omitempty"`
+}
+
+// The values of Change.Client.
+const (
+	ClientCLI = "cli"
+	ClientMCP = "mcp" // an AI agent, through "jobvm mcp"
+)
+
+// The values of Change.Via.
+const (
+	ViaToken   = "token"   // the shared console token: no name is known
+	ViaPasskey = "passkey" // a passkey of the console: no name is known
+	ViaIAP     = "iap"     // Identity-Aware Proxy: By is the e-mail of the account
+)
+
+// Who tells who made the change, in words.
+func (c Change) Who() string { return WhoText(c.By, c.Via, c.Client) }
+
+// WhoText is Change.Who for a name, a Via and a Client.
+func WhoText(by, via, client string) string {
+	what := "a console session"
+	switch client {
+	case ClientMCP:
+		what = "an AI agent (jobvm mcp)"
+	case ClientCLI:
+		what = "the jobvm CLI"
+	}
+	switch via {
+	case ViaToken:
+		return what + " with the shared token"
+	case ViaPasskey:
+		return what + " with a passkey"
+	case ViaIAP:
+		if by == "" {
+			by = "a Google account"
+		}
+		return by + " (Google login of the console)"
+	}
+	if by == "" {
+		by = "-"
+	}
+	return by + " (claimed)"
 }
 
 // State is the value of the mode object.
@@ -271,23 +327,38 @@ func (s *Store) remember(st State, now time.Time) {
 // ErrSameMode tells that Set found the install in the mode already.
 var ErrSameMode = errors.New("control: the install is in this mode already")
 
+// ErrOtherChange tells that SetFrom found a newer change than the one that
+// the person saw.
+var ErrOtherChange = errors.New("control: another change came first")
+
 // Set writes a new mode. It returns the state before and after the
 // change. The same mode again gives ErrSameMode and writes nothing.
 func (s *Store) Set(ctx context.Context, mode, reason, by string, now time.Time) (before, after State, err error) {
-	mode, err = ParseMode(mode)
+	return s.SetFrom(ctx, Change{Mode: mode, Reason: reason, By: by, At: now}, -1)
+}
+
+// SetFrom is Set for the change c of a person who saw the state with the
+// number seq. When the state has another number now, it gives
+// ErrOtherChange and writes nothing. A negative seq skips this check.
+func (s *Store) SetFrom(ctx context.Context, c Change, seq int64) (before, after State, err error) {
+	now := c.At
+	mode, err := ParseMode(c.Mode)
 	if err != nil {
 		return State{}, State{}, err
 	}
-	reason = CleanText(reason, MaxReason)
+	reason := CleanText(c.Reason, MaxReason)
 	if reason == "" {
 		return State{}, State{}, errors.New("control: a reason is necessary")
 	}
-	by = CleanText(by, MaxBy)
+	by := CleanText(c.By, MaxBy)
 	err = provider.UpdateState(ctx, s.State, s.Key(), func(b []byte) ([]byte, error) {
 		old := decode(b)
 		before = old
 		if old.Effective() == mode {
 			return nil, ErrSameMode
+		}
+		if seq >= 0 && old.Seq != seq {
+			return nil, ErrOtherChange
 		}
 		n := old
 		if old.Seq > 0 {
@@ -296,7 +367,7 @@ func (s *Store) Set(ctx context.Context, mode, reason, by string, now time.Time)
 				n.History = n.History[:maxHistory]
 			}
 		}
-		n.Change = Change{Mode: mode, Reason: reason, By: by, At: now.UTC()}
+		n.Change = Change{Mode: mode, Reason: reason, By: by, At: now.UTC(), Via: c.Via, Client: c.Client}
 		n.Previous = old.Effective()
 		n.Seq = old.Seq + 1
 		after = n

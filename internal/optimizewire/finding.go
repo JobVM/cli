@@ -136,12 +136,12 @@ func AmountText(usd, minutes, co2eG float64, atLeast bool) string {
 			parts = append(parts, fmt.Sprintf("%.1f minutes", minutes))
 		}
 	case minutes >= 1:
-		parts = append(parts, plural.N(int(math.Round(minutes)), "minute", "minutes"))
+		parts = append(parts, TimeText(minutes))
 	case minutes > 0:
 		parts = append(parts, "under 1 minute")
 	}
 	if co2eG > 0 {
-		parts = append(parts, fmt.Sprintf("%.0f g CO2e", co2eG))
+		parts = append(parts, CO2Text(co2eG)+" CO2e")
 	}
 	switch {
 	case len(parts) == 0:
@@ -151,6 +151,29 @@ func AmountText(usd, minutes, co2eG float64, atLeast bool) string {
 	}
 	return strings.Join(parts, " and ")
 }
+
+// TimeText is a time of 1 minute or more: hours from 120 minutes.
+func TimeText(minutes float64) string {
+	switch {
+	case minutes >= 597:
+		return fmt.Sprintf("%.0f hours", minutes/60)
+	case minutes >= 119.5:
+		return strings.Replace(fmt.Sprintf("%.1f hours", minutes/60), ".0 ", " ", 1)
+	}
+	return plural.N(int(math.Round(minutes)), "minute", "minutes")
+}
+
+// CO2Text is an amount in g, or in kg from 1000 g.
+func CO2Text(g float64) string {
+	if g >= 999.5 {
+		return fmt.Sprintf("%.1f kg", g/1000)
+	}
+	return fmt.Sprintf("%.0f g", g)
+}
+
+// OwnLimit tells that the jobs wait for a limit that their own workflow sets.
+// The team chose it, so its time is not in a total of savings.
+func (f Finding) OwnLimit() bool { return f.Change.Where == "strategy.max-parallel" }
 
 // Change is the suggested change.
 type Change struct {
@@ -264,4 +287,17 @@ type Record struct {
 	Baseline    *Baseline     `json:"baseline,omitempty"`
 	Outcome     *Outcome      `json:"outcome,omitempty"`
 	Proposals   []string      `json:"proposals,omitempty"`
+	// Examples are the IDs of some of the newest jobs with this finding, the
+	// newest first, from the rules run that wrote the record. Not here: there
+	// are none, or an older version wrote the record.
+	Examples []string `json:"example_jobs,omitempty"`
+	// Advice is only in an answer of the tool API: the store never has it.
+	Advice *Advice `json:"advice,omitempty"`
+}
+
+// Advise sets the advice when the answer of an older controller has none.
+func (r *Record) Advise() {
+	if r.Advice == nil {
+		r.Advice = AdviceOf(r.Finding)
+	}
 }

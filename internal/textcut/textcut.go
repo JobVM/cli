@@ -43,6 +43,22 @@ func Runes(s string, n int, suffix string) string {
 	return s[:i] + suffix
 }
 
+// Words is Runes with a cut between two words: the last word is complete.
+// A first word longer than n runes is cut in the word.
+func Words(s string, n int, suffix string) string {
+	cut := Runes(s, n, suffix)
+	if cut == s {
+		return s
+	}
+	keep := strings.TrimSuffix(cut, suffix)
+	if r, _ := utf8.DecodeRuneInString(s[len(keep):]); !unicode.IsSpace(r) {
+		if i := strings.LastIndexFunc(keep, unicode.IsSpace); i > 0 {
+			keep = keep[:i]
+		}
+	}
+	return strings.TrimRightFunc(keep, unicode.IsSpace) + suffix
+}
+
 // Printable returns s as one line that is safe for a terminal: a space
 // takes the place of each character that is not printable (control
 // characters, escape codes, the marks that change the text direction).

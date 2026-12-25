@@ -57,12 +57,14 @@ func (c *Checker) tasksService(ctx context.Context) provider.Result {
 			return fail("terraform apply with tasks_service = true, or set tasks_service = false",
 				"service %s not found, but the controller sends the tasks to %s; Cloud Tasks retries them and the jobs wait", name, want)
 		}
-		return apiErr("get service "+name, err)
+		return c.apiErr("get service "+name, err)
 	}
 	r := pass("%s ready, %s; the tasks go to it", name, lastPart(s.LatestReadyRevision))
 	bad := func(st provider.Status, fix, detail string) {
 		r.Status = core.Worse(r.Status, st)
 		r.Details = append(r.Details, detail)
+		r.Items = append(r.Items, core.FactItem(core.SeverityOf(st), detail))
+		r.Steps = core.AddStep(r.Steps, fix)
 		if r.Fix == "" {
 			r.Fix = fix
 		}
@@ -97,7 +99,7 @@ func (c *Checker) tasksService(ctx context.Context) provider.Result {
 		case err != nil && IsDenied(err):
 			r.Details = append(r.Details, "invoker grants: no permission to read")
 		case err != nil:
-			bad(provider.Warn, "", "invoker grants: "+core.Trunc(err.Error(), 100))
+			bad(provider.Warn, fixRead, "invoker grants: "+core.Trunc(err.Error(), 100))
 		default:
 			sa := "serviceAccount:" + f.ControllerSA()
 			if !slices.Contains(p.roles(sa), "roles/run.invoker") {

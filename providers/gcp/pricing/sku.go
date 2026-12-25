@@ -85,6 +85,12 @@ type SKU struct {
 	Category       Category      `json:"category"`
 	ServiceRegions []string      `json:"serviceRegions"`
 	PricingInfo    []PricingInfo `json:"pricingInfo"`
+	// GeoTaxonomy names the region of a SKU whose ServiceRegions is "global"
+	// (Firestore).
+	GeoTaxonomy struct {
+		Type    string   `json:"type,omitempty"`
+		Regions []string `json:"regions,omitempty"`
+	} `json:"geoTaxonomy,omitzero"`
 }
 
 // Unit returns the usage unit ("h", "GiBy.h", "GiBy.mo", "s", "count").

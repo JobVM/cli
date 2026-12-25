@@ -20,12 +20,13 @@ import (
 	"github.com/jobvm/cli/provider"
 )
 
-var telemetryUsage = docsurl.Links(`usage: jobvm telemetry show    --project P [--region R] [--name jobvm]
+var telemetryUsage = docsurl.Links(`usage: jobvm telemetry show    --project P [--region R] [--name jobvm] [--json]
        jobvm telemetry history --project P [--region R] [--name jobvm] [--json]
        (home lab: --provider homelab [--env-file /etc/jobvm/jobvm.env])
 
-  show     the exact payload of the next daily vendor telemetry send, the
-           setting (on or off) and the time of the next send. The counts of
+  show     the setting (on or off), the last and the next send, the values
+           of the last summary with plain names, and the exact payload of
+           the next daily vendor telemetry send. The counts of
            a day that has not ended still grow until the send.
   history  the last 30 payloads that the controller sent, the newest first.
 
@@ -48,10 +49,10 @@ func telemetryCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	}
 	fs := flag.NewFlagSet("telemetry "+sub, flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, telemetryUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, telemetryUsage) }
 	var c common
 	c.bindInstall(fs)
-	asJSON := fs.Bool("json", false, "print JSON (history)")
+	asJSON := fs.Bool("json", false, "print JSON, with the times in RFC 3339")
 	envFile := fs.String("env-file", "", "homelab: the env file (default /etc/jobvm/jobvm.env)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2, err
@@ -73,7 +74,7 @@ func telemetryCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	if sub == "history" {
 		return telemetryHistory(ctx, st, env, *asJSON, out)
 	}
-	return telemetryShow(ctx, st, env, out)
+	return telemetryShow(ctx, st, env, *asJSON, out)
 }
 
 func cliIdentity(st provider.StateStore, env string) vendortel.Identity {
@@ -90,7 +91,15 @@ func cliIdentity(st provider.StateStore, env string) vendortel.Identity {
 	}
 }
 
-func telemetryShow(ctx context.Context, st provider.StateStore, env string, out io.Writer) (int, error) {
+// telemetryNext is the JSON of "jobvm telemetry show".
+type telemetryNext struct {
+	vendortel.View
+	Day     string          `json:"next_day,omitempty"` // the day of the next payload
+	Payload json.RawMessage `json:"next_payload,omitempty"`
+	Error   string          `json:"next_error,omitempty"` // why there is no valid payload yet
+}
+
+func telemetryShow(ctx context.Context, st provider.StateStore, env string, asJSON bool, out io.Writer) (int, error) {
 	jm := func(ctx context.Context, month string) (int64, error) {
 		m, err := jobusage.ReadMonth(ctx, st, env, month)
 		return m.Jobs, err
@@ -98,6 +107,24 @@ func telemetryShow(ctx context.Context, st provider.StateStore, env string, out 
 	n, err := vendortel.ShowNext(ctx, st, env, cliIdentity(st, env), jm, time.Now())
 	if err != nil {
 		return 1, err
+	}
+	recs, err := vendortel.History(ctx, st, env)
+	if err != nil {
+		return 1, err
+	}
+	view := vendortel.NewView(&n.State, recs)
+	if asJSON {
+		x := telemetryNext{View: view, Day: n.Day, Payload: n.Body}
+		if n.Err != nil {
+			x.Error = n.Err.Error()
+		}
+		x.NextSend = n.At
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(x); err != nil || n.Err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	f := n.State.Facts
 	switch {
@@ -109,10 +136,20 @@ func telemetryShow(ctx context.Context, st provider.StateStore, env string, out 
 		fmt.Fprintf(out, "vendor telemetry: off (%s); the controller sends nothing\n", f.Off)
 	}
 	if !n.At.IsZero() {
-		fmt.Fprintf(out, "next send: %s (a random time in the UTC day), payload of the day %s\n", n.At.UTC().Format(time.RFC3339), n.Day)
+		fmt.Fprintf(out, "next send: %s (a random time in the UTC day), payload of the day %s\n", vendortel.MinuteText(n.At), n.Day)
 	}
 	if n.State.LastResult != "" {
-		fmt.Fprintf(out, "last result: %s %s (day %s)\n", n.State.LastResult, n.State.LastCode, orNone(n.State.LastDay))
+		at := ""
+		if !n.State.LastSend.IsZero() {
+			at = vendortel.MinuteText(n.State.LastSend) + ", "
+		}
+		fmt.Fprintf(out, "last send: %s%s %s (day %s)\n", at, n.State.LastResult, n.State.LastCode, orNone(n.State.LastDay))
+	}
+	if len(view.Summary) > 0 {
+		fmt.Fprintf(out, "the last summary (day %s) had:\n", view.Last.Day)
+		for _, x := range view.Summary {
+			fmt.Fprintf(out, "  %s: %s\n", x.Name, x.Value)
+		}
 	}
 	if n.Err != nil {
 		fmt.Fprintf(out, "no valid payload yet: %v\n", n.Err)
@@ -158,7 +195,7 @@ func telemetryHistory(ctx context.Context, st provider.StateStore, env string, a
 		return 0, nil
 	}
 	for _, r := range h {
-		fmt.Fprintf(out, "#%d %s day %s: %s %s\n%s\n\n", r.Seq, r.SentAt.UTC().Format(time.RFC3339), r.Day, r.Result, r.Code, r.Payload)
+		fmt.Fprintf(out, "#%d %s day %s: %s %s\n%s\n\n", r.Seq, vendortel.MinuteText(r.SentAt), r.Day, r.Result, r.Code, r.Payload)
 	}
 	return 0, nil
 }

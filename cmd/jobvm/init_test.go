@@ -191,10 +191,10 @@ func TestKnobsInMainTF(t *testing.T) {
 			t.Errorf("main.tf has no %q", want)
 		}
 	}
-	// 155: the full docs URLs (setup review C3) make some comments one
+	// 158: the full docs URLs (setup review C3) make some comments one
 	// line longer.
-	if n := strings.Count(tf, "\n"); n > 155 {
-		t.Errorf("main.tf has %d lines; the short form has at most 155", n)
+	if n := strings.Count(tf, "\n"); n > 158 {
+		t.Errorf("main.tf has %d lines; the short form has at most 158", n)
 	}
 }
 

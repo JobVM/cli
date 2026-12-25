@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/cachehealth"
+	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/optimizewire"
 	"github.com/jobvm/cli/internal/rightsize"
 )
@@ -159,7 +160,7 @@ func TestOptimizeCommand(t *testing.T) {
 		t.Fatalf("code %d err %v\n%s", code, err, out.String())
 	}
 	s := out.String()
-	for _, want := range []string{"rightsize/downsize", "acme/web / ci / build", "cpu=8 -> cpu=4", "new", "2 open findings",
+	for _, want := range []string{"A smaller VM", "acme/web / ci / build", "cpu=8 -> cpu=4", "new", "2 open findings",
 		"the findings are of 2026-11-27 09:30 UTC. The controller runs the rules now"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
@@ -192,7 +193,7 @@ func TestOptimizeCommand(t *testing.T) {
 	}
 	out.Reset()
 	if code, err := run(context.Background(), []string{"optimize", "--project", "proj-p1", "--status", "dismissed"}, &out); err != nil || code != 0 ||
-		!strings.Contains(out.String(), "rightsize/downsize") || strings.Contains(out.String(), "flaky/flaky") {
+		!strings.Contains(out.String(), "A smaller VM") || strings.Contains(out.String(), "A flaky job") {
 		t.Errorf("status filter: %d %v\n%s", code, err, out.String())
 	}
 	if code, _ := run(context.Background(), []string{"optimize", "accept", "f-zz", "--project", "proj-p1"}, &out); code == 0 {
@@ -206,6 +207,43 @@ func TestOptimizeCommand(t *testing.T) {
 	}
 	if strings.Join(f.calls, ",") != "list_findings,list_findings,status,get_finding,list_findings,get_finding" {
 		t.Errorf("calls %v", f.calls)
+	}
+}
+
+// The headline, the steps and the jobs of a finding, and the small findings.
+func TestOptimizeAdvice(t *testing.T) {
+	f := newFakeConsole(t)
+	const sig = "0123456789abcdef"
+	f.recs["f-ba9876543210"].Finding = optimizewire.Finding{ID: "f-ba9876543210", Rule: "same_error", Kind: "same_error", Title: "old title",
+		Scope: optimizewire.Scope{Repo: "acme/web", Key: "error:" + sig}, Evidence: []optimizewire.Evidence{{Name: "jobs", Value: 7}},
+		Change: optimizewire.Change{Kind: "none", Text: "Find the cause (error_shape in job_facts)."}, Confidence: "medium"}
+	f.recs["f-0123456789ab"].Saving = optimizewire.Saving{USD30d: 0.02, Minutes30d: 1, Basis: "measured"}
+	f.recs["f-ba9876543210"].Examples = []string{"4712", "4711"}
+	cli := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, err := run(t.Context(), append(append([]string{"optimize"}, args...), "--project", "proj-p1"), &out); err != nil || code != 0 {
+			t.Fatalf("%v: %d %v", args, code, err)
+		}
+		return out.String()
+	}
+	list := cli()
+	for _, w := range []string{"7 jobs failed with the same error", "1 small finding: ", "--small", "2 open findings"} {
+		if !strings.Contains(list, w) {
+			t.Errorf("list: no %q:\n%s", w, list)
+		}
+	}
+	if strings.Contains(list, "f-0123456789ab") || strings.Contains(list, "same_error") {
+		t.Errorf("list:\n%s", list)
+	}
+	if s := cli("--small"); !strings.Contains(s, "f-0123456789ab") || strings.Contains(s, "small finding") {
+		t.Errorf("--small:\n%s", s)
+	}
+	show := cli("show", "f-ba9876543210")
+	for _, w := range []string{"7 jobs failed with the same error\nacme/web\n", "What to do:\n  1. Open the failed jobs", "--view failed --days 7 --repo acme/web --error " + sig, "Example jobs: 4712 4711\n", "kind same_error"} {
+		if !strings.Contains(show, w) {
+			t.Errorf("show: no %q:\n%s", w, show)
+		}
 	}
 }
 
@@ -274,7 +312,7 @@ func TestMCPServer(t *testing.T) {
 		t.Errorf("initialize %v", init)
 	}
 	tools := msgs[1]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 5 {
+	if len(tools) != len(mcpToolList(optimizewire.ScopePropose, false)) {
 		t.Errorf("tools %v", tools)
 	}
 	res := msgs[2]["result"].(map[string]any)
@@ -322,7 +360,7 @@ func TestMCPCommand(t *testing.T) {
 			Name string `json:"name"`
 		} `json:"tools"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &schema); err != nil || schema.APIVersion != "v1" || len(schema.Tools) != 5 {
+	if err := json.Unmarshal(out.Bytes(), &schema); err != nil || schema.APIVersion != "v1" || len(schema.Tools) != len(mcpToolList(consoleapi.ScopeOperate, true))+len((&mcpExt{}).tools()) {
 		t.Fatalf("schema %v: %s", err, out.String())
 	}
 	oldIn := mcpStdin
@@ -428,8 +466,8 @@ func TestOptimizePRCommandAndMCPGuard(t *testing.T) {
 func TestOptimizeNotMeasured(t *testing.T) {
 	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Title: "Pin", Saving: optimizewire.Saving{Basis: "no_data", Method: "a security finding"}}, Status: optimizewire.StatusNew, Active: true}
 	var out bytes.Buffer
-	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
-	printFinding(&out, &r, nil)
+	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r}}, true)
+	printFinding(&out, common{}, &r, nil)
 	for _, want := range []string{"1 open finding: saving not measured.", "Saving: not measured: a security finding."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q", want)
@@ -447,8 +485,8 @@ func TestOptimizeAtLeast(t *testing.T) {
 	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Title: "Churn", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 6.4, USD30d: 0.01, Method: "the uploads"}}, Status: optimizewire.StatusNew, Active: true}
 	m := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-2", Title: "Size", Saving: optimizewire.Saving{Basis: "measured", Minutes30d: 20, USD30d: 1}}, Status: optimizewire.StatusNew, Active: true}
 	var out bytes.Buffer
-	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r, m}})
-	printFinding(&out, &r, nil)
+	printOptimize(&out, common{}, optimizeReport{Findings: []optimizewire.Record{r, m}}, false)
+	printFinding(&out, common{}, &r, nil)
 	for _, want := range []string{"6.4", "partly measured", "2 open findings: about 1.01 USD and 26 minutes per 30 days. Some savings are only partly measured. ", "Saving: at least 0.01 USD and 6.4 minutes per 30 days (partly measured): the uploads."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
@@ -463,7 +501,7 @@ func TestTotalOfPartlyKnown(t *testing.T) {
 	printCacheReport(&cache, cacheReport{Report: cachehealth.Report{Ops: 1, Jobs: 1, Groups: []cachehealth.Group{{}}, Minutes30d: 2.5, PartlyKnown: true,
 		Findings: []cachehealth.Finding{{Kind: "key_churn", Basis: cachehealth.BasisNoData, Minutes30d: 2.5, PartlyKnown: true}}}})
 	r := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 2.5}}, Status: optimizewire.StatusNew, Active: true}
-	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
+	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{r}}, false)
 	if s := cache.String(); !strings.Contains(s, "\nTotal: at least 2.5 minutes") {
 		t.Errorf("cache report:\n%s", s)
 	}
@@ -513,9 +551,9 @@ func TestReportsOneLine(t *testing.T) {
 				{Repo: bad, Workflow: bad, JobName: bad, MachineType: bad, VCPUs: 8, SuggestCPU: 4, Jobs: 1}}}}, true)
 		},
 		"optimize": func(out *bytes.Buffer) {
-			printOptimize(out, common{}, optimizeReport{Findings: []optimizewire.Record{r}})
+			printOptimize(out, common{}, optimizeReport{Findings: []optimizewire.Record{r}}, true)
 		},
-		"finding": func(out *bytes.Buffer) { printFinding(out, &r, nil) },
+		"finding": func(out *bytes.Buffer) { printFinding(out, common{}, &r, nil) },
 		"insights": func(out *bytes.Buffer) {
 			printInsightsFindings(out, "jobvm", optimizewire.FactsReport{Findings: []optimizewire.Finding{f}}, "", "")
 		},
@@ -536,11 +574,11 @@ func TestTotalWithAtMost(t *testing.T) {
 	printCacheReport(&cache, cacheReport{Report: cachehealth.Report{Ops: 1, Jobs: 1, Groups: []cachehealth.Group{{}}, Minutes30d: 149.5, PartlyKnown: true, Findings: []cachehealth.Finding{most, part}}})
 	a := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-1", Saving: optimizewire.Saving{Basis: "upper_bound", Minutes30d: 144}}, Status: optimizewire.StatusNew, Active: true}
 	b := optimizewire.Record{Finding: optimizewire.Finding{ID: "f-2", Saving: optimizewire.Saving{Basis: "no_data", Minutes30d: 5.5}}, Status: optimizewire.StatusNew, Active: true}
-	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{a, b}})
+	printOptimize(&opt, common{}, optimizeReport{Findings: []optimizewire.Record{a, b}}, false)
 	if s := cache.String(); !strings.Contains(s, "\nTotal: about 149.5 minutes") || !strings.Contains(s, "plus duplicates. Some savings are only partly measured.\n") {
 		t.Errorf("cache report:\n%s", s)
 	}
-	if s := opt.String(); !strings.Contains(s, "2 open findings: about 150 minutes per 30 days. Some savings are only partly measured. ") {
+	if s := opt.String(); !strings.Contains(s, "2 open findings: about 2.5 hours per 30 days. Some savings are only partly measured. ") {
 		t.Errorf("optimize:\n%s", s)
 	}
 }

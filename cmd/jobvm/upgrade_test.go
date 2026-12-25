@@ -6,7 +6,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -397,6 +399,7 @@ func upgradeFake(t *testing.T, from string, have ...string) (*fakeAPI, *httptest
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	onPath(t, "terraform")
 	f := newFakeAPI()
 	env := []map[string]any{
 		{"name": "JOBVM_VERSION", "value": from},
@@ -498,13 +501,82 @@ func TestUpgradeReadyAndRewrite(t *testing.T) {
 		t.Fatalf("exit %d %v:\n%s", code, err, out.String())
 	}
 	// The new module version needs terraform init -upgrade before plan.
-	if !strings.Contains(out.String(), "Run step 3 now: terraform init -upgrade, then plan, then apply.") {
+	if !strings.Contains(out.String(), "The file of before is "+filepath.Join(dir, "main.tf.before-0.1.0")+".\nRun step 3 now: terraform init -upgrade, then plan, then apply. Or: jobvm apply --dir ") {
 		t.Errorf("no init -upgrade after the update:\n%s", out.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "main.tf.before-0.1.0")); string(b) != main {
+		t.Errorf("the copy of main.tf:\n%s", b)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "main.tf"))
 	for _, want := range []string{"?ref=v0.3.0", `controller_image = "us-central1-docker.pkg.dev/p1/jobvm/controller:0.3.0"`, `  jobvm_version = "0.3.0"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("main.tf has no %q:\n%s", want, b)
+		}
+	}
+}
+
+// The install has the target version already: one sentence, and no steps.
+func TestUpgradeNothingToDo(t *testing.T) {
+	f, srv := upgradeFake(t, "0.2.0", "0.2.0")
+	var out bytes.Buffer
+	code, err := runUpgrade(context.Background(), f, srv.Client(), upOpts("0.2.0"), &out)
+	if s := out.String(); err != nil || code != 0 || !strings.Contains(s, "Nothing to do: the install has version 0.2.0") || strings.Contains(s, "Steps") {
+		t.Errorf("exit %d %v:\n%s", code, err, s)
+	}
+	// A main.tf of another version is a difference.
+	o := upOpts("0.2.0")
+	o.Dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(o.Dir, "main.tf"), []byte("module \"jobvm\" {\n  jobvm_version = \"0.1.0\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if _, err := runUpgrade(context.Background(), f, srv.Client(), o, &out); err != nil || strings.Contains(out.String(), "Nothing to do: the install") {
+		t.Errorf("%v:\n%s", err, out.String())
+	}
+}
+
+// With no --to, the target is the version of the CLI. With no --dir, the
+// folder jobvm-install counts when it has this install, and the command asks
+// before it changes the file. The steps use the tool on PATH.
+func TestUpgradeShort(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setVersion(t, "dev")
+	if _, err := parseUpgrade([]string{"--project", "p1-dev-1"}, io.Discard); err == nil || !strings.Contains(err.Error(), "--to") {
+		t.Errorf("a dev build: %v", err)
+	}
+	setVersion(t, "0.2.0")
+	main := "module \"jobvm\" {\n  project_id = \"acme-ci-123\"\n  region = \"us-central1\"\n  jobvm_version = \"0.1.0\"\n}\n"
+	path := filepath.Join(installDir, "main.tf")
+	if err := errors.Join(os.Mkdir(installDir, 0o755), os.WriteFile(path, []byte(main), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	o, err := parseUpgrade(nil, io.Discard)
+	if err != nil || o.To != "0.2.0" || o.Dir != installDir || !o.DirFound || o.c.project != "acme-ci-123" {
+		t.Fatalf("%v %+v", err, o)
+	}
+	if o, err := parseUpgrade([]string{"--project", "acme-other-1"}, io.Discard); err != nil || o.Dir != "" || o.c.project != "acme-other-1" {
+		t.Errorf("a folder of another install: %v %+v", err, o)
+	}
+
+	f, srv := upgradeFake(t, "0.1.0", "0.2.0")
+	onPath(t, "tofu")
+	o.c, o.Changelog = upOpts("").c, testChangelog
+	oldT, oldIn := atTerminal, stdin
+	t.Cleanup(func() { atTerminal, stdin = oldT, oldIn })
+	for _, tc := range []struct {
+		term   bool
+		answer string
+		change bool
+	}{{false, "y\n", false}, {true, "\n", false}, {true, "y\n", true}} {
+		atTerminal, stdin = func() bool { return tc.term }, strings.NewReader(tc.answer)
+		var out bytes.Buffer
+		code, err := runUpgrade(context.Background(), f, srv.Client(), o, &out)
+		b, _ := os.ReadFile(path)
+		if err != nil || code != 0 || (string(b) != main) != tc.change {
+			t.Errorf("%+v: exit %d %v\n%s", tc, code, err, out.String())
+		}
+		if !strings.Contains(out.String(), "tofu -chdir=jobvm-install init -upgrade") || strings.Contains(out.String(), "terraform -chdir") {
+			t.Errorf("the tool:\n%s", out.String())
 		}
 	}
 }
@@ -693,15 +765,14 @@ func TestUpgradeReleaseInstallCopiesBundles(t *testing.T) {
 		"WARN  cache bundle x64 of 0.2.0 is not in the bucket (gs://art/jobvm-cache/0.2.0/jobvm-cache-x64.tar.gz); the controller of 0.2.0 copies it from " + rel.URL + "/rel/0.2.0/jobvm-cache-x64.tar.gz after the apply",
 		"WARN  collector bundle arm64 of 0.2.0 is not in the bucket",
 		"a VM that starts before the copy ends has no cache in its first job",
-		"1. Bundles of 0.2.0: no upload is necessary.",
-		"gh release download v0.2.0 --repo jobvm/terraform-google-jobvm --pattern 'jobvm-cache-x64.tar.gz'",
-		"gcloud storage cp jobvm-cache-x64.tar.gz jobvm-cache-arm64.tar.gz gs://art/jobvm-cache/0.2.0/",
+		"1. Bundles of 0.2.0: nothing to do. After step 3, the controller copies the missing bundles from the release.",
+		"You can change this install from 0.1.0 to 0.2.0: 0 problems, ",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in:\n%s", want, s)
 		}
 	}
-	for _, no := range []string{"BLOCK", "the copy will fail:"} {
+	for _, no := range []string{"BLOCK", "the copy will fail:", "gh release download", "sha256sum"} {
 		if strings.Contains(s, no) {
 			t.Errorf("%q in:\n%s", no, s)
 		}

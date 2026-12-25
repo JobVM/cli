@@ -46,6 +46,8 @@ func (c *Checker) profileExport(ctx context.Context) provider.Result {
 		}
 		r.Status = core.Worse(r.Status, st)
 		warns = append(warns, line)
+		r.Items = append(r.Items, core.FactItem(core.SeverityOf(st), line))
+		r.Steps = core.AddStep(r.Steps, fix)
 	}
 	if proto != "otlp" && proto != "pyroscope" {
 		worse(provider.Warn, "set ebpf_profile_export.protocol to otlp or pyroscope", fmt.Sprintf("protocol %q is not otlp or pyroscope", proto))

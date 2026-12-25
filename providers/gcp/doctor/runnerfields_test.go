@@ -116,7 +116,8 @@ const runnerPage = `{"id":"x","nextPageToken":"2","unreachables":["zones/us-cent
 	"zones/us-central1-f":{"warning":{"code":"UNREACHABLE","message":"m"}},
 	"zones/us-central1-a":{"instances":[{"name":"jobvm-1","zone":"https://x/zones/us-central1-a","status":"RUNNING",
 		"creationTimestamp":"2026-12-23T01:02:03Z","machineType":"https://x/zones/us-central1-a/machineTypes/n2d-standard-2",
-		"labels":{"jobvm":"runner","jobvm-owner":"acme","jobvm-repo":"app","jobvm-workflow":"ci","jobvm-install":"two"},
+		"labels":{"jobvm":"runner","jobvm-owner":"acme","jobvm-repo":"app","jobvm-workflow":"ci","jobvm-install":"two",
+			"jobvm-fleet":"f","jobvm-preset":"p","jobvm-pool":"w","jobvm-job":"1","jobvm-taken":"1700000000"},
 		"scheduling":{"provisioningModel":"SPOT","preemptible":true},"metadata":{"items":[{"key":"startup-script","value":"large"}]},
 		"networkInterfaces":[{"subnetwork":"projects/p1/regions/us-central1/subnetworks/s","networkIP":"10.0.0.2"}]}]}}}`
 

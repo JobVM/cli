@@ -213,6 +213,7 @@ func TestNoFailOnDeniedRead(t *testing.T) {
 			}
 			for what, deny := range cases {
 				r, _ := run(deny)
+				guided(t, name+" "+ch.ID+" ("+what+")", r)
 				text := r.Reason + " " + strings.Join(r.Details, " ")
 				if r.Status == provider.Fail {
 					tell(ch.ID, r, "%s: %s with a refused read (%s): FAIL %q, fix %q", name, ch.ID, what, r.Reason, r.Fix)

@@ -5,9 +5,10 @@
 // memory use of the jobs (event job.usage, docs/rightsizing.md).
 //
 // The input is the job.usage events of a period. The package groups them
-// by repository, workflow, job name and vCPU count, and compares the p95
+// by repository, workflow (workflows.go), job name and vCPU count, and compares the p95
 // use with the shape of the VM. It suggests a smaller vCPU count of the
-// same machine family when the p95 use fits with headroom, and it gives
+// same machine family when the p95 use fits with headroom, or a standard type
+// for a highmem type (standard.go), and it gives
 // the saving from the price catalog and the measured job time.
 //
 // The package only reports. It never changes a shape, a label or a
@@ -17,6 +18,7 @@ package rightsize
 import (
 	"cmp"
 	"fmt"
+	"github.com/jobvm/cli/internal/compact"
 	"math"
 	"regexp"
 	"slices"
@@ -25,6 +27,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/plural"
 	"github.com/jobvm/cli/internal/quantile"
 	"github.com/jobvm/cli/internal/span30"
 )
@@ -47,6 +50,9 @@ const (
 	// FullMem: a group with a p95 peak memory at or above this share of
 	// the VM memory gets the note "memory_full".
 	FullMem = 0.90
+	// MinDays is the number of UTC days with a run that a group needs for a
+	// suggestion: the runs of one day can be one branch.
+	MinDays = 2
 	// MinCPU is the smallest suggested vCPU count.
 	MinCPU = 2
 )
@@ -59,6 +65,7 @@ type Prices func(region, machineType string) (onDemand, spot float64)
 type Job struct {
 	At                      time.Time // the time of the event
 	Repo, Workflow, JobName string
+	WorkflowPath            string // the workflow file of the run; empty: not known
 	MachineType, Zone       string
 	Spot                    bool
 	VCPUs                   int
@@ -89,21 +96,8 @@ func FromRecord(r events.Record) (Job, bool) {
 		}
 		return 0, false
 	}
-	n := func(k string) int64 {
-		switch v := r.Details[k].(type) {
-		case float64:
-			return int64(v)
-		case int64:
-			return v
-		case int:
-			return int64(v)
-		case string:
-			i, _ := strconv.ParseInt(v, 10, 64)
-			return i
-		}
-		return 0
-	}
-	j := Job{At: r.Time, Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, MachineType: r.Machine, Zone: r.Zone,
+	n := func(k string) int64 { return number(r.Details[k]) }
+	j := Job{At: r.Time, Repo: r.Repo, Workflow: r.Workflow, JobName: r.JobName, WorkflowPath: WorkflowPath(r), MachineType: r.Machine, Zone: r.Zone,
 		Spot: r.Spot == "true", VCPUs: int(n("vcpus")), MemTotalMB: n("mem_total_mb"),
 		CPUP95PM: n("cpu_p95_pm"), MemMaxMB: n("mem_max_mb"), JobMS: n("job_ms"), ReqCPU: int(n("req_cpu"))}
 	if j.JobMS <= 0 {
@@ -126,14 +120,20 @@ func FromRecord(r events.Record) (Job, bool) {
 // Suggestion is the result for one group (repository, workflow, job
 // name, vCPU count).
 type Suggestion struct {
-	Repo        string  `json:"repo"`
-	Workflow    string  `json:"workflow"`
-	JobName     string  `json:"job_name"`
-	Jobs        int     `json:"jobs"`
-	MachineType string  `json:"machine_type"` // the most frequent type
-	VCPUs       int     `json:"vcpus"`
-	MemGB       float64 `json:"mem_gb"`
-	ReqCPU      int     `json:"req_cpu,omitempty"` // the cpu= label; 0: none
+	Repo string `json:"repo"`
+	// Workflow is the name of the workflow. For a workflow file whose runs
+	// have different names (run-name), it is the file name ("ci.yml").
+	Workflow string `json:"workflow"`
+	// WorkflowPath is the workflow file, when an event has it. RunNames is
+	// the count of the names of its runs, when there is more than one.
+	WorkflowPath string  `json:"workflow_path,omitempty"`
+	RunNames     int     `json:"run_names,omitempty"`
+	JobName      string  `json:"job_name"`
+	Jobs         int     `json:"jobs"`
+	MachineType  string  `json:"machine_type"` // the most frequent type
+	VCPUs        int     `json:"vcpus"`
+	MemGB        float64 `json:"mem_gb"`
+	ReqCPU       int     `json:"req_cpu,omitempty"` // the cpu= label; 0: none
 	// CoresP95 is the p95 over the jobs of the p95 CPU use of each job,
 	// in vCPUs.
 	CoresP95 float64 `json:"cores_p95"`
@@ -143,11 +143,29 @@ type Suggestion struct {
 	MemP95GB float64 `json:"mem_p95_gb"`
 	// MemP95Pct is MemP95GB in percent of MemGB.
 	MemP95Pct float64 `json:"mem_p95_pct"`
+	// MemMaxGB is the highest peak memory of all runs in the period, and
+	// MemMaxPct its percent of MemGB. A smaller VM must hold it (MaxMem).
+	MemMaxGB  float64 `json:"mem_max_gb"`
+	MemMaxPct float64 `json:"mem_max_pct"`
+	// OOMKills is the count of the runs in the period with an OOM kill, on a
+	// VM of each size.
+	OOMKills int `json:"oom_kills,omitempty"`
+	// RunDays is the count of the UTC days with a run; 0: not known.
+	RunDays int `json:"run_days,omitempty"`
+	// NotEnough: "not enough data yet". There is no suggestion then.
+	NotEnough bool `json:"not_enough_data,omitempty"`
+	// Marker is the change marker whose earlier data does not count, in
+	// words. BeforeMarker tells about more memory use before it.
+	Marker       string `json:"marker,omitempty"`
+	BeforeMarker string `json:"before_marker,omitempty"`
 	// JobHours is the sum of the job times in the period.
 	JobHours float64 `json:"job_hours"`
 	// SuggestCPU is the suggested vCPU count; 0: keep the shape.
 	SuggestCPU  int    `json:"suggest_cpu,omitempty"`
 	SuggestType string `json:"suggest_type,omitempty"`
+	// StandardMem: the suggested type is of the class standard and the VM is
+	// of the class highmem (standard.go). SuggestCPU can then be VCPUs.
+	StandardMem bool `json:"standard_mem,omitempty"`
 	// USDMonth is the VM cost of the group for 30 days at the rate of the
 	// data (list prices; the job time only; internal/span30).
 	USDMonth float64 `json:"usd_month"`
@@ -159,8 +177,8 @@ type Suggestion struct {
 	DataDays float64     `json:"data_days,omitempty"`
 	FewRuns  bool        `json:"few_runs,omitempty"` // DataDays are of the install (Span.Few)
 	Span     span30.Span `json:"-"`
-	// Notes: few_jobs, cpu_bound, memory_full, pressure, no_price,
-	// no_smaller_type.
+	// Notes: few_jobs, few_days, cpu_bound, memory_full, memory_peak,
+	// oom_kill, pressure, no_price, no_smaller_type.
 	Notes []string `json:"notes,omitempty"`
 	// Findings are the pressure and network rules that the group passes
 	// (findings.go).
@@ -169,8 +187,11 @@ type Suggestion struct {
 
 // Change is the text "cpu=8 → cpu=4", or "" without a suggestion.
 func (s Suggestion) Change() string {
-	if s.SuggestCPU == 0 {
+	switch {
+	case s.SuggestCPU == 0:
 		return ""
+	case s.StandardMem:
+		return s.standardChange()
 	}
 	return fmt.Sprintf("cpu=%d → cpu=%d", s.VCPUs, s.SuggestCPU)
 }
@@ -246,73 +267,210 @@ type Report struct {
 	DataDaysMin float64 `json:"data_days_min,omitempty"`
 	Note        string  `json:"data_note,omitempty"`
 	// FewRuns is the count of these groups with less than 10 jobs.
-	FewRuns int          `json:"few_runs,omitempty"`
-	Days    span30.Range `json:"-"`
+	FewRuns int `json:"few_runs,omitempty"`
+	// DataText is the source of the total: "from 5 days of data".
+	DataText string `json:"data_text,omitempty"`
+	// NotEnough is the count of the groups with not enough data yet.
+	NotEnough int `json:"not_enough_data,omitempty"`
 	// HealthJobs is the count of jobs with pressure and network values.
 	HealthJobs int `json:"health_jobs"`
 }
 
-// DaysText is the source of the total: "from 5 days of data".
-func (r Report) DaysText() string { return r.Days.Text() }
+// DaysText is DataText.
+func (r Report) DaysText() string { return r.DataText }
+
+// WorkflowKey is the workflow for the scope of a finding: the name, or the
+// path of the file when its runs have different names. A workflow with one
+// name thus keeps the ID of its findings.
+func (s Suggestion) WorkflowKey() string {
+	if s.RunNames > 1 {
+		return s.WorkflowPath
+	}
+	return s.Workflow
+}
 
 // Analyze groups the jobs and makes the suggestions. w is the window of
 // the read. Each group has its own days of data: from its first sampled
 // job (span30.Window.Group). The result is sorted by the saving, the largest first, then by the
 // cost.
 func Analyze(recs []events.Record, w span30.Window, prices Prices) Report {
-	var jobs []Job
+	in := Input{Window: w}
 	for _, r := range recs {
-		if j, ok := FromRecord(r); ok {
-			jobs = append(jobs, j)
-		}
+		in.Add(r)
 	}
-	return AnalyzeJobs(jobs, w, prices)
+	return AnalyzeInput(in, prices)
 }
 
-// AnalyzeJobs is Analyze for the jobs of the records (FromRecord), in
-// the order of the records. A caller that keeps these small values, and
-// not the records, uses it (the optimizer).
-func AnalyzeJobs(jobs []Job, w span30.Window, prices Prices) Report {
+// Input is the data of AnalyzeInput. A caller that keeps these small values,
+// and not the records, uses it (the optimizer).
+type Input struct {
+	Jobs   Jobs  // in the order of the records
+	Kills  Kills // one job can be in it two times
+	Window span30.Window
+	// Start is the change marker of a job (internal/markers): only the jobs
+	// that started at or after the time count. text is the evidence for n
+	// jobs. Nil, or the zero time: the full window.
+	Start func(repo, workflow, path, job string) (at time.Time, text func(n int) string)
+}
+
+// Add adds what a job.usage or a job.failure event has.
+func (in *Input) Add(r events.Record) {
+	if j, ok := FromRecord(r); ok {
+		in.Jobs.Append(j)
+	}
+	if k, ok := KillOf(r); ok {
+		in.Kills.Append(k)
+	}
+}
+
+// Jobs and Kills keep many values in little memory (internal/compact).
+type (
+	Jobs  = compact.List[Job]
+	Kills = compact.List[Kill]
+)
+
+// newest is the last job of a group by its time.
+func newest(js Jobs) Job {
+	last := js.At(0)
+	for j := range js.All() {
+		if j.At.After(last.At) {
+			last = j
+		}
+	}
+	return last
+}
+
+// jobName is a job in all its sizes.
+type jobName struct {
+	repo string
+	wf   workflow
+	job  string
+}
+
+// AnalyzeInput is Analyze for the values of the records.
+func AnalyzeInput(in Input, prices Prices) Report {
 	type key struct {
-		repo, wf, job string
-		vcpus         int
+		jobName
+		vcpus int
 	}
-	groups := map[key][]Job{}
-	times := make([]time.Time, len(jobs))
-	for i, j := range jobs {
-		times[i] = j.At
+	index := map[key][]int32{}
+	jobs, w := in.Jobs, in.Window
+	times := make([]time.Time, 0, jobs.Len())
+	for j := range jobs.All() {
+		times = append(times, j.At)
 	}
-	read := w.Of(span30.Times(times))
+	// The span of all jobs, for each start of the data.
+	reads := map[time.Time]span30.Span{}
+	readOf := func(from time.Time) span30.Span {
+		sp, ok := reads[from]
+		if !ok {
+			sp = w.Start(from).Of(span30.Times(times))
+			reads[from] = sp
+		}
+		return sp
+	}
 	rep := Report{Period: w.Until.Sub(w.Since)}
-	for _, j := range jobs {
+	wfs := workflowsOf(jobs)
+	i := 0
+	for j := range jobs.All() {
 		rep.Jobs++
 		if len(j.Health) > 0 {
 			rep.HealthJobs++
 		}
-		k := key{j.Repo, j.Workflow, j.JobName, j.VCPUs}
-		groups[k] = append(groups[k], j)
+		k := key{jobName{j.Repo, wfs[i], j.JobName}, j.VCPUs}
+		index[k] = append(index[k], int32(i))
+		i++
 	}
-	rep.Groups = len(groups)
+	groups := make(map[key]Jobs, len(index))
+	for k, idx := range index {
+		groups[k] = jobs.Pick(idx)
+		delete(index, k)
+	}
+	kills := killsOf(in.Kills, jobs, wfs)
+	type start struct {
+		at   time.Time
+		text func(int) string
+	}
+	starts := map[jobName]start{}
+	after := map[jobName]bool{} // the job has a run that counts, in one of its sizes
+	if in.Start != nil {
+		for k, js := range groups {
+			// A workflow file with different run names: the newest name.
+			last := newest(js)
+			at, text := in.Start(k.repo, last.Workflow, cmp.Or(last.WorkflowPath, k.wf.path), k.job)
+			if !at.After(w.Since) {
+				continue
+			}
+			starts[k.jobName] = start{at, text}
+			for j := range js.All() {
+				if after[k.jobName] || !j.start().Before(at) {
+					after[k.jobName] = true
+					break
+				}
+			}
+		}
+	}
 	var saved, all span30.Range
 	for k, js := range groups {
-		times := make([]time.Time, len(js))
-		for i, j := range js {
-			times[i] = j.At
+		st := starts[k.jobName]
+		mem := memUse{kills: kills[k.jobName]}
+		var before memUse
+		last := newest(js)
+		if !st.at.IsZero() {
+			js = js.Filter(func(j Job) bool {
+				old := j.start().Before(st.at)
+				if old {
+					before.max = max(before.max, float64(j.MemMaxMB))
+				}
+				return !old
+			})
+			if js.Len() == 0 && after[k.jobName] {
+				continue // the job has another size since the marker
+			}
+			mem.kills = nil
+			for _, x := range kills[k.jobName] {
+				if x.Start.Before(st.at) {
+					before.kills = append(before.kills, x)
+				} else {
+					mem.kills = append(mem.kills, x)
+				}
+			}
 		}
-		span := w.Group(read, span30.Times(times))
-		s := suggest(slices.DeleteFunc(js, func(j Job) bool { return !span.Has(j.At) }), span.Scale(), prices)
-		s.Repo, s.Workflow, s.JobName = k.repo, k.wf, k.job
-		s.Span, s.DataDays, s.FewRuns = span, span.Days(), span.Few()
-		all.Add(span)
+		times := make([]time.Time, 0, js.Len())
+		for j := range js.All() {
+			mem.max = max(mem.max, float64(j.MemMaxMB))
+			times = append(times, j.At)
+		}
+		span := w.Start(st.at).Group(readOf(st.at), span30.Times(times))
+		js = js.Filter(func(j Job) bool { return span.Has(j.At) })
+		var s Suggestion
+		if js.Len() > 0 {
+			s = suggest(js, mem, span.Scale(), prices)
+		} else {
+			s = Suggestion{VCPUs: k.vcpus, MachineType: last.MachineType, ReqCPU: last.ReqCPU, MemGB: round2(float64(last.MemTotalMB) / 1024), Notes: []string{"few_jobs"}, NotEnough: true}
+		}
+		s.Repo, s.Workflow, s.WorkflowPath, s.RunNames, s.JobName = k.repo, k.wf.name, k.wf.path, k.wf.names, k.job
+		if js.Len() > 0 {
+			s.Span, s.DataDays, s.FewRuns = span, span.Days(), span.Few()
+			all.Add(span)
+		}
+		if st.text != nil {
+			s.Marker = st.text(js.Len())
+			s.BeforeMarker = BeforeText(len(before.kills), before.max, mem.max)
+		}
+		if s.NotEnough {
+			rep.NotEnough++
+		}
 		if s.SaveUSDMonth > 0 {
 			saved.Add(span)
 		}
 		rep.Suggestions = append(rep.Suggestions, s)
 		rep.SaveUSDMonth += s.SaveUSDMonth
 	}
+	rep.Groups = len(rep.Suggestions)
 	slices.SortFunc(rep.Suggestions, func(a, b Suggestion) int {
 		return cmp.Or(cmp.Compare(b.SaveUSDMonth, a.SaveUSDMonth), cmp.Compare(b.USDMonth, a.USDMonth),
-			cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Workflow, b.Workflow), cmp.Compare(a.JobName, b.JobName),
+			cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.WorkflowKey(), b.WorkflowKey()), cmp.Compare(a.JobName, b.JobName),
 			cmp.Compare(a.VCPUs, b.VCPUs))
 	})
 	rep.SaveUSDMonth = round2(rep.SaveUSDMonth)
@@ -320,16 +478,89 @@ func AnalyzeJobs(jobs []Job, w span30.Window, prices Prices) Report {
 		saved = all
 	}
 	rep.Note = saved.Note()
-	rep.Days, rep.FewRuns = saved, saved.Few()
+	rep.DataText, rep.FewRuns = saved.Text(), saved.Few()
 	rep.DataDaysMin, rep.DataDays = saved.Days()
 	return rep
 }
 
+func (j Job) start() time.Time { return startOf(j.At, j.JobMS) }
+
+// killsOf gives each job its OOM kills, one for each run. A kill with no
+// memory size takes the size of its machine type from the other jobs.
+func killsOf(ks Kills, jobs Jobs, wfs []workflow) map[jobName][]Kill {
+	if ks.Len() == 0 {
+		return nil
+	}
+	mems := map[string]int64{}
+	names := map[[3]string]jobName{} // repository, workflow name or file, job
+	i := -1
+	for j := range jobs.All() {
+		i++
+		mems[j.MachineType] = max(mems[j.MachineType], j.MemTotalMB)
+		n := jobName{j.Repo, wfs[i], j.JobName}
+		names[[3]string{j.Repo, j.Workflow, j.JobName}] = n
+		if wfs[i].path != "" {
+			names[[3]string{j.Repo, wfs[i].path, j.JobName}] = n
+		}
+	}
+	seen := map[string]bool{}
+	out := map[jobName][]Kill{}
+	for k := range ks.All() {
+		if k.ID != "" && seen[k.ID] {
+			continue
+		}
+		seen[k.ID] = true
+		if k.MemTotalMB <= 0 {
+			k.MemTotalMB = mems[k.MachineType]
+		}
+		n, ok := names[[3]string{k.Repo, k.Workflow, k.JobName}]
+		if !ok && k.WorkflowPath != "" {
+			n, ok = names[[3]string{k.Repo, k.WorkflowPath, k.JobName}]
+		}
+		if ok {
+			out[n] = append(out[n], k)
+		}
+	}
+	return out
+}
+
+// runDays counts the UTC days with a job; 0: a job has no time.
+func runDays(js Jobs) int {
+	days := map[string]bool{}
+	for j := range js.All() {
+		if j.At.IsZero() {
+			return 0
+		}
+		days[j.At.UTC().Format(time.DateOnly)] = true
+	}
+	return len(days)
+}
+
+// notEnough is the note of a group with too few runs or days; "": enough.
+func notEnough(jobs, days int) string {
+	switch {
+	case jobs < MinJobs:
+		return "few_jobs"
+	case days > 0 && days < MinDays:
+		return "few_days"
+	}
+	return ""
+}
+
+// DataNote tells the runs and the days of a suggestion: "14 runs on 9 days".
+func (s Suggestion) DataNote() string {
+	t := plural.N(s.Jobs, "job", "jobs")
+	if s.RunDays > 0 {
+		t += " on " + plural.N(s.RunDays, "day", "days")
+	}
+	return t
+}
+
 // fits is the smallest vCPU count that the use fits on with headroom; 0:
-// no smaller one. mem and memTotal have the same unit.
-func fits(cores, mem, memTotal float64, vcpus int) int {
+// no smaller one. memTotal is the memory of the VM in MiB.
+func fits(cores float64, holds func(mb float64) bool, memTotal float64, vcpus int) int {
 	for c := MinCPU; c < vcpus; c *= 2 {
-		if cores <= TargetCPU*float64(c) && mem <= TargetMem*memTotal*float64(c)/float64(vcpus) {
+		if cores <= TargetCPU*float64(c) && holds(memTotal*float64(c)/float64(vcpus)) {
 			return c
 		}
 	}
@@ -348,12 +579,12 @@ func SmallerFit(vcpus int) (cpuPct, memPct float64, ok bool) {
 	return TargetCPU * share, TargetMem * share, next > 0
 }
 
-func suggest(js []Job, scale float64, prices Prices) Suggestion {
-	s := Suggestion{Jobs: len(js), VCPUs: js[0].VCPUs}
+func suggest(js Jobs, use memUse, scale float64, prices Prices) Suggestion {
+	s := Suggestion{Jobs: js.Len(), VCPUs: js.At(0).VCPUs}
 	types := map[string]int{}
 	var cores, mem []float64
 	var memTotal int64
-	for _, j := range js {
+	for j := range js.All() {
 		types[j.MachineType]++
 		cores = append(cores, float64(j.CPUP95PM)*float64(j.VCPUs)/1000)
 		mem = append(mem, float64(j.MemMaxMB))
@@ -374,6 +605,9 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 	memP95 := Quantile(mem, 0.95)
 	s.MemP95GB = round2(memP95 / 1024)
 	s.MemP95Pct = round1(100 * memP95 / float64(memTotal))
+	use.p95 = memP95
+	s.MemMaxGB, s.MemMaxPct = round2(use.max/1024), round1(100*use.max/float64(memTotal))
+	s.OOMKills, s.RunDays = len(use.kills), runDays(js)
 	s.JobHours = round2(s.JobHours)
 
 	if s.CoresP95 >= BusyCPU*float64(s.VCPUs) {
@@ -387,8 +621,18 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 	// The cost now, and the saving of the smallest shape that fits.
 	var now, save float64
 	priced := true
-	target := fits(s.CoresP95, memP95, float64(memTotal), s.VCPUs)
-	for _, j := range js {
+	target := fits(s.CoresP95, use.holds, float64(memTotal), s.VCPUs)
+	if free := fits(s.CoresP95, func(mb float64) bool { return memP95 <= TargetMem*mb }, float64(memTotal), s.VCPUs); free > 0 && free != target {
+		// The p95 fits on a smaller VM, and one run or more does not.
+		if use.killed(float64(memTotal) * float64(free) / float64(s.VCPUs)) {
+			s.Notes = append(s.Notes, "oom_kill")
+		} else {
+			s.Notes = append(s.Notes, "memory_peak")
+		}
+	}
+	few := notEnough(js.Len(), s.RunDays)
+	s.NotEnough = few != ""
+	for j := range js.All() {
 		h := float64(j.JobMS) / 3.6e6
 		p := price(prices, j.Zone, j.MachineType, j.Spot)
 		if p <= 0 {
@@ -396,8 +640,8 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 		}
 		now += p * h
 	}
-	if target > 0 && len(js) < MinJobs {
-		s.Notes = append(s.Notes, "few_jobs")
+	if target > 0 && s.NotEnough {
+		s.Notes = append(s.Notes, few)
 		target = 0
 	}
 	if target > 0 && pressure {
@@ -414,7 +658,7 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 			if !ok {
 				break
 			}
-			if op, sp := prices(regionOf(js[0].Zone), nt); op > 0 || sp > 0 {
+			if op, sp := prices(regionOf(js.At(0).Zone), nt); op > 0 || sp > 0 {
 				s.SuggestCPU, s.SuggestType = c, nt
 			}
 		}
@@ -422,9 +666,12 @@ func suggest(js []Job, scale float64, prices Prices) Suggestion {
 			s.Notes = append(s.Notes, "no_smaller_type")
 		}
 	}
+	if !s.NotEnough && !pressure {
+		s.standard(js, use, prices)
+	}
 	if s.SuggestType != "" {
-		for _, j := range js {
-			nt, _ := resize(j.MachineType, s.SuggestCPU)
+		for j := range js.All() {
+			nt := s.typeFor(j.MachineType)
 			pc, pn := price(prices, j.Zone, j.MachineType, j.Spot), price(prices, j.Zone, nt, j.Spot)
 			if pc > 0 && pn > 0 {
 				save += (pc - pn) * float64(j.JobMS) / 3.6e6

@@ -57,7 +57,7 @@ func TestWriteTextAndJSON(t *testing.T) {
 	}
 	var b bytes.Buffer
 	WriteText(&b, "head", rs, false)
-	want := "head\nFAIL x.bad: broken\n  - why\n  fix: do this\nSKIP x.skip: no repo\n  fix: give --repo\nPASS x.ok: fine\n1 pass, 0 warn, 1 fail, 1 skip\n"
+	want := "head\nResult: 1 check failed, 0 warnings. Fix the FAIL lines first.\nFAIL x.bad: broken\n  - why\n  fix: do this\nSKIP x.skip: no repo\n  fix: give --repo\nPASS x.ok: fine\n1 pass, 0 warn, 1 fail, 1 skip\n"
 	if b.String() != want {
 		t.Errorf("text:\n%s\nwant:\n%s", b.String(), want)
 	}
@@ -251,6 +251,16 @@ func TestAuthAppWebhookDeliveries(t *testing.T) {
 	if !strings.Contains(r.Fix, "https://github.com/apps/jobvm-x/installations/new") {
 		t.Errorf("fix %q", r.Fix)
 	}
+	if r.Impact != "" {
+		t.Errorf("no owner has the App, but the impact is %q", r.Impact)
+	}
+	// One of the owners has no App: the jobs of the others start.
+	gc.Install.Owners = []string{"acme", "other", "third"}
+	r = check(t, gc, "gh.auth")
+	if r.Headline != "The GitHub App is not installed for other, third" || r.Impact != "Jobs of other, third do not start. Owners with the App are not affected." {
+		t.Errorf("headline %q, impact %q", r.Headline, r.Impact)
+	}
+	gc.Install.Owners = []string{"other"}
 	g.routes["/app/installations"] = []any{}
 	r = check(t, gc, "gh.auth")
 	expect(t, r, provider.Fail, "App jobvm-x has no installations")

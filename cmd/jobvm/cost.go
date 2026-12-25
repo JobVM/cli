@@ -65,7 +65,7 @@ func costCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	real := fs.Bool("real", false, "real cost per job from the billing export view, against the estimate (--by repo, workflow, day or job)")
 	view := fs.String("billing-view", "", "--real: the view project.dataset.view (default: JOBVM_BILLING_VIEW of the controller)")
 	settle := fs.Duration("settle", cost.DefaultSettle, "--real: a job counts after the newest export is this much later than its end")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, costUsage); err != nil {
 		return 2, err
 	}
 	if *real && *table != "" {

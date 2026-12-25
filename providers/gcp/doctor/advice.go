@@ -42,7 +42,7 @@ func (c *Checker) capacityAdvice(ctx context.Context) (out provider.Result) {
 	}
 	raw, _, err := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}.Get(ctx, capadvice.StateKey)
 	if err != nil {
-		res := apiErr("capacity advice state", err)
+		res := c.stateErr("capacity advice state", err)
 		if res.Status == provider.Fail {
 			res.Status = provider.Warn // the advice is fail-open
 		}

@@ -85,6 +85,13 @@ var Rules = []rule{
 // Job.Health. Analyze reads no other key of Job.Health.
 func HealthKeys() []string { return slices.Clone(healthKeys) }
 
+// JobDetails returns the details of job.usage that FromRecord uses. A reader
+// of the events needs no others.
+func JobDetails() []string {
+	return append([]string{"vcpus", "mem_total_mb", "cpu_p95_pm", "mem_max_mb", "job_ms", "req_cpu", "workflow_path",
+		"oom_kills", "oom_cause", "oom_victim_outside"}, healthKeys...)
+}
+
 // healthKeys are the job.usage keys that FromRecord reads.
 var healthKeys = func() []string {
 	var out []string
@@ -100,10 +107,10 @@ var healthKeys = func() []string {
 
 // findings applies the rules to the jobs of one group. pressure is true
 // when a finding blocks a smaller shape.
-func findings(js []Job) (out []Finding, pressure bool) {
+func findings(js Jobs) (out []Finding, pressure bool) {
 	vals := map[string][]float64{}
 	n := 0
-	for _, j := range js {
+	for j := range js.All() {
 		if len(j.Health) > 0 {
 			n++
 		}

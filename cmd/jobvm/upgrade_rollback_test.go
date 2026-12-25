@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,7 @@ func TestUpgradeRollbackLine(t *testing.T) {
 			// run runs the command on an install at version from with image.
 			run := func(from, image string, args []string) string {
 				t.Helper()
-				o, err := parseUpgrade(args)
+				o, err := parseUpgrade(args, io.Discard)
 				if err != nil {
 					t.Fatalf("%q: %v", args, err)
 				}

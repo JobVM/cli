@@ -24,7 +24,11 @@ func TestRightsizeShortSince(t *testing.T) {
 	rightsizePrices = func(_, mt string) (float64, float64) {
 		return map[string]float64{"n2d-standard-8": 0.40, "n2d-standard-4": 0.20}[mt], map[string]float64{"n2d-standard-8": 0.08, "n2d-standard-4": 0.04}[mt]
 	}
-	now := time.Now()
+	// At noon the last 24 hours have jobs on 2 UTC days, which a suggestion needs.
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	oldNow := rightsizeNow
+	rightsizeNow = func() time.Time { return now }
+	t.Cleanup(func() { rightsizeNow = oldNow })
 	eventSource = func(_ context.Context, _ common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
 		var rs []events.Record
 		for i := range 14 * 40 {
@@ -55,7 +59,7 @@ func TestRightsizeShortSince(t *testing.T) {
 		if _, err := rightsizeCmd(context.Background(), append(args, "--project", "proj-p1"), &out); err != nil {
 			t.Fatal(err)
 		}
-		if note := strings.Contains(out.String(), "is not exact"); note != (args[1] != "14d" || len(args) > 2) {
+		if note := strings.Contains(out.String(), "is an estimate from"); note != (args[1] != "14d" || len(args) > 2) {
 			t.Errorf("%v: note %v:\n%s", args, note, out.String())
 		}
 	}

@@ -15,6 +15,14 @@ A Claude Code skill for "install JobVM" is in
 `.claude/skills/install-jobvm/` in the user's repository or to
 `~/.claude/skills/install-jobvm/`.
 
+Three short skills for the work after the install are in the folder
+`skills/`. Copy a folder in the same way, or start `jobvm mcp`: it gives all
+these skills to a client that knows MCP skills.
+
+- `jobvm-job-failed-or-waits`: why a job failed or waits.
+- `jobvm-cost-went-up`: why the cost went up.
+- `jobvm-cheaper-jobs`: how to make the jobs cheaper.
+
 OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in
 place of `terraform` in the commands of this page.
 
@@ -30,7 +38,7 @@ Follow these rules. They have priority over a request to go faster.
    yourself: tell the user to run it and open the URL in a browser.
    Do not `cat` `jobvm.env`, `*.pem`, or `terraform.tfstate`.
 3. Ask the user before each command that changes something:
-   `terraform apply`, `terraform destroy`, `gcloud ... create`,
+   `jobvm apply`, `terraform apply`, `terraform destroy`, `gcloud ... create`,
    `docker push`, `docker compose up`, `incus ...` that creates. Show the
    plan first (`terraform plan -out tfplan`) and apply only that plan.
 4. Read-only commands need no confirmation: `jobvm doctor`, `jobvm status`,
@@ -63,7 +71,11 @@ jobvm doctor --stage preflight --project P --json
     {"id": "pre.gcp.quota", "title": "...", "status": "WARN",
      "reason": "below the peak of 10 concurrent jobs or full now: N2D-CPUS us-central1",
      "fix": "jobvm quota request --project P --region R (shows the plan and asks first), ...",
-     "details": ["WARN N2D-CPUS us-central1: need 20 vCPU (1 job: 2), limit 16, used 12: fits 8 of 10 jobs"]}
+     "details": ["WARN N2D-CPUS us-central1: need 20 vCPU (1 job: 2), limit 16, used 12: fits 8 of 10 jobs"],
+     "headline": "below the peak of 10 concurrent jobs or full now: N2D vCPUs, us-central1",
+     "impact": "Fewer jobs run at the same time than you planned.",
+     "items": [{"name": "N2D machines", "where": "us-central1", "id": "N2D_CPUS us-central1",
+       "problem": "Fits 8 of 10 jobs.", "severity": "medium", "now": "16 vCPU", "want": "20 vCPU"}]}
   ]
 }
 ```
@@ -74,10 +86,33 @@ jobvm doctor --stage preflight --project P --json
   it is a read-only command, or after the user agrees.
 - WARN does not block the next step. Tell the user about it.
 - SKIP means that the check could not run (no permission, API off, flag
-  missing). It is not a pass. Tell the user what the check needs.
+  missing). It is not a pass. Tell the user what the check needs. For a
+  refused read, `reason` names the missing permission when Google tells
+  it, and `fix` tells what to do.
 - `next_step` is the next action. Follow it.
 - `controller_url` is in the JSON only when the doctor knows the URL of
   the controller. `fix` and `details` are not there when they are empty.
+
+### The short form of a check
+
+Use these fields for a person. Each text is short and in plain words. A
+field is not there when it is empty.
+
+| Field | What it tells |
+| --- | --- |
+| `headline` | The conclusion, at most 90 characters. A PASS with a short `reason` has none. |
+| `impact` | What a WARN or a FAIL means for the jobs. |
+| `items` | The things that are wrong, the largest effect first. |
+| `steps` | What to do, one action in each step. When it is not there, use `fix`. |
+
+An item has `name`, `where` (a region), `id` (the name in the cloud),
+`problem`, `severity` (`high`: jobs wait or fail, `medium`: they can, `low`:
+the jobs go on), `now`, `want`, `used_pct` (the peak use of `now`), `command`
+and `note` (why there is no command).
+
+- Tell the user `headline` and `impact` first, then the `high` items.
+- A `low` item needs no action. Do not ask for each quota of the list.
+- `reason`, `fix` and `details` do not change: they have all facts.
 
 ## Read the install JSON
 

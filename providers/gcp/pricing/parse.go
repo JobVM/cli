@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/jobvm/cli/providers/gcp/dbprice"
 )
 
 // Rate is the price of one vCPU and one GiB of memory per hour, on-demand
@@ -83,6 +85,10 @@ type Book struct {
 	RunRequest      float64  `json:"run_request"`
 	RunFreeRequests float64  `json:"run_free_requests"`
 	Notes           []string `json:"notes,omitempty"`
+	// Firestore: region -> the prices of the console database. Its date is its
+	// own: the flag -firestore updates only this part.
+	Firestore     map[string]dbprice.Rate `json:"firestore,omitempty"`
+	FirestoreDate string                  `json:"firestore_date,omitempty"`
 }
 
 // NewBook returns an empty book.

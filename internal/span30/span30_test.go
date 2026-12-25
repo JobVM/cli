@@ -32,17 +32,17 @@ func TestSpan(t *testing.T) {
 		{"full window", 14, 0, ages(14, 0, 100), 30.0 / 14, 14, ""},
 		{"no record", 14, 0, nil, 30.0 / 14, 0, ""},
 		{"quiet first day", 14, 0, ages(13.1, 0, 100), 30.0 / 14, 14, ""},
-		{"5 days", 14, 0, ages(5, 0, 100), 6, 5, "only 5.0 days of data, so"},
-		{"2 days", 14, 0, ages(2, 0, 100), 10, 2, "only 2.0 days of data (the scale counts it as 3 days)"},
-		{"1 hour", 14, 0, ages(1.0/24, 0, 100), 10, 0.1, "less than 1 day of data (the scale counts it as 3 days)"},
-		{"full window of 1 day", 1, 0, ages(1, 0, 40), 30, 1, "only 1 day of data, so"},
-		{"full window of 2 days", 2, 0, ages(2, 0, 40), 15, 2, "only 2.0 days of data, so"},
-		{"new in a window of 1 day", 1, 0, ages(0.2, 0, 40), 30, 0.2, "(the scale counts it as 1 day)"},
-		{"limit after 2 days", 14, 2, ages(2, 0, 100), 15, 2, "only a part of the period. This value comes from only 2.0 days of data, so"},
-		{"limit after 1 hour", 14, 1.0 / 24, ages(1.0/24, 0, 100), 30, 0.1, "counts it as 1 day)"},
-		{"limit in a window of 1 day", 1, 0.98, ages(0.98, 0, 40), 30, 1, "only 1 day of data, so"},
+		{"5 days", 14, 0, ages(5, 0, 100), 6, 5, "only 5.0 days of data"},
+		{"2 days", 14, 0, ages(2, 0, 100), 10, 2, "only 2.0 days of data (it counts as 3 days)"},
+		{"1 hour", 14, 0, ages(1.0/24, 0, 100), 10, 0.1, "less than 1 day of data (it counts as 3 days)"},
+		{"full window of 1 day", 1, 0, ages(1, 0, 40), 30, 1, "only 1 day of data"},
+		{"full window of 2 days", 2, 0, ages(2, 0, 40), 15, 2, "only 2.0 days of data"},
+		{"new in a window of 1 day", 1, 0, ages(0.2, 0, 40), 30, 0.2, "(it counts as 1 day)"},
+		{"limit after 2 days", 14, 2, ages(2, 0, 100), 15, 2, "This is an estimate from only 2.0 days of data"},
+		{"limit after 1 hour", 14, 1.0 / 24, ages(1.0/24, 0, 100), 30, 0.1, "it counts as 1 day)"},
+		{"limit in a window of 1 day", 1, 0.98, ages(0.98, 0, 40), 30, 1, "only 1 day of data"},
 		{"records from before the cut", 14, 5, ages(14, 0, 100), 6, 5, "only 5.0 days"},
-		{"new in a cut read", 14, 5, ages(1, 0, 40), 10, 1, "counts it as 3 days)"},
+		{"new in a cut read", 14, 5, ages(1, 0, 40), 10, 1, "it counts as 3 days)"},
 		{"one old record", 14, 0, append(ages(13.9, 13, 1), ages(2, 0, 80)...), 10, 2, "only 2.0 days"},
 		{"stopped 10 days ago", 14, 0, ages(14, 10, 160), 30.0 / 14, 14, ""},
 		{"a paused week", 14, 0, ages(14, 7, 280), 30.0 / 14, 14, ""},
@@ -112,9 +112,9 @@ func TestDaysText(t *testing.T) {
 		want string
 	}{
 		{0, false, ""}, {0, true, ""}, {5.2, false, "from 5.2 days of data"}, {1, false, "from 1 day of data"}, {0.4, false, "from less than 1 day of data"},
-		{14, true, "few runs: scaled with the 14 days of the install"},
-		{1.1, true, "few runs: scaled with the 1.1 days of the install"}, {1, true, "few runs: scaled with 1 day of the install"},
-		{0.4, true, "few runs: scaled with less than 1 day of the install"},
+		{14, true, "only a few jobs in 14 days"},
+		{1.1, true, "only a few jobs in 1.1 days"}, {1, true, "only a few jobs in 1 day"},
+		{0.4, true, "only a few jobs in less than 1 day"},
 	} {
 		if got := DaysText(c.days, c.few); got != c.want {
 			t.Errorf("%v %v: %q, want %q", c.days, c.few, got, c.want)
@@ -134,11 +134,11 @@ func TestRange(t *testing.T) {
 	}{
 		{nil, 0, 0, "", ""},
 		{[]Span{w.Of(nil), all}, 0, 14, "from 14 days of data", ""},
-		{[]Span{all, two}, 2, 14, "from 2 to 14 days of data", "A part of this value comes from only 2.0 days"},
-		{[]Span{all, hour}, 0.1, 14, "from less than 1 day to 14 days of data", "A part of this value comes from less than 1 day of data"},
-		{[]Span{w.Group(all, Times(ages(1, 0, 100)))}, 0, 1, "from 1 day of data", "This value comes from only 1 day of data"},
-		{[]Span{few, few}, 0, 14, "few runs: scaled with the 14 days of the install", ""},
-		{[]Span{few, all, two}, 2, 14, "from 2 to 14 days of data; for 1 of 3 values, few runs: scaled with the 14 days of the install", "A part of this value comes from only 2.0 days"},
+		{[]Span{all, two}, 2, 14, "from 2 to 14 days of data", "Part of this is an estimate from only 2.0 days"},
+		{[]Span{all, hour}, 0.1, 14, "from less than 1 day to 14 days of data", "Part of this is an estimate from less than 1 day of data"},
+		{[]Span{w.Group(all, Times(ages(1, 0, 100)))}, 0, 1, "from 1 day of data", "This is an estimate from only 1 day of data"},
+		{[]Span{few, few}, 0, 14, "only a few jobs in 14 days", ""},
+		{[]Span{few, all, two}, 2, 14, "from 2 to 14 days of data; 1 of 3 values come from only a few jobs", "Part of this is an estimate from only 2.0 days"},
 	} {
 		var r Range
 		for _, s := range c.spans {

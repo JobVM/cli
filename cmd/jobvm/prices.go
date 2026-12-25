@@ -35,7 +35,7 @@ func pricesCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	table := fs.String("pricing-table", "", "pricing export table project.dataset.table (BigQuery, usually cloud_pricing_export)")
 	account := fs.String("billing-account", "", "billing account ID in the pricing export (default: all rows of the table)")
 	asJSON := fs.Bool("json", false, "print the price book as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, pricesUsage); err != nil {
 		return 2, err
 	}
 	if *regions == "" {

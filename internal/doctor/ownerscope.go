@@ -148,8 +148,7 @@ func (g *GitHubChecks) runnerScopes(ctx context.Context) provider.Result {
 			line += " (a token credential: gh.auth checks the token scopes)"
 		case !installed:
 			line += ": no installation (gh.auth)"
-			warns = append(warns, o+" has no installation of the App")
-			fixes = append(fixes, "install the App on "+o+" (gh.auth has the link)")
+			// gh.auth fails for this owner and has the steps: one problem, one row.
 		case permOK(i.Permissions[need], "write"):
 			line += ": the installation has it"
 		default:
@@ -181,6 +180,7 @@ func (g *GitHubChecks) runnerScopes(ctx context.Context) provider.Result {
 	default:
 		r.Reason = "runner scope: " + strings.Join(summary, ", ")
 	}
+	r.Items, r.Steps = append(FactItems(provider.High, fails...), FactItems(provider.Medium, warns...)...), fixes
 	if len(fixes) > 0 {
 		r.Fix = strings.Join(fixes, "; ") + docsurl.Links(" (docs/github-apps.md, \"App permissions\")")
 	}

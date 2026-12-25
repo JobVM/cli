@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"os"
 	"os/exec"
@@ -18,12 +19,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/progress"
+	"github.com/jobvm/cli/internal/quotaname"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -51,9 +52,9 @@ var (
 
 const quotaUsage = `jobvm quota: Compute Engine quotas for a JobVM install (gcp)
 
-  jobvm quota plan     the quota need of the install, the limits, and the gcloud commands
-  jobvm quota request  ask Google for the missing quota (shows the plan and asks first)
-  jobvm quota status   the state of the quota requests (pending, granted, denied)
+  jobvm quota plan     the quota need, the limits, and the gcloud commands
+  jobvm quota request  ask Google for the missing quota (asks you first)
+  jobvm quota status   the state of the requests (pending, granted, denied)
 
 "plan" and "status" only read. "request" writes quota preferences with
 your own credentials, and only after you agree (or with --yes).
@@ -161,7 +162,9 @@ func quotaReport(ctx context.Context, api gcpdoctor.API, q quotaFlags) (*gcpdoct
 	shared := gcpdoctor.ShareReads(api, gcpdoctor.QuotaReadParallel)
 	reps := make([]regionReport, len(regions))
 	errs := make([]error, len(regions))
+	var use gcpdoctor.QuotaUse
 	var wg sync.WaitGroup
+	wg.Go(func() { use = gcpdoctor.QuotaUseOf(ctx, shared, f) })
 	for i, r := range regions {
 		wg.Go(func() {
 			// The QUOTA_EXCEEDED events are for the whole project: the
@@ -179,6 +182,9 @@ func quotaReport(ctx context.Context, api gcpdoctor.API, q quotaFlags) (*gcpdoct
 			return nil, nil, err
 		}
 	}
+	for _, r := range reps {
+		r.Rep.SetUse(use, quotaNow())
+	}
 	return reps[0].Rep, reps[1:], nil
 }
 
@@ -190,7 +196,7 @@ func quotaPlan(ctx context.Context, args []string, out io.Writer, request bool) 
 	fs := flag.NewFlagSet("quota "+name, flag.ContinueOnError)
 	var q quotaFlags
 	q.bind(fs, request)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, quotaUsage); err != nil {
 		return 2, err
 	}
 	if q.provider != "gcp" {
@@ -286,7 +292,7 @@ func printQuotaPlan(out io.Writer, rep *gcpdoctor.QuotaReport, over []regionRepo
 	if len(rep.Events) > 0 {
 		fmt.Fprintf(out, "Launch errors and region= quota waits in the last %s:\n", core.Short(rep.Since))
 		for _, e := range rep.Events {
-			fmt.Fprintln(out, "  "+e.Text(quotaNow()))
+			fmt.Fprintln(out, "  "+quotaname.Text(e.Text(quotaNow())))
 		}
 	}
 	if len(reqs) == 0 {
@@ -299,7 +305,7 @@ func printQuotaPlan(out io.Writer, rep *gcpdoctor.QuotaReport, over []regionRepo
 		if r.Existing {
 			verb = "update of request " + r.PrefID
 		}
-		fmt.Fprintf(out, "  %s: %s -> %s %s (%s)\n    %s\n", r.Key, fmtNum(r.Current), fmtNum(r.Value), r.Unit, verb, r.Command(q.project, q.email))
+		fmt.Fprintf(out, "  %s: %s -> %s %s (%s)\n    %s\n", r.Key.Plain(), fmtNum(r.Current), fmtNum(r.Value), r.Unit, verb, r.Command(q.project, q.email))
 	}
 	fmt.Fprintln(out, "  Console: "+gcpdoctor.QuotaConsoleURL(q.project)+" (filter by the quota ID)")
 	fmt.Fprintln(out, docsurl.Links("  Automated systems evaluate most requests; some go to a human review. Google states no fixed time. See docs/quotas.md."))
@@ -307,7 +313,7 @@ func printQuotaPlan(out io.Writer, rep *gcpdoctor.QuotaReport, over []regionRepo
 
 // printQuotaLines prints the quota table.
 func printQuotaLines(out io.Writer, lines []gcpdoctor.QuotaLine) {
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := texttable.New(out, 0)
 	fmt.Fprintln(tw, "  STATUS\tQUOTA\tNEED\t1 JOB\tLIMIT\tUSED\tNOTE")
 	for _, l := range lines {
 		per, lim, used := "-", "?", "-"
@@ -323,7 +329,7 @@ func printQuotaLines(out io.Writer, lines []gcpdoctor.QuotaLine) {
 		if l.HasUsage {
 			used = fmtNum(l.Usage)
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s %s\t%s\t%s\t%s\t%s\n", l.Status, l.Key, fmtNum(l.Peak), l.Unit, per, lim, used, l.Note)
+		fmt.Fprintf(tw, "  %s\t%s\t%s %s\t%s\t%s\t%s\t%s\n", l.Status, l.Key.Plain(), fmtNum(l.Peak), l.Unit, per, lim, used, l.Note)
 	}
 	tw.Flush()
 }
@@ -372,14 +378,14 @@ func sendQuotaRequests(ctx context.Context, api gcpdoctor.Patcher, reqs []gcpdoc
 		switch {
 		case err != nil:
 			failed++
-			fmt.Fprintf(out, "FAIL %s = %s: %v\n", r.Key, fmtNum(r.Value), err)
+			fmt.Fprintf(out, "FAIL %s = %s: %v\n", r.Key.Plain(), fmtNum(r.Value), err)
 		case q.dryRun:
-			fmt.Fprintf(out, "VALID %s = %s (preference %s; nothing sent)\n", r.Key, fmtNum(r.Value), r.PrefID)
+			fmt.Fprintf(out, "VALID %s = %s (preference %s; nothing sent)\n", r.Key.Plain(), fmtNum(r.Value), r.PrefID)
 			u, body := gcpdoctor.QuotaRequestCall(q.project, r, email, false)
 			b, _ := json.Marshal(body)
 			fmt.Fprintf(out, "  API: PATCH %s\n  body: %s\n", u, b)
 		default:
-			fmt.Fprintf(out, "SENT %s = %s (preference %s)\n", r.Key, fmtNum(r.Value), r.PrefID)
+			fmt.Fprintf(out, "SENT %s = %s (preference %s)\n", r.Key.Plain(), fmtNum(r.Value), r.PrefID)
 		}
 	}
 	if failed > 0 {
@@ -398,7 +404,7 @@ func quotaStatus(ctx context.Context, args []string, out io.Writer) (int, error)
 	fs := flag.NewFlagSet("quota status", flag.ContinueOnError)
 	var c common
 	c.bindInstall(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out, quotaUsage); err != nil {
 		return 2, err
 	}
 	if err := c.check(); err != nil {
@@ -417,7 +423,8 @@ func quotaStatus(ctx context.Context, args []string, out io.Writer) (int, error)
 		return 0, nil
 	}
 	sort.SliceStable(prefs, func(i, j int) bool { return prefs[i].UpdateTime.After(prefs[j].UpdateTime) })
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw := texttable.New(out, 0)
+	tw.NoJSON = true
 	fmt.Fprintln(tw, "STATE\tQUOTA\tASKED\tGRANTED\tUPDATED\tID\tDETAIL")
 	pending := 0
 	for _, p := range prefs {
@@ -428,7 +435,7 @@ func quotaStatus(ctx context.Context, args []string, out io.Writer) (int, error)
 		if p.State() == "pending" {
 			pending++
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s ago\t%s\t%s\n", p.State(), p.Key(), fmtNum(p.Preferred), g,
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s ago\t%s\t%s\n", p.State(), p.Key().Plain(), fmtNum(p.Preferred), g,
 			core.Short(quotaNow().Sub(p.UpdateTime)), p.ID, core.Trunc(p.StateDetail, 50))
 	}
 	tw.Flush()
@@ -458,6 +465,7 @@ type quotaJSONRegion struct {
 
 type quotaJSONLine struct {
 	QuotaID    string            `json:"quota_id"`
+	Name       string            `json:"name"` // the readable name
 	Dimensions map[string]string `json:"dimensions,omitempty"`
 	Unit       string            `json:"unit"`
 	Need       float64           `json:"need"`
@@ -470,6 +478,7 @@ type quotaJSONLine struct {
 
 type quotaJSONRequest struct {
 	QuotaID      string            `json:"quota_id"`
+	Name         string            `json:"name"`
 	Dimensions   map[string]string `json:"dimensions,omitempty"`
 	Current      float64           `json:"current"`
 	Value        float64           `json:"value"`
@@ -481,7 +490,7 @@ type quotaJSONRequest struct {
 func jsonLines(lines []gcpdoctor.QuotaLine) []quotaJSONLine {
 	out := []quotaJSONLine{}
 	for _, l := range lines {
-		j := quotaJSONLine{QuotaID: l.Key.ID, Dimensions: l.Key.Dims(), Unit: l.Unit, Need: l.Peak, PerJob: l.PerJob, Status: l.Status, Note: l.Note}
+		j := quotaJSONLine{QuotaID: l.Key.ID, Name: l.Key.Plain(), Dimensions: l.Key.Dims(), Unit: l.Unit, Need: l.Peak, PerJob: l.PerJob, Status: l.Status, Note: l.Note}
 		if l.HasLimit {
 			v := l.Limit
 			j.Limit = &v
@@ -502,7 +511,7 @@ func writeQuotaJSON(out io.Writer, rep *gcpdoctor.QuotaReport, over []regionRepo
 		doc.Overflow = append(doc.Overflow, quotaJSONRegion{Region: o.Region, Status: o.Rep.Status, Quotas: jsonLines(o.Rep.Lines)})
 	}
 	for _, r := range reqs {
-		doc.Requests = append(doc.Requests, quotaJSONRequest{QuotaID: r.Key.ID, Dimensions: r.Key.Dims(), Current: r.Current,
+		doc.Requests = append(doc.Requests, quotaJSONRequest{QuotaID: r.Key.ID, Name: r.Key.Plain(), Dimensions: r.Key.Dims(), Current: r.Current,
 			Value: r.Value, PreferenceID: r.PrefID, Update: r.Existing, Command: r.Command(project, "")})
 	}
 	for _, e := range rep.Events {

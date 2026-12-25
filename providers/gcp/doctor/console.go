@@ -26,16 +26,24 @@ func (f *Facts) ConsolePage() (page, signIn string) {
 	if f.Service == nil || f.Service.URI == "" {
 		return "", ""
 	}
+	secret := f.ConsoleSecret()
+	if secret == "" {
+		return "", ""
+	}
+	return strings.TrimRight(f.Service.URI, "/") + "/console", "with a passkey, or with the token of the secret " + secret
+}
+
+// ConsoleSecret is the name of the secret with the console token. "": the
+// console has no token.
+func (f *Facts) ConsoleSecret() string {
 	secret := f.Secrets["JOBVM_CONSOLE_TOKEN"].Secret
 	if secret == "" {
 		if f.Env["JOBVM_CONSOLE_TOKEN"] == "" {
-			return "", ""
+			return ""
 		}
 		secret = f.Name + "-console-token"
 	}
-	secret = secret[strings.LastIndex(secret, "/")+1:]
-	return strings.TrimRight(f.Service.URI, "/") + "/console",
-		"with the token of the secret " + secret + ". To read it: gcloud secrets versions access latest --secret=" + secret + " --project=" + f.Project
+	return secret[strings.LastIndex(secret, "/")+1:]
 }
 
 // ConsoleAccess returns the base URL of the controller (the Cloud Run

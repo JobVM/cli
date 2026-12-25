@@ -338,7 +338,7 @@ func TestQuotaInfoMissing(t *testing.T) {
 func TestQuotaResultText(t *testing.T) {
 	rep := quotaReport(t, quotaFake(), QuotaConfig{Region: "us-central1", PeakJobs: 10, CPU: 4})
 	r := QuotaResult(rep, "p1", "us-central1", now)
-	want(t, r, provider.Warn, "below the peak of 10 concurrent jobs or full now: CPUS-PER-VM-FAMILY N4A us-central1, N2D-CPUS us-central1, HDB-TOTAL-GB us-central1; 2 QUOTA_EXCEEDED in 24h")
+	want(t, r, provider.Warn, "These quotas are full or too small for 10 jobs at the same time: CPUS-PER-VM-FAMILY N4A us-central1, N2D-CPUS us-central1, HDB-TOTAL-GB us-central1; 2 QUOTA_EXCEEDED in 24h")
 	want(t, r, provider.Warn, "24h: 2x QUOTA_EXCEEDED N2D-CPUS-per-project-region (limit 16), last 120s ago")
 	want(t, r, provider.Warn, "request jobvm-n2d: denied, asked 64, granted 16 (Quota request denied)")
 	want(t, r, provider.Warn, "request jobvm-all: pending, asked 200, granted -")
@@ -352,7 +352,7 @@ func TestQuotaResultText(t *testing.T) {
 func TestQuotaCheck(t *testing.T) {
 	srv := statusServer(t, 200)
 	f := healthy(srv.URL)
-	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.quota"), provider.Pass, "the quotas fit 10 concurrent jobs")
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.quota"), provider.Pass, "The quotas are large enough for 10 jobs at the same time")
 	f.set("GET", computeAPI+"projects/p1/regions/us-central1", map[string]any{"quotas": []any{
 		map[string]any{"metric": "N2D_CPUS", "limit": 16, "usage": 4},
 		map[string]any{"metric": "SSD_TOTAL_GB", "limit": 4096, "usage": 0},
@@ -365,7 +365,7 @@ func TestQuotaCheck(t *testing.T) {
 	// QUOTA_EXCEEDED in the log makes a fitting install WARN.
 	f = healthy(srv.URL)
 	f.set("POST", loggingAPI+"entries:list", quotaFake().resp["POST "+loggingAPI+"entries:list"])
-	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.quota"), provider.Warn, "the controller hit QUOTA_EXCEEDED 2 times in 24h")
+	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.quota"), provider.Warn, "Google refused 2 VM starts in 24h because a quota was full")
 
 	// The WARN line of a region= job that waits for quota (R-E5-2) makes a
 	// fitting install WARN, with the fix.

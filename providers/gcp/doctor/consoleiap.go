@@ -75,12 +75,14 @@ func (c *Checker) consoleIAP(ctx context.Context) provider.Result {
 			return fail("terraform apply with console_iap_members, or set console_iap_members = []",
 				"service %s not found, but JOBVM_CONSOLE_IAP_URL is %s", name, want)
 		}
-		return apiErr("get service "+name, err)
+		return c.apiErr("get service "+name, err)
 	}
 	r := pass("%s ready, %s; IAP on", name, lastPart(s.LatestReadyRevision))
 	bad := func(st provider.Status, fix, detail string) {
 		r.Status = core.Worse(r.Status, st)
 		r.Details = append(r.Details, detail)
+		r.Items = append(r.Items, core.FactItem(core.SeverityOf(st), detail))
+		r.Steps = core.AddStep(r.Steps, fix)
 		if r.Fix == "" {
 			r.Fix = fix
 		}
@@ -122,7 +124,7 @@ func (c *Checker) consoleIAP(ctx context.Context) provider.Result {
 		case err != nil && IsDenied(err):
 			r.Details = append(r.Details, "invoker grants: no permission to read")
 		case err != nil:
-			bad(provider.Warn, "", "invoker grants: "+core.Trunc(err.Error(), 100))
+			bad(provider.Warn, fixRead, "invoker grants: "+core.Trunc(err.Error(), 100))
 		default:
 			hasIAP := false
 			var others []string
@@ -159,7 +161,7 @@ func (c *Checker) consoleIAP(ctx context.Context) provider.Result {
 	case err != nil && IsDenied(err):
 		r.Details = append(r.Details, "IAP members: no permission to read (iap.webServices.getIamPolicy)")
 	case err != nil:
-		bad(provider.Warn, "", "IAP members: "+core.Trunc(err.Error(), 100))
+		bad(provider.Warn, fixRead, "IAP members: "+core.Trunc(err.Error(), 100))
 	default:
 		var members []string
 		for _, b := range ip.Bindings {

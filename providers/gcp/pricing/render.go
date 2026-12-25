@@ -258,6 +258,20 @@ func WriteMarkdown(w io.Writer, b *Book, regions []string, o DocOptions) error {
 	}
 	p("| Windows Server license | all | %s | %s | USD per vCPU-hour |", usd(b.WindowsVCPUHour), usd(b.WindowsVCPUHour))
 	p("")
+	if len(b.Firestore) > 0 {
+		p("## Firestore (the console database)")
+		p("")
+		p("Standard edition, prices of %s, with no free quota. The cost model is in the page of the console database.", b.FirestoreDate)
+		p("")
+		p("| Region | 100,000 writes | 100,000 reads | 100,000 TTL deletes | Storage, GiB-month |")
+		p("| --- | ---: | ---: | ---: | ---: |")
+		for _, r := range regions {
+			if v, ok := b.Firestore[r]; ok {
+				p("| %s | %s | %s | %s | %s |", r, usd(v.Write*1e5), usd(v.Read*1e5), usd(v.TTLDelete*1e5), usd(v.GiBMonth))
+			}
+		}
+		p("")
+	}
 	p("## Data coverage")
 	p("")
 	p("- The Catalog API has on-demand and spot prices per vCPU and per GiB for the machine families, the custom")
@@ -348,6 +362,6 @@ func SameData(a, b *Book) bool {
 
 func withoutDate(b *Book) Book {
 	c := *b
-	c.Date = ""
+	c.Date, c.FirestoreDate = "", ""
 	return c
 }

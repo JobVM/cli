@@ -1,0 +1,2334 @@
+{
+ "skus": [
+  {
+   "skuId": "022C-B03C-1CEF",
+   "description": "Cloud Firestore Zonal Backup Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 35000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "04AE-008B-D081",
+   "description": "Cloud Firestore Enterprise Write Units Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 1000000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 273
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "0A50-35F5-FC3C",
+   "description": "Cloud Firestore Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "140B-ADDF-6A12",
+   "description": "Cloud Firestore Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "1462-48DB-955E",
+   "description": "Cloud Firestore Zonal Backup Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "1B43-5B1A-3D2E",
+   "description": "Cloud Firestore Read Ops Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 50000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 340
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "1C02-4642-B8DF",
+   "description": "Cloud Firestore Enterprise PITR Storage Iowa (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "284F-F35F-C8F2",
+   "description": "Cloud Firestore Read Ops Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 340
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "2898-81EE-CC46",
+   "description": "Cloud Firestore Enterprise Write Units Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 1000000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 40000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 273
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "2CAC-6578-6A67",
+   "description": "Cloud Firestore TTL Deletes Nam7",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 200
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "3444-C1F6-1D5B",
+   "description": "Cloud Firestore Zonal Backup Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 35000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "3CA4-4CFC-6474",
+   "description": "Cloud Firestore Point-in-time Recovery Storage Nam7",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestorePITRStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 180000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "4524-A270-03D6",
+   "description": "Cloud Firestore Entity Writes Nam7",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreEntityPutOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 1800
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "4C47-95DF-C8CD",
+   "description": "Cloud Firestore Enterprise Zonal Backup Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 35000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "52C7-7216-A356",
+   "description": "Cloud Firestore Enterprise Write Units Iowa (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 1000000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 40000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 260
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "56DC-6958-DAEE",
+   "description": "Cloud Firestore Enterprise Zonal Backup Storage Iowa (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "5836-8FE9-065B",
+   "description": "Cloud Firestore Point-in-time Recovery Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestorePITRStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "59C2-3B39-5E3D",
+   "description": "Cloud Firestore Enterprise PITR Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "5DAD-1CF0-0D5E",
+   "description": "Cloud Firestore Enterprise Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 0.03225806451612903,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 272000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "5EE3-9E89-ED83",
+   "description": "Cloud Firestore Enterprise Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 272000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "6088-280E-4225",
+   "description": "Cloud Firestore TTL Deletes Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 100
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "63B3-E146-F0E9",
+   "description": "Cloud Firestore Entity Writes (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreEntityPutOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 20000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 900
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "6859-0E1C-6E14",
+   "description": "Cloud Firestore Zonal Backup Storage Nam7",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "6A94-8525-876F",
+   "description": "Cloud Firestore Read Ops Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 300
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "6DB3-D99A-C456",
+   "description": "Cloud Firestore Entity Writes Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreEntityPutOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 20000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 1020
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "76A1-02DB-DCBC",
+   "description": "Cloud Firestore TTL Deletes Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 110
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "81E1-65F3-A67A",
+   "description": "Cloud Firestore Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 0.03225806451612903,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "8280-7C7D-95EB",
+   "description": "Cloud Firestore TTL Deletes Nam7 (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 200
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "912E-6A61-9F29",
+   "description": "Cloud Firestore TTL Deletes (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 100
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "9226-5366-4F1B",
+   "description": "Cloud Firestore Read Ops Nam7 (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 50000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 600
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "9AC7-D7C1-66E7",
+   "description": "Cloud Firestore Point-in-time Recovery Storage (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestorePITRStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "A979-304C-860F",
+   "description": "Cloud Firestore Point-in-time Recovery Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestorePITRStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "B04F-0C39-12C4",
+   "description": "Cloud Firestore Entity Writes Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreEntityPutOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 1020
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "B159-EDCF-3EF2",
+   "description": "Cloud Firestore Enterprise Write Units Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 1000000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 260
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "B27C-FCE8-D497",
+   "description": "Cloud Firestore Enterprise Storage Iowa (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 0.03225806451612903,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 240000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "B383-DFB9-B85F",
+   "description": "Cloud Firestore Enterprise Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 240000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "B84B-AA1A-E317",
+   "description": "Cloud Firestore Enterprise Zonal Backup Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 35000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "BFCC-1D11-14E1",
+   "description": "Cloud Firestore Entity Writes Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreEntityPutOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 900
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "CA0B-F5F6-0FEA",
+   "description": "Cloud Firestore Point-in-time Recovery Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestorePITRStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "CDB2-43E5-1497",
+   "description": "Cloud Firestore Enterprise PITR Storage Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "CFBB-542F-A2DE",
+   "description": "Cloud Firestore Zonal Backup Storage (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "D656-B576-BD61",
+   "description": "Cloud Firestore Enterprise Zonal Backup Storage Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "us-central1"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "DBF7-A28E-C48A",
+   "description": "Cloud Firestore TTL Deletes Netherlands",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreTtlDeleteOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 110
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "E49C-5783-2C97",
+   "description": "Cloud Firestore Zonal Backup Storage Nam7 (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreZonalBackupStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 30000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "F002-1652-8D70",
+   "description": "Cloud Firestore Storage Nam7 (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 0.03225806451612903,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 180000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "F107-E06E-B21C",
+   "description": "Cloud Firestore Read Ops Nam7",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 600
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "MULTI_REGIONAL",
+    "regions": [
+     "us-central1",
+     "us-central2",
+     "us-east4"
+    ]
+   }
+  },
+  {
+   "skuId": "F251-5791-CE45",
+   "description": "Cloud Firestore Read Ops (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreReadOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "count",
+      "displayQuantity": 100000,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 50000,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 300
+        }
+       }
+      ],
+      "usageUnitDescription": "count",
+      "baseUnit": "count",
+      "baseUnitDescription": "count",
+      "baseUnitConversionFactor": 1
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  },
+  {
+   "skuId": "F687-99E7-6CAC",
+   "description": "Cloud Firestore Enterprise PITR Storage Netherlands (with free tier)",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "DatastoreOps",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "europe-west4"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 170000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "europe-west4"
+    ]
+   }
+  },
+  {
+   "skuId": "F845-5E55-0738",
+   "description": "Cloud Firestore Storage (with free tier) Iowa",
+   "category": {
+    "serviceDisplayName": "Cloud Firestore",
+    "resourceFamily": "ApplicationServices",
+    "resourceGroup": "FirestoreStorage",
+    "usageType": "OnDemand"
+   },
+   "serviceRegions": [
+    "global"
+   ],
+   "pricingInfo": [
+    {
+     "summary": "",
+     "pricingExpression": {
+      "usageUnit": "GiBy.mo",
+      "displayQuantity": 1,
+      "tieredRates": [
+       {
+        "startUsageAmount": 0,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 0
+        }
+       },
+       {
+        "startUsageAmount": 0.03225806451612903,
+        "unitPrice": {
+         "currencyCode": "USD",
+         "units": "0",
+         "nanos": 150000000
+        }
+       }
+      ],
+      "usageUnitDescription": "gibibyte month",
+      "baseUnit": "By.s",
+      "baseUnitDescription": "byte second",
+      "baseUnitConversionFactor": 2875910101401600.0
+     },
+     "aggregationInfo": {
+      "aggregationLevel": "PROJECT",
+      "aggregationInterval": "DAILY",
+      "aggregationCount": 1
+     },
+     "currencyConversionRate": 1,
+     "effectiveTime": "2026-12-24T08:00:00Z"
+    }
+   ],
+   "geoTaxonomy": {
+    "type": "REGIONAL",
+    "regions": [
+     "us-central1"
+    ]
+   }
+  }
+ ]
+}

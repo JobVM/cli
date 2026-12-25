@@ -21,6 +21,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/quotaname"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 	"github.com/jobvm/cli/providers/gcp/machine"
@@ -228,7 +229,7 @@ func (o *initOpts) quotaPrecheck(ctx context.Context, api gcpdoctor.API, out io.
 	if err != nil {
 		fmt.Fprintf(out, "Quota pre-check: not done (%s). Run it later: %s\n", core.Trunc(err.Error(), 120),
 			strings.Replace(o.quotaCmd(), "quota request", "quota plan", 1))
-		if o.FitQuotas {
+		if o.FitQuotas && !o.fitDefault {
 			return fmt.Errorf("--fit-quotas: cannot read the quotas: %w", err)
 		}
 		return nil
@@ -237,10 +238,16 @@ func (o *initOpts) quotaPrecheck(ctx context.Context, api gcpdoctor.API, out io.
 	keep := o.egressSet || !o.FitNAT
 	n, _, ok := rep.DefaultJobsFit()
 	if !ok || n >= o.peak() {
-		if o.FitQuotas && ok && (o.MaxVMs == 0 || !o.maxVMsSet) {
+		if o.FitQuotas && !o.fitDefault && ok && (o.MaxVMs == 0 || !o.maxVMsSet) {
 			o.MaxVMs, o.fitted = o.peak(), true
 			fmt.Fprintf(out, "--fit-quotas: max_vms = %d\n", o.MaxVMs)
 		}
+		return nil
+	}
+	if p := rep.Fit(keep); o.fitDefault && p.MaxVMs == 0 {
+		// Not a stop: the user can ask for quota during the install.
+		o.quotaShort = true
+		fmt.Fprintf(out, "  CAUTION: no default job can start with these quotas. The install goes on with max_vms = %d. Ask for quota: %s\n", o.MaxVMs, o.quotaCmd("--dry-run"))
 		return nil
 	}
 	if !o.FitQuotas {
@@ -263,7 +270,11 @@ func (o *initOpts) quotaPrecheck(ctx context.Context, api gcpdoctor.API, out io.
 	}
 	peak := o.peak()
 	p := rep.Fit(keep)
-	fmt.Fprintln(out, "--fit-quotas: settings that fit the quotas of the project:")
+	if o.fitDefault {
+		fmt.Fprintf(out, "Settings that fit the quotas of the project now (to keep max_vms = %d: --fit-quotas=false):\n", peak)
+	} else {
+		fmt.Fprintln(out, "--fit-quotas: settings that fit the quotas of the project:")
+	}
 	for _, c := range p.Changes {
 		fmt.Fprintln(out, "  "+c)
 	}
@@ -310,13 +321,13 @@ func (o *initOpts) printQuota(rep *gcpdoctor.QuotaReport, out io.Writer) {
 	}
 	fmt.Fprintf(out, "\nQuota pre-check (%s, peak %d parallel jobs, cpu=2, %d GB disk, egress %s):\n", o.Region, cfg.PeakJobs, disk, egress)
 	if n, k, ok := rep.DefaultJobsFit(); ok {
-		fmt.Fprintf(out, "  this project can run %d parallel default jobs now (first limit: %s)\n", n, k)
+		fmt.Fprintf(out, "  this project can run %d parallel default jobs now (first limit: %s)\n", n, k.Plain())
 	} else {
 		fmt.Fprintln(out, "  the limits could not be read")
 	}
 	for _, l := range rep.Lines {
 		if l.Status != provider.Pass {
-			fmt.Fprintf(out, "  %s %s\n", l.Status, l.Text())
+			fmt.Fprintf(out, "  %s %s\n", l.Status, quotaname.Text(l.Text()))
 		}
 	}
 	if rep.HasGPULimit && rep.GPUsAllRegions == 0 {
@@ -328,7 +339,7 @@ func (o *initOpts) printQuota(rep *gcpdoctor.QuotaReport, out io.Writer) {
 	}
 	fmt.Fprintln(out, "  Requests for the planned peak:")
 	for _, q := range reqs {
-		fmt.Fprintf(out, "    %s: %s -> %s %s\n", q.Key, fmtNum(q.Current), fmtNum(q.Value), q.Unit)
+		fmt.Fprintf(out, "    %s: %s -> %s %s\n", q.Key.Plain(), fmtNum(q.Current), fmtNum(q.Value), q.Unit)
 	}
 	fmt.Fprintf(out, "  Check them (Google validates, nothing changes; prints the gcloud commands): %s\n", o.quotaCmd("--dry-run"))
 	fmt.Fprintf(out, "  Send them (asks first; Google needs a contact e-mail): %s\n", o.quotaCmd("--send", "--email", "YOU@example.com"))

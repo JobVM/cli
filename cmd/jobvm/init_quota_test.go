@@ -162,7 +162,7 @@ func TestInitQuotaPrecheck(t *testing.T) {
 	s := out.String()
 	for _, want := range []string{
 		"Quota pre-check (us-central1, peak 10 parallel jobs, cpu=2, 75 GB disk, egress external_ip):",
-		"this project can run 6 parallel default jobs now (first limit: HDB-TOTAL-GB us-central1)", // c4d: Hyperdisk boot disk
+		"this project can run 6 parallel default jobs now (first limit: Hyperdisk space, us-central1)", // c4d: Hyperdisk boot disk
 		"IN-USE-ADDRESSES us-central1",
 		"jobvm quota request --project acme-ci-123 --region us-central1 --max-vms 10 --dry-run",
 		"--send --email YOU@example.com",

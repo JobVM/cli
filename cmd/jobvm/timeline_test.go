@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,11 +18,14 @@ import (
 
 func TestTimelineCmd(t *testing.T) {
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
 	var asked []string
 	old := eventSource
 	t.Cleanup(func() { eventSource = old })
 	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
+		mu.Lock()
 		asked = append(asked, event)
+		mu.Unlock()
 		switch event {
 		case "job.timeline":
 			var rs []events.Record
@@ -40,12 +45,13 @@ func TestTimelineCmd(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("code %d err %v", code, err)
 	}
-	if strings.Join(asked, ",") != "job.timeline,job.failure" {
+	slices.Sort(asked) // the two reads run at the same time
+	if strings.Join(asked, ",") != "job.failure,job.timeline" {
 		t.Errorf("reads %v", asked)
 	}
 	s := out.String()
-	for _, want := range []string{"10 jobs (10 with all phases)", "github_webhook  10    3.0", "vm_insert       10    11.4     11.9",
-		"Infrastructure failure rate: 10.00 % (1 of 10 jobs)", "oom_kill  infrastructure  1", "job       job             1"} {
+	for _, want := range []string{"10 jobs (10 with all phases)", "github_webhook  10    3.0", "vm_insert       10    11.4        11.9",
+		"Infrastructure failure rate: 10.00 % (1 of 10 jobs)", "Of these failures, 1 are out of memory or a full disk", "oom_kill  VM size  1", "job       job      1"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
 		}

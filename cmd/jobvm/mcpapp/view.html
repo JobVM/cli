@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>JobVM</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: var(--color-background-primary, #ffffff);
+  --surface: var(--color-background-secondary, #f2f6f4);
+  --fg: var(--color-text-primary, #0f1a17);
+  --muted: var(--color-text-secondary, #4a5a55);
+  --border: var(--color-border-primary, #d3ddd9);
+  --focus: var(--color-ring-primary, #0a7560);
+  --good: var(--color-text-success, #2e7a1f);
+  --warning: var(--color-text-warning, #8f5500);
+  --bad: var(--color-text-danger, #be2f28);
+  --s1: #0a7560; --s2: #c47f00; --s3: #5a5fc7;
+  --radius: var(--border-radius-md, 8px);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--color-background-primary, #0c1412);
+  --surface: var(--color-background-secondary, #14201c);
+  --fg: var(--color-text-primary, #e4ece9);
+  --muted: var(--color-text-secondary, #9db0aa);
+  --border: var(--color-border-primary, #28382f);
+  --focus: var(--color-ring-primary, #4fd1b0);
+  --good: var(--color-text-success, #86d872);
+  --warning: var(--color-text-warning, #f0b13e);
+  --bad: var(--color-text-danger, #ff8f84);
+  --s1: #1f9c80; --s2: #c98a1b; --s3: #7c78e8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 14px/1.45 var(--font-sans, system-ui, sans-serif); }
+main { padding: 14px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+h1, h2, p { margin: 0; }
+h1 { font-size: 13px; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+h2 { font-size: 14px; font-weight: 600; }
+#answer { font-size: 17px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+#answer[data-tone="good"]::before { content: "OK: "; color: var(--good); }
+#answer[data-tone="warning"]::before { content: "Attention: "; color: var(--warning); }
+#answer[data-tone="bad"]::before { content: "Problem: "; color: var(--bad); }
+.head { display: grid; gap: 4px; }
+.ranges { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 11px; min-height: 32px; cursor: pointer; }
+button:hover { background: var(--surface); }
+button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+dl.tiles { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 12px 16px; }
+dl.tiles div { display: flex; flex-direction: column; min-width: 0; }
+dl.tiles dt { color: var(--muted); font-size: 12px; }
+dl.tiles dd { margin: 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+dl.tiles dd.note { font-size: 12px; font-weight: 400; color: var(--muted); }
+figure { margin: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.plot { position: relative; touch-action: pan-y; }
+svg { display: block; width: 100%; overflow: visible; }
+svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.grid { stroke: var(--border); stroke-width: 1; }
+.cross { stroke: var(--muted); stroke-width: 1; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / .14); white-space: nowrap; }
+.tip b { display: block; }
+ul.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+ul.bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; font-size: 13px; }
+ul.bars .n { overflow-wrap: anywhere; }
+ul.bars .v { font-variant-numeric: tabular-nums; }
+ul.bars .t { grid-column: 1 / -1; height: 8px; }
+ul.bars .t i { display: block; height: 100%; min-width: 2px; background: var(--s1); border-radius: 0 4px 4px 0; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 3px 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+caption { text-align: left; font-weight: 600; font-size: 14px; padding: 0 0 6px; }
+th, td { text-align: left; vertical-align: top; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; white-space: pre-line; min-width: 72px; }
+th { color: var(--muted); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 519px) {
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stack, .stack tbody, .stack tr, .stack td, .stack caption { display: block; }
+  .stack tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .stack td { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; border: 0; padding: 2px 0; text-align: left; }
+  .stack td::before { content: attr(data-label); color: var(--muted); }
+}
+.notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.more { color: var(--muted); font-size: 12px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (forced-colors: active) { ul.bars .t i { background: CanvasText; } }
+</style>
+</head>
+<body>
+<main id="view" aria-busy="true">
+  <div class="head"><h1 id="title">JobVM</h1><p id="answer" role="status">Waiting for the result.</p></div>
+</main>
+<script>
+"use strict";
+(() => {
+const SVG = "http://www.w3.org/2000/svg";
+const main = document.getElementById("view");
+let host = {}, seq = 0, tool = "";
+const calls = new Map();
+
+/* The messages: JSON-RPC over postMessage. The parent is the only partner. */
+const post = m => window.parent.postMessage({jsonrpc: "2.0", ...m}, "*");
+const notify = (method, params) => post({method, params: params || {}});
+const request = (method, params) => new Promise((ok, no) => { const id = ++seq; calls.set(id, [ok, no]); post({id, method, params}); });
+
+window.addEventListener("message", ev => {
+  if (ev.source !== window.parent) return;
+  const m = ev.data;
+  if (!m || typeof m !== "object" || m.jsonrpc !== "2.0") return;
+  if (m.method === undefined) {
+    const c = calls.get(m.id);
+    if (!c) return;
+    calls.delete(m.id);
+    if (m.error) c[1](new Error(String(m.error.message || "error"))); else c[0](m.result);
+    return;
+  }
+  const p = m.params || {};
+  switch (m.method) {
+  case "ui/notifications/tool-result": show(p); break;
+  case "ui/notifications/tool-cancelled": message("The call was cancelled."); break;
+  case "ui/notifications/host-context-changed": context(p); break;
+  case "ui/resource-teardown": case "ping": post({id: m.id, result: {}}); return;
+  default:
+    if (m.id !== undefined) post({id: m.id, error: {code: -32601, message: "Method not found"}});
+  }
+});
+
+/* The style of the host: the theme and the variables that this page uses. */
+const known = new Set(["--color-background-primary", "--color-background-secondary", "--color-text-primary", "--color-text-secondary", "--color-border-primary", "--color-ring-primary",
+  "--color-text-success", "--color-text-warning", "--color-text-danger", "--font-sans", "--border-radius-md"]);
+const system = window.matchMedia("(prefers-color-scheme: dark)");
+function theme() {
+  const t = host.theme === "dark" || host.theme === "light" ? host.theme : system.matches ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+}
+system.addEventListener("change", theme);
+function context(c) {
+  if (!c || typeof c !== "object") return;
+  host = {...host, ...c};
+  theme();
+  const vars = c.styles && c.styles.variables;
+  if (vars && typeof vars === "object") for (const [k, v] of Object.entries(vars))
+    if (known.has(k) && typeof v === "string" && v.length < 300 && !/url|image|[;{}<>]/i.test(v)) document.documentElement.style.setProperty(k, v);
+  const s = c.safeAreaInsets;
+  if (s && typeof s === "object") main.style.padding = ["top", "right", "bottom", "left"].map(k => (14 + (Number(s[k]) || 0)) + "px").join(" ");
+}
+
+/* el makes an element. A text is always a text node. */
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== false) e.setAttribute(k, v === true ? "" : v);
+  e.append(...kids.filter(k => k !== undefined && k !== null).map(k => k instanceof Node ? k : String(k)));
+  return e;
+}
+function sv(tag, attrs, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const list = x => Array.isArray(x) ? x : [];
+const str = x => x === undefined || x === null ? "" : String(x);
+
+const units = {
+  usd: v => v > 0 && v < 0.005 ? "<0.01 USD" : v.toFixed(v >= 100 ? 0 : 2) + " USD",
+  seconds: v => v < 10 ? +v.toFixed(1) + " s" : v < 120 ? Math.round(v) + " s" : v < 7200 ? +(v / 60).toFixed(v < 600 ? 1 : 0) + " min" : +(v / 3600).toFixed(1) + " h",
+  percent: v => +v.toFixed(1) + " %",
+  count: v => String(+v.toFixed(1)),
+};
+const tick = (u, v) => u === "usd" && Number.isInteger(v) ? v + " USD" : fmt(u, v);
+const fmt = (u, v) => typeof v === "number" ? (units[u] || units.count)(v) : "not known";
+const day = d => { const t = /^\d{4}-\d\d-\d\d$/.test(d) ? new Date(d + "T00:00:00Z") : null; return t ? t.toLocaleDateString("en", {month: "short", day: "numeric", timeZone: "UTC"}) : d; };
+
+/* table makes a table. open: in a part that a person can open and close. */
+function table(t, cls, open) {
+  const num = new Set(list(t.num)), cols = list(t.cols).map(str);
+  const box = el("div", {class: "scroll"}, el("table", {class: cls || (cols.length > 3 ? "stack" : "plain")}, t.title ? el("caption", {class: open === undefined ? undefined : "sr"}, t.title) : null,
+    el("thead", {}, el("tr", {}, ...cols.map((c, i) => el("th", {scope: "col", class: num.has(i) ? "num" : undefined}, c)))),
+    el("tbody", {}, ...list(t.rows).map(r => el("tr", {}, ...list(r).map((c, i) => el("td", {class: num.has(i) ? "num" : undefined, "data-label": cols[i] || ""}, str(c))))))));
+  const all = t.more > 0 ? el("div", {}, box, el("p", {class: "more"}, t.more + " more " + (t.more === 1 ? "row is" : "rows are") + " not here. Ask with a filter to see them.")) : box;
+  if (open === undefined) return all;
+  return el("details", {open}, el("summary", {}, str(t.title) + " (" + list(t.rows).length + (list(t.rows).length === 1 ? " row)" : " rows)")), all);
+}
+function dataTable(c) {
+  const rows = c.x.map((x, i) => [x, ...c.series.map(s => fmt(c.unit, s.y[i]))]);
+  const t = table({cols: [c.kind === "bars" ? "Name" : "Day", ...c.series.map(s => s.name)], num: c.series.map((_, i) => i + 1), rows}, "plain");
+  return el("details", {}, el("summary", {}, "Data as a table"), t);
+}
+
+function bars(c) {
+  const ys = c.series[0].y, max = Math.max(...ys.map(v => v || 0), 1e-9);
+  return el("ul", {class: "bars"}, ...c.x.map((name, i) => {
+    const fill = el("i", {});
+    fill.style.width = Math.max(0, 100 * (ys[i] || 0) / max) + "%";
+    return el("li", {}, el("span", {class: "n"}, name), el("span", {class: "v"}, fmt(c.unit, ys[i])), el("span", {class: "t", "aria-hidden": "true"}, fill));
+  }));
+}
+
+/* step is a round distance of the grid lines. */
+function step(max, unit) {
+  const raw = max / 3;
+  if (unit === "seconds") { const s = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 86400].find(x => x >= raw); if (s) return s; }
+  const p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(k => k * p).find(x => x >= raw * 0.999);
+}
+
+/* days draws columns or lines over days, with a mark that follows the
+   pointer and the arrow keys. */
+function days(c) {
+  const live = el("span", {class: "sr", "aria-live": "polite"});
+  const plot = el("div", {class: "plot", tabindex: "0", role: "group", "aria-label": c.title + ". Chart with " + c.x.length + " days. Use the left and right arrow keys to read the days."});
+  const n = c.x.length, marks = new Set(list(c.marks)), tip = el("div", {class: "tip", hidden: true, "aria-hidden": "true"});
+  let at = -1, place = () => {};
+  function draw() {
+    const W = Math.max(240, plot.clientWidth || 320), H = 170, top = 8, bottom = 20;
+    const max = Math.max(...c.series.flatMap(s => s.y.map(v => v || 0)), 0) || 1;
+    const st = step(max, c.unit), hi = Math.ceil(max / st - 1e-6) * st;
+    const ticks = []; for (let v = 0; v <= hi + st / 2; v += st) ticks.push(v);
+    const left = 8 + 6.2 * Math.max(...ticks.map(t => tick(c.unit, t).length)), w = W - left - 6, h = H - top - bottom;
+    const X = i => left + w * (i + 0.5) / n, Y = v => top + h * (1 - v / hi);
+    const s = sv("svg", {viewBox: `0 0 ${W} ${H}`, height: H, "aria-hidden": "true"});
+    for (const t of ticks) s.append(sv("line", {x1: left, x2: W - 6, y1: Y(t), y2: Y(t), class: "grid"}), sv("text", {x: left - 6, y: Y(t) + 4, "text-anchor": "end"}, tick(c.unit, t)));
+    const every = Math.ceil(n / Math.max(2, Math.floor(w / 62)));
+    for (let i = n - 1; i >= 0; i -= every) s.append(sv("text", {x: Math.min(X(i), W - 18), y: H - 4, "text-anchor": "middle"}, day(c.x[i])));
+    const cross = sv("line", {y1: top, y2: top + h, class: "cross", visibility: "hidden"});
+    s.append(cross);
+    if (c.kind === "columns") {
+      const bw = Math.max(2, Math.min(24, w / n - 2));
+      c.series[0].y.forEach((v, i) => {
+        if (typeof v !== "number") { s.append(sv("text", {x: X(i), y: top + h - 4, "text-anchor": "middle"}, "?")); return; }
+        const y = Y(v), r = Math.min(4, bw / 2, top + h - y), x = X(i) - bw / 2;
+        if (v > 0) s.append(sv("path", {d: `M${x},${top + h}V${y + r}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}V${top + h}z`, style: "fill:var(--s1)" + (marks.has(i) ? ";fill-opacity:.45" : "")}));
+      });
+    } else c.series.forEach((ser, k) => {
+      let d = "", pen = false;
+      ser.y.forEach((v, i) => { if (typeof v !== "number") { pen = false; return; } d += (pen ? "L" : "M") + X(i) + "," + Y(v); pen = true; });
+      s.append(sv("path", {d, style: `fill:none;stroke:var(--s${k + 1});stroke-width:2;stroke-linejoin:round;stroke-linecap:round`}));
+      ser.y.forEach((v, i) => { if (typeof v === "number" && (n <= 14 || marks.has(i) || typeof ser.y[i - 1] !== "number" && typeof ser.y[i + 1] !== "number"))
+        s.append(sv("circle", {cx: X(i), cy: Y(v), r: 3.5, style: `fill:var(--${marks.has(i) ? "bg" : "s" + (k + 1)});stroke:var(--${marks.has(i) ? "s" + (k + 1) : "bg"});stroke-width:2`})); });
+    });
+    plot.replaceChildren(s, tip);
+    place = (i, speak) => {
+      at = i;
+      tip.hidden = i < 0;
+      cross.setAttribute("visibility", i < 0 ? "hidden" : "visible");
+      if (i < 0) return;
+      cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i));
+      const open = marks.has(i) ? " (not complete)" : "";
+      const values = c.series.map(q => (c.series.length > 1 ? q.name + ": " : "") + fmt(c.unit, q.y[i]));
+      tip.replaceChildren(el("b", {}, day(c.x[i]) + open), ...values.map(v => el("div", {}, v)));
+      const tw = tip.offsetWidth, x = X(i) / W * plot.clientWidth;
+      tip.style.left = Math.max(0, Math.min(plot.clientWidth - tw, x + 10 + tw > plot.clientWidth ? x - 10 - tw : x + 10)) + "px";
+      if (speak) live.textContent = day(c.x[i]) + open + ": " + values.join(", ");
+    };
+    place(at < n ? at : -1);
+    plot.onpointermove = e => { const b = plot.getBoundingClientRect(), i = Math.floor(((e.clientX - b.left) / b.width * W - left) / w * n); place(Math.max(0, Math.min(n - 1, i))); };
+  }
+  plot.addEventListener("pointerleave", () => place(-1));
+  plot.addEventListener("blur", () => place(-1));
+  plot.addEventListener("keydown", e => {
+    const to = {ArrowLeft: at < 0 ? n - 1 : at - 1, ArrowRight: at + 1, Home: 0, End: n - 1}[e.key];
+    if (e.key === "Escape") { place(-1); return; }
+    if (to === undefined) return;
+    e.preventDefault();
+    place(Math.max(0, Math.min(n - 1, to)), true);
+  });
+  let last = 0;
+  new ResizeObserver(() => { if (plot.clientWidth !== last) { last = plot.clientWidth; draw(); } }).observe(plot);
+  return [plot, live];
+}
+
+function chart(c) {
+  const f = el("figure", {}, el("h2", {}, c.title));
+  if (c.series.length > 1) f.append(el("div", {class: "legend"}, ...c.series.map((s, i) => { const k = el("i", {}); k.style.background = `var(--s${i + 1})`; return el("span", {}, k, s.name); })));
+  if (c.kind === "bars") { f.append(bars(c)); return f; }
+  f.append(...days(c));
+  if (list(c.marks).length) f.append(el("p", {class: "more"}, "The last day is not complete."));
+  f.append(dataTable(c));
+  return f;
+}
+const valid = c => c && Array.isArray(c.x) && c.x.length && c.x.length <= 400 && Array.isArray(c.series) && c.series.length && c.series.length <= 3 && c.series.every(s => s && Array.isArray(s.y));
+
+function message(text, tone) {
+  const a = document.getElementById("answer");
+  a.textContent = text;
+  if (tone) a.dataset.tone = tone; else delete a.dataset.tone;
+  main.setAttribute("aria-busy", "false");
+}
+
+/* plain makes a view of a result that has no view of the server. */
+function plain(res) {
+  const env = res.structuredContent || {}, data = env.data && typeof env.data === "object" ? env.data : env;
+  const v = {title: "JobVM", answer: "The result of the tool.", tables: []}, facts = [];
+  const flat = x => x === null || typeof x !== "object";
+  for (const [k, x] of Object.entries(data)) {
+    const name = k.replaceAll("_", " ");
+    if (flat(x)) { facts.push([name, str(x)]); continue; }
+    if (!Array.isArray(x) || !x.length) continue;
+    if (flat(x[0])) { facts.push([name, x.slice(0, 20).map(str).join(", ")]); continue; }
+    const cols = Object.keys(x[0]).filter(c => flat(x[0][c])).slice(0, 7);
+    v.tables.push({title: name, cols: cols.map(c => c.replaceAll("_", " ")), num: cols.map((c, i) => typeof x[0][c] === "number" ? i : -1).filter(i => i >= 0),
+      rows: x.slice(0, 50).map(r => cols.map(c => str(r && r[c]))), more: Math.max(0, x.length - 50)});
+  }
+  if (facts.length) v.tables.unshift({title: "Values", cols: ["Name", "Value"], rows: facts});
+  return v;
+}
+
+function show(res) {
+  if (!res || typeof res !== "object") return;
+  if (res.isError) {
+    let text = "The tool gave an error.";
+    try { text = str(JSON.parse(res.content[0].text).error.message) || text; } catch {}
+    message(text, "bad");
+    return;
+  }
+  const meta = res._meta && res._meta["dev.jobvm/view"], v = meta && meta.v === 1 ? meta : plain(res);
+  tool = str(v.tool);
+  const answer = el("p", {id: "answer", role: "status"}, str(v.answer));
+  if (["good", "warning", "bad"].includes(v.tone)) answer.dataset.tone = v.tone;
+  const parts = [el("div", {class: "head"}, el("h1", {id: "title"}, str(v.title)), answer, v.next ? el("p", {}, el("b", {}, "Next step: "), str(v.next)) : null)];
+  if (tool && host.canCall && list(v.ranges).length) parts.push(el("div", {class: "ranges", role: "group", "aria-label": "Show other data"}, ...v.ranges.map(r => {
+    const b = el("button", {type: "button", "aria-pressed": r.on ? "true" : "false"}, str(r.label));
+    b.addEventListener("click", () => load(r, v.ranges.indexOf(r)));
+    return b;
+  })));
+  if (list(v.tiles).length) parts.push(el("dl", {class: "tiles"}, ...v.tiles.map(t => el("div", {}, el("dt", {}, str(t.label)), el("dd", {}, str(t.value)), t.note ? el("dd", {class: "note"}, str(t.note)) : null))));
+  for (const c of list(v.charts)) if (valid(c)) parts.push(chart(c));
+  if (list(v.notes).length) parts.push(el("ul", {class: "notes"}, ...v.notes.map(n => el("li", {}, str(n)))));
+  list(v.tables).forEach((t, i) => parts.push(table(t, "", i === 0 && (!list(v.charts).length || list(t.rows).length <= 5))));
+  main.replaceChildren(...parts);
+  main.setAttribute("aria-busy", "false");
+}
+
+async function load(r, at) {
+  main.setAttribute("aria-busy", "true");
+  for (const b of main.querySelectorAll(".ranges button")) b.disabled = true;
+  try {
+    show(await request("tools/call", {name: tool, arguments: r.args || {}}));
+  } catch (e) {
+    message("The other data did not load: " + e.message, "warning");
+  }
+  main.setAttribute("aria-busy", "false");
+  main.querySelectorAll(".ranges button").forEach((b, i) => { b.disabled = false; if (i === at) b.focus(); });
+}
+
+let height = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil(main.getBoundingClientRect().height);
+  if (h !== height && host.ready) { height = h; notify("ui/notifications/size-changed", {width: Math.ceil(window.innerWidth), height: h}); }
+}).observe(main);
+
+theme();
+const info = {name: "jobvm-view", version: "1"};
+request("ui/initialize", {protocolVersion: "2026-01-26", appInfo: info, clientInfo: info, appCapabilities: {availableDisplayModes: ["inline"]}}).then(r => {
+  context(r && r.hostContext);
+  host.canCall = !!(r && r.hostCapabilities && r.hostCapabilities.serverTools);
+  host.ready = true;
+  notify("ui/notifications/initialized");
+  notify("ui/notifications/size-changed", {width: Math.ceil(window.innerWidth), height: height = Math.ceil(main.getBoundingClientRect().height)});
+}).catch(() => message("The host of this page did not answer.", "warning"));
+})();
+</script>
+</body>
+</html>

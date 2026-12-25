@@ -42,14 +42,14 @@ func (c *Checker) managedProxyEgress(ctx context.Context, s *subnet) provider.Re
 		if IsNotFound(err) {
 			return fail("terraform apply", "forwarding rule %s not found; the runners have no proxy", c.proxyName())
 		}
-		return apiErr("get forwarding rule", err)
+		return c.apiErr("get forwarding rule", err)
 	}
 	if fr.IPAddress != u.Hostname() {
 		return fail("terraform apply", "forwarding rule %s has %s, the controller uses %s", c.proxyName(), fr.IPAddress, u.Hostname())
 	}
 	fws, err := c.firewalls(ctx, s)
 	if err != nil {
-		return apiErr("list firewalls", err)
+		return c.apiErr("list firewalls", err)
 	}
 	cidr, _ := netip.ParsePrefix(s.IPCidrRange)
 	open := portOpenTo(fws, []string{c.proxyName()}, cidr, u.Port())
@@ -101,7 +101,7 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "backend service %s not found", c.proxyName())
 		}
-		return apiErr("get backend service", err)
+		return c.apiErr("get backend service", err)
 	}
 	var all []proxyHealth
 	for _, b := range bs.Backends {
@@ -113,7 +113,7 @@ func (c *Checker) egressProxy(ctx context.Context) provider.Result {
 			} `json:"healthStatus"`
 		}
 		if err := c.API.Post(ctx, bsURL+"/getHealth", map[string]string{"group": b.Group}, &h); err != nil {
-			return apiErr("get backend health", err)
+			return c.apiErr("get backend health", err)
 		}
 		if len(h.HealthStatus) == 0 {
 			all = append(all, proxyHealth{Instance: lastPart(b.Group) + " (no VM)", HealthState: "NO_VM"})

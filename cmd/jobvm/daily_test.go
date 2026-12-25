@@ -30,7 +30,7 @@ func TestStatusConsole(t *testing.T) {
 		env  []any
 		want []string
 	}{
-		{secret, []string{"Console: https://ci.example.run.app/console", "gcloud secrets versions access latest --secret=ci-console-token --project=acme-ci-123"}},
+		{secret, []string{"Console: https://ci.example.run.app/console", "the token of the secret ci-console-token. To open it: jobvm console --project acme-ci-123 --name ci"}},
 		{[]any{map[string]any{"name": "JOBVM_CONSOLE_IAP_URL", "value": "https://iap.example.run.app"}}, []string{"Console: https://iap.example.run.app/console", "your Google account"}},
 		{nil, []string{"Console: off", "enable_console = true"}},
 	} {
@@ -50,7 +50,7 @@ func TestStatusConsole(t *testing.T) {
 }
 
 func TestStatusJSON(t *testing.T) {
-	if h := cliHelp(t, []string{"status", "-h"}); !strings.Contains(h, "-json") {
+	if h := cliHelp(t, []string{"status", "-h"}); !strings.Contains(h, "--json") {
 		t.Fatalf("no --json:\n%s", h)
 	}
 	r, err := readStatus(t.Context(), consoleAPIFake(nil), nil, "", common{provider: "gcp", project: "acme-ci-123", region: "us-central1", name: "ci"})

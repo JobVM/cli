@@ -75,7 +75,7 @@ func (c *Checker) projectRecords(ctx context.Context) (out provider.Result) {
 	}
 	raw, _, err := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}.Get(ctx, projectrecords.StateKey)
 	if err != nil {
-		res := apiErr("project records state", err)
+		res := c.stateErr("project records state", err)
 		if res.Status == provider.Fail {
 			res.Status = provider.Warn
 		}

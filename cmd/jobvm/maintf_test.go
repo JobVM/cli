@@ -87,9 +87,9 @@ func TestInstallOtherRegionOrName(t *testing.T) {
 		want     string
 	}{
 		{"region", "module \"jobvm\" {\n  project_id = \"acme-ci-123\"\n  region = \"europe-west1\"\n  allowed_owners = [\"acme\"]\n}\n",
-			nil, `main.tf has region = "europe-west1", and the command has --region us-central1`},
+			[]string{"--region", "us-central1"}, `main.tf has region = "europe-west1", and the command has --region us-central1`},
 		{"name", "module \"jobvm\" {\n  project_id = \"acme-ci-123\"\n  region = \"us-central1\"\n  allowed_owners = [\"acme\"]\n  name = \"ci2\"\n}\n",
-			nil, `main.tf has name = "ci2", and the command has --name jobvm`},
+			[]string{"--name", "jobvm"}, `main.tf has name = "ci2", and the command has --name jobvm`},
 		{"default name", "module \"jobvm\" {\n  project_id = \"acme-ci-123\"\n  region = \"us-central1\"\n  allowed_owners = [\"acme\"]\n}\n",
 			[]string{"--name", "ci3"}, `main.tf has name = "jobvm", and the command has --name ci3`},
 	} {

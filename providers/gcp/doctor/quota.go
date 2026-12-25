@@ -21,6 +21,7 @@ import (
 
 	"github.com/jobvm/cli/internal/catalog"
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/quotaname"
 	"github.com/jobvm/cli/provider"
 	"github.com/jobvm/cli/providers/gcp/machine"
 )
@@ -68,6 +69,9 @@ func (k QuotaKey) String() string {
 	}
 	return s
 }
+
+// Plain is the readable name of the quota: "N2D vCPUs, us-central1".
+func (k QuotaKey) Plain() string { return quotaname.Text(k.String()) }
 
 // quotaUse is the amount of one quota that one VM uses.
 type quotaUse struct {

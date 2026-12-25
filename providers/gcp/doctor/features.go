@@ -209,6 +209,10 @@ func (c *Checker) features(ctx context.Context) provider.Result {
 		noun = "switches"
 	}
 	r := warn(strings.Join(fixes, "; "), "%d risk %s on: %s", len(risks), noun, strings.Join(risks, ", "))
+	r.Steps = fixes
+	for _, x := range risks {
+		r.Items = append(r.Items, provider.Item{Name: x, Severity: provider.Medium})
+	}
 	r.Details = details
 	return r
 }

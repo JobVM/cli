@@ -87,7 +87,7 @@ func (c *Checker) apis(ctx context.Context) provider.Result {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := c.API.Get(ctx, u, &out); err != nil {
-			return apiErr("list services", err)
+			return c.apiErr("list services", err)
 		}
 		for _, s := range out.Services {
 			on[s.Config.Name] = true
@@ -121,7 +121,7 @@ func (c *Checker) run(ctx context.Context) provider.Result {
 			return fail(fmt.Sprintf("check --region (now %s; the doctor default is us-central1; with --tf DIR the doctor reads it from DIR/main.tf) and --name (now %s). When both are correct, apply the install: run terraform apply in the folder from jobvm init or jobvm install", f.Region, f.Name),
 				"service %s not found in %s", f.ServiceName(), f.Region)
 		}
-		return apiErr("get service", f.ServiceErr)
+		return c.apiErr("get service", f.ServiceErr)
 	}
 	s := f.Service
 	r := pass("%s ready, %s", f.ServiceName(), lastPart(s.LatestReadyRevision))
@@ -320,7 +320,7 @@ func (c *Checker) saController(ctx context.Context) provider.Result {
 	sa := c.F.ControllerSA()
 	ok, disabled, err := c.saExists(ctx, sa)
 	if err != nil {
-		return apiErr("get "+sa, err)
+		return c.apiErr("get service account "+sa, err)
 	}
 	if !ok {
 		return fail("terraform apply", "%s not found", sa)
@@ -330,7 +330,7 @@ func (c *Checker) saController(ctx context.Context) provider.Result {
 	}
 	p, err := c.projectPolicy(ctx)
 	if err != nil {
-		return apiErr("project IAM policy", err)
+		return c.apiErr("project IAM policy", err)
 	}
 	have := p.roles("serviceAccount:" + sa)
 	narrowProject, narrowNamed := p.narrowCompute("serviceAccount:" + sa)
@@ -365,11 +365,19 @@ func (c *Checker) saController(ctx context.Context) provider.Result {
 				continue
 			}
 			r.Details = append(r.Details, r.ReadErrors.Line("IAM policy of "+target+": "+err.Error()))
-			r.Status = core.Worse(r.Status, provider.Warn)
+			if x := c.apiErr("IAM policy of "+target, err); r.Status != provider.Fail {
+				// A refused read proves nothing: SKIP.
+				r.Status, r.Reason, r.Fix = provider.Warn, "the IAM policy of "+target+" was not read", fixRead
+				if x.Status == provider.Skip {
+					r.Status, r.Reason, r.Fix = x.Status, x.Reason, x.Fix
+				}
+			}
 			continue
 		}
 		if !hasRole(sp.roles("serviceAccount:"+sa), "roles/iam.serviceAccountUser") {
-			r.Status = core.Worse(r.Status, provider.Fail)
+			if r.Status != provider.Fail {
+				r.Status, r.Reason = provider.Fail, "the controller has no roles/iam.serviceAccountUser on "+target
+			}
 			r.Details = append(r.Details, "no serviceAccountUser on "+target)
 			r.Fix = "grant roles/iam.serviceAccountUser on " + target + " to the controller"
 		}
@@ -385,7 +393,7 @@ func (c *Checker) saRunner(ctx context.Context) provider.Result {
 	sa := c.F.RunnerSA()
 	ok, disabled, err := c.saExists(ctx, sa)
 	if err != nil {
-		return apiErr("get "+sa, err)
+		return c.apiErr("get service account "+sa, err)
 	}
 	if !ok {
 		return fail("terraform apply", "%s not found", sa)
@@ -395,7 +403,7 @@ func (c *Checker) saRunner(ctx context.Context) provider.Result {
 	}
 	p, err := c.projectPolicy(ctx)
 	if err != nil {
-		return apiErr("project IAM policy", err)
+		return c.apiErr("project IAM policy", err)
 	}
 	have := p.roles("serviceAccount:" + sa)
 	r := pass("%s has log and metric roles only", strings.Split(sa, "@")[0])
@@ -529,7 +537,7 @@ func (c *Checker) launchQueue(ctx context.Context, q string) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "queue %s not found", lastPart(q))
 		}
-		return apiErr("get queue", err)
+		return c.apiErr("get queue", err)
 	}
 	r := pass("queue %s %s, controller can enqueue", lastPart(q), queue.State)
 	if queue.State != "RUNNING" {
@@ -568,12 +576,19 @@ func (c *Checker) launchQueue(ctx context.Context, q string) provider.Result {
 	}
 	r.Details = append(r.Details, fmt.Sprintf("%d tasks in queue, %d retried 3+ times or older than 30m", len(tasks), stuck))
 	if stuck > 0 {
-		r.Status = core.Worse(r.Status, provider.Warn)
-		if r.Fix == "" {
-			r.Fix = "see the task errors in the controller logs"
+		if r.Status != provider.Fail {
+			r.Status = provider.Warn
+			r.Reason = fmt.Sprintf("%d tasks of the queue %s failed 3 times or more, or wait for more than 30 minutes", stuck, lastPart(q))
+			r.Fix = c.taskFix()
 		}
 	}
 	return r
+}
+
+// taskFix tells how to find the reason of tasks that fail.
+func (c *Checker) taskFix() string {
+	return "read the errors of the controller (the check gcp.errors), or run gcloud run services logs read " + c.F.ServiceName() +
+		" --project " + c.F.Project + " --region " + c.F.Region + " --limit 100. A queue tries a failed task again by itself"
 }
 
 // --- Secrets ------------------------------------------------------------
@@ -597,7 +612,8 @@ func (c *Checker) secrets(ctx context.Context) provider.Result {
 	if p, err := c.projectPolicy(ctx); err == nil {
 		projRoles = p.roles(sa)
 	}
-	bad := 0
+	bad, unread := 0, 0
+	var readFail provider.Result
 	for _, k := range keys {
 		ref := refs[k]
 		path := c.F.secretPath(ref)
@@ -613,15 +629,24 @@ func (c *Checker) secrets(ctx context.Context) provider.Result {
 			bad++
 			r.Status = provider.Fail
 			r.Details = append(r.Details, fmt.Sprintf("%s: secret %s not found", k, lastPart(path)))
+			r.Items = append(r.Items, core.FactItem(provider.High, r.Details[len(r.Details)-1]))
 			continue
 		case err != nil:
-			r.Status = core.Worse(r.Status, provider.Warn)
+			// A refused read proves nothing: SKIP.
+			unread++
+			if x := c.apiErr("secret "+lastPart(path), err); readFail.Status != provider.Warn {
+				readFail = x
+				if x.Status == provider.Fail {
+					readFail.Status, readFail.Fix = provider.Warn, fixRead
+				}
+			}
 			r.Details = append(r.Details, r.ReadErrors.Line(fmt.Sprintf("%s: %v", k, err)))
 			continue
 		case len(out.Versions) == 0:
 			bad++
 			r.Status = provider.Fail
 			r.Details = append(r.Details, fmt.Sprintf("%s: %s has no enabled version", k, lastPart(path)))
+			r.Items = append(r.Items, core.FactItem(provider.High, r.Details[len(r.Details)-1]))
 			continue
 		}
 		newest := out.Versions[0].CreateTime
@@ -638,9 +663,13 @@ func (c *Checker) secrets(ctx context.Context) provider.Result {
 				bad++
 				r.Status = provider.Fail
 				line += "; controller cannot read it"
+				r.Items = append(r.Items, provider.Item{Name: k, Problem: "The controller cannot read " + lastPart(path) + ".", Severity: provider.High})
 			}
 		}
 		r.Details = append(r.Details, line)
+	}
+	if unread > 0 && bad == 0 {
+		r.Status, r.Reason, r.Fix = readFail.Status, fmt.Sprintf("%d of %d secrets not read; %s", unread, len(keys), readFail.Reason), readFail.Fix
 	}
 	if bad > 0 {
 		r.Reason = fmt.Sprintf("%d of %d secrets have a problem", bad, len(keys))
@@ -723,7 +752,7 @@ func (c *Checker) subnet(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("check JOBVM_SUBNETWORK / existing_subnetwork", "subnet %s not found", c.subnetPath())
 		}
-		return apiErr("get subnet", err)
+		return c.apiErr("get subnet", err)
 	}
 	r := pass("%s %s in %s, Private Google Access on", s.Name, s.IPCidrRange, lastPart(s.Network))
 	if !s.PrivateIPGoogleAccess {
@@ -848,7 +877,7 @@ func (c *Checker) egress(ctx context.Context) provider.Result {
 		proj = netProject(c.subnetPath())
 	}
 	if err := c.API.Get(ctx, fmt.Sprintf("%sprojects/%s/regions/%s/routers", computeAPI, proj, c.F.Region), &routers); err != nil {
-		return apiErr("list routers", err)
+		return c.apiErr("list routers", err)
 	}
 	for _, rt := range routers.Items {
 		if !sameLink(rt.Network, s.Network) {
@@ -889,6 +918,7 @@ func (c *Checker) egress(ctx context.Context) provider.Result {
 			}
 			if len(reasons) > 0 {
 				r := warn(strings.Join(fixes, "; "), "%s", strings.Join(reasons, "; "))
+				r.Items, r.Steps = core.FactItems(provider.Medium, reasons...), fixes
 				r.Details = details
 				return r
 			}
@@ -898,7 +928,7 @@ func (c *Checker) egress(ctx context.Context) provider.Result {
 		}
 	}
 	if c.egressMode() == "existing" {
-		return warn("check that the network has egress (your NAT or appliance); jobvm doctor cannot see it",
+		return warn("check that the network has egress (your NAT or appliance); the check gcp.egress cannot see it",
 			"egress existing: no Cloud NAT covers %s; not verified", s.Name)
 	}
 	return fail("add Cloud NAT, or use egress=external_ip or egress=managed_proxy", "no Cloud NAT covers %s; no external IP, no proxy: VMs cannot reach GitHub", s.Name)
@@ -1044,7 +1074,7 @@ func (c *Checker) firewall(ctx context.Context) provider.Result {
 	}
 	fws, err := c.firewalls(ctx, s)
 	if err != nil {
-		return apiErr("list firewalls", err)
+		return c.apiErr("list firewalls", err)
 	}
 	tags, sa := c.runnerTags(), c.F.RunnerSA()
 	r := pass("no ingress from 0.0.0.0/0 to runner VMs (%d rules)", len(fws))
@@ -1071,10 +1101,10 @@ func (c *Checker) firewall(ctx context.Context) provider.Result {
 	switch r.Status {
 	case provider.Fail:
 		r.Reason = "runner VMs are open to the internet"
-		r.Fix = "delete the rule or limit its target tags and sources"
+		r.Fix = "delete each rule that the details name (gcloud compute firewall-rules delete RULE --project " + c.F.Project + "), or limit its target tags and sources"
 	case provider.Warn:
 		r.Reason = "an egress deny rule applies to runner VMs"
-		r.Fix = "allow tcp:443 egress for the runner tags"
+		r.Fix = "allow tcp:443 egress for the runner tags with a priority above the deny rule (gcloud compute firewall-rules create)"
 	}
 	return r
 }
@@ -1107,7 +1137,7 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 	}
 	insts, err := listInstances(ctx, c.API, netProject(s.Network), "")
 	if err != nil {
-		return apiErr("list instances", err)
+		return c.apiErr("list instances", err)
 	}
 	var px *instance
 	for i := range insts {
@@ -1127,7 +1157,7 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 	// A firewall rule must let the runner subnet reach the proxy port.
 	fws, err := c.firewalls(ctx, s)
 	if err != nil {
-		return apiErr("list firewalls", err)
+		return c.apiErr("list firewalls", err)
 	}
 	cidr, _ := netip.ParsePrefix(s.IPCidrRange)
 	open := portOpenTo(fws, px.Tags.Items, cidr, port)

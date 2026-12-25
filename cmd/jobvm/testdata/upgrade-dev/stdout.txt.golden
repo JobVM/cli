@@ -1,4 +1,5 @@
 jobvm upgrade: jobvm on p1/us-central1, 0.1.0 -> 0.2.0
+You cannot change this install from 0.1.0 to 0.2.0 yet: 4 problems, 1 warning (see Checks).
 
 Installed parts:
   controller        0.1.0
@@ -39,6 +40,8 @@ Steps (in this order):
    Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths), and the changes that the upgrade notes name.
    With alerts on, expect also a replacement of time_sleep.alert_metrics[0]. It is only a timer (60 s): no alert and no data goes. Then:
    terraform -chdir=DIR apply tfplan
+   When the apply stops with "API has not been used in project", a new API is not ready yet. Wait 5 minutes, then run the plan and the apply again: Terraform continues where it stopped.
+   Or let jobvm run these commands, check the plan and ask you: jobvm apply --dir DIR
 4. Verify:
    jobvm doctor --project p1 --region us-central1 --stage deployed --only gcp.versions,gcp.cache,gcp.run
    jobvm doctor --project p1 --region us-central1

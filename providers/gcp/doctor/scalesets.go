@@ -58,7 +58,7 @@ func (c *Checker) scaleSets(ctx context.Context) provider.Result {
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
 	es, err := ReadLogs(ctx, c.API, c.F.Project, scaleSetFilter(c.origin(ctx), install, since), scaleSetMaxLines)
 	if err != nil {
-		return apiErr("read events from Cloud Logging", err)
+		return c.apiErr("read events from Cloud Logging", err)
 	}
 	reconnects := map[string]int{}
 	var mismatch []string

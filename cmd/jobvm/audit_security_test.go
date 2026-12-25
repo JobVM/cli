@@ -293,3 +293,21 @@ func TestAuditDoctorJSONScrubKeepsEscapes(t *testing.T) {
 		t.Error("scrubDoc changed the input document")
 	}
 }
+
+// The short form of a check goes through the scrub too, each text field.
+func TestAuditDoctorJSONScrubShortForm(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("B", 36)
+	x := "x " + tok
+	in := provider.Item{Name: x, Where: x, ID: x, Problem: x, Now: x, Want: x, Command: x, Note: x}
+	d := core.Doc{Checks: []core.Report{{ID: "x.y", Result: provider.Result{Status: provider.Fail, Headline: x, Impact: x, Steps: []string{x}, Items: []provider.Item{in}}}}}
+	var b strings.Builder
+	if err := writeDoctorJSON(&b, d); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), tok) || strings.Count(b.String(), "x [") != 11 {
+		t.Errorf("a field has the token, or a field is not there:\n%s", b.String())
+	}
+	if d.Checks[0].Items[0].Name != x || d.Checks[0].Steps[0] != x {
+		t.Error("scrubDoc changed the input document")
+	}
+}

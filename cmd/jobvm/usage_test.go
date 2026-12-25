@@ -22,9 +22,9 @@ func fakeUsageTarget(t *testing.T, st provider.StateStore, limit int64) {
 	usageTarget = func(context.Context, common, string) (provider.StateStore, string, int64, error) {
 		return st, "production", limit, nil
 	}
-	oldEnforce := licenseEnforceTarget
-	licenseEnforceTarget = func(context.Context, common, string) (string, bool) { return "", false }
-	t.Cleanup(func() { usageTarget, licenseEnforceTarget = old, oldEnforce })
+	oldEnforce := licenseEnvTarget
+	licenseEnvTarget = func(context.Context, common, string) (map[string]string, bool) { return nil, false }
+	t.Cleanup(func() { usageTarget, licenseEnvTarget = old, oldEnforce })
 }
 
 func TestUsageCommand(t *testing.T) {

@@ -80,6 +80,7 @@ func (c *Checker) serverlessScaling(ctx context.Context) provider.Result {
 	bad := func(st provider.Status, detail string) {
 		r.Status = core.Worse(r.Status, st)
 		r.Details = append(r.Details, detail)
+		r.Items = append(r.Items, core.FactItem(core.SeverityOf(st), detail))
 	}
 	low, missing := 0, 0
 	// warm has one gcloud command for each service with a minimum above 0.
@@ -95,7 +96,7 @@ func (c *Checker) serverlessScaling(ctx context.Context) provider.Result {
 				bad(provider.Fail, "service "+name+" not found: the serverless jobs of this shape get no runner")
 				continue
 			}
-			return apiErr("get service "+name, err)
+			return c.apiErr("get service "+name, err)
 		}
 		svc, tpl := s.Scaling.MaxInstanceCount, s.Template.Scaling.MaxInstanceCount
 		line := fmt.Sprintf("%s: service-level maximum %s, template maximum %s, %d vCPU", name, maxText(svc), maxText(tpl), sh.CPU)

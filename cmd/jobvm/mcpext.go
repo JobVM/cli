@@ -6,64 +6,77 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
+	yaml "go.yaml.in/yaml/v3"
+
+	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/optimizewire"
 	scrubpkg "github.com/jobvm/cli/internal/scrub"
 )
 
-// The MCP extension IDs and the protocol revision of the extensions
-// (the design notes).
+// The IDs of the MCP extensions (https://modelcontextprotocol.io/extensions).
+// Skills, tasks and events need the revision 2026-07-28. Apps also works
+// with initialize.
 const (
-	extSkills     = "io.modelcontextprotocol/skills"
-	extTasks      = "io.modelcontextprotocol/tasks"
-	extRevision   = "2026-07-28"
+	extApps   = "io.modelcontextprotocol/ui"
+	extSkills = "io.modelcontextprotocol/skills"
+	extTasks  = "io.modelcontextprotocol/tasks"
+	extEvents = "io.modelcontextprotocol/events"
+
 	skillURIScope = "skill://"
 )
 
 //go:embed skills
 var skillsFS embed.FS
 
-// skillFile is one file of a skill.
+// skillFile is one file of a skill, in the form of the manifest.
 type skillFile struct {
-	Path   string `json:"path"`
 	URI    string `json:"uri"`
 	Digest string `json:"digest"`
 	Size   int    `json:"size"`
-	Mime   string `json:"mimeType"`
+	path   string
 	body   []byte
 }
 
-// skill is one embedded skill with its manifest.
+// skill is one embedded skill: an entry of skills/list.
 type skill struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	URI         string      `json:"uri"`
-	Digest      string      `json:"digest"`
-	Size        int         `json:"size"`
-	Files       []skillFile `json:"files"`
+	URI         string         `json:"uri"` // of SKILL.md
+	Frontmatter map[string]any `json:"frontmatter"`
+	Resources   []skillFile    `json:"resources"`
+	name        string
 }
 
-var skillDescRe = regexp.MustCompile(`(?m)^description:\s*(.+)$`)
+func (s skill) description() string { d, _ := s.Frontmatter["description"].(string); return d }
+
+// frontmatter reads the YAML block at the start of a SKILL.md.
+func frontmatter(b []byte) (map[string]any, error) {
+	rest, ok := bytes.CutPrefix(b, []byte("---\n"))
+	head, _, ok2 := bytes.Cut(rest, []byte("\n---\n"))
+	if !ok || !ok2 {
+		return nil, errors.New("SKILL.md needs a YAML block at its start")
+	}
+	var m map[string]any
+	if err := yaml.Unmarshal(head, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
 
 // loadSkills reads the skills of fsys (folder "skills") and builds the
-// manifest from the bytes. The digest of a skill is the digest of its
-// SKILL.md. The text has no build version, so a digest changes only
-// when the text changes.
+// manifests from the bytes. The text has no build version, so a digest
+// changes only when the text changes: a host asks for a new approval then.
 func loadSkills(fsys fs.FS) ([]skill, error) {
 	dirs, err := fs.ReadDir(fsys, "skills")
 	if err != nil {
@@ -74,7 +87,7 @@ func loadSkills(fsys fs.FS) ([]skill, error) {
 		if !d.IsDir() {
 			continue
 		}
-		sk := skill{Name: d.Name(), URI: skillURIScope + d.Name() + "/SKILL.md"}
+		sk := skill{name: d.Name(), URI: skillURIScope + d.Name() + "/SKILL.md"}
 		err := fs.WalkDir(fsys, path.Join("skills", d.Name()), func(p string, e fs.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return err
@@ -85,26 +98,22 @@ func loadSkills(fsys fs.FS) ([]skill, error) {
 			}
 			rel := strings.TrimPrefix(p, "skills/"+d.Name()+"/")
 			sum := sha256.Sum256(b)
-			f := skillFile{Path: rel, URI: skillURIScope + d.Name() + "/" + rel, Digest: "sha256:" + hex.EncodeToString(sum[:]),
-				Size: len(b), Mime: "text/markdown", body: b}
-			sk.Files = append(sk.Files, f)
+			sk.Resources = append(sk.Resources, skillFile{URI: skillURIScope + d.Name() + "/" + rel, Digest: "sha256:" + hex.EncodeToString(sum[:]),
+				Size: len(b), path: rel, body: b})
 			if rel == "SKILL.md" {
-				sk.Digest, sk.Size = f.Digest, f.Size
-				if m := skillDescRe.FindSubmatch(b); m != nil {
-					sk.Description = strings.TrimSpace(string(m[1]))
-				}
+				sk.Frontmatter, err = frontmatter(b)
 			}
-			return nil
+			return err
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("skill %s: %w", d.Name(), err)
 		}
-		if sk.Digest == "" || sk.Description == "" {
-			return nil, fmt.Errorf("skill %s: SKILL.md needs a description", d.Name())
+		if sk.description() == "" || sk.Frontmatter["name"] != d.Name() {
+			return nil, fmt.Errorf("skill %s: SKILL.md needs a description and the name of its folder", d.Name())
 		}
 		out = append(out, sk)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, nil
 }
 
@@ -112,43 +121,68 @@ func loadSkills(fsys fs.FS) ([]skill, error) {
 // JSON. It never runs the first-job test (--run-test).
 type doctorRun func(ctx context.Context, stage, only string) (json.RawMessage, error)
 
-// mcpExt is the opt-in part of jobvm mcp (--extensions): the Skills
-// and Tasks extensions of MCP, and the tools that stand in for the
-// skills in a client without the extension.
+// mcpExt has the extensions of MCP (skills, apps, tasks, events), the
+// doctor, and the tools that stand in for the skills.
 type mcpExt struct {
 	Skills []skill
 	Doctor doctorRun
+	Events *eventServer // nil: no events
+	// All is set by --extensions: each client also gets the tools
+	// list_skills, get_skill and doctor. Without it, a client gets only the
+	// extensions that it can negotiate.
+	All bool
+	// Exclude are the repositories of --exclude.
+	Exclude []string
 }
 
 var doctorStages = []string{"preflight", "deployed", "github", "first-job", "all"}
 
 var onlyRe = regexp.MustCompile(`^[a-z0-9.,-]{1,100}$`)
 
-// toolSpecs are the tools that the extension adds.
-func (e *mcpExt) toolSpecs() []map[string]any {
-	ro := map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
-	return []map[string]any{
-		{"name": "list_skills", "description": "List the JobVM skills (install, doctor) with their digests. Same text as the skills extension.",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, "annotations": ro},
-		{"name": "get_skill", "description": "Return one file of a JobVM skill by its skill:// URI.",
-			"inputSchema": map[string]any{"type": "object", "required": []string{"uri"}, "additionalProperties": false,
-				"properties": map[string]any{"uri": map[string]any{"type": "string", "description": "for example skill://install-jobvm/SKILL.md"}}}, "annotations": ro},
-		{"name": "doctor", "description": "Run the JobVM doctor of this session for one stage and return its JSON. Read only: it never starts a workflow run. A client that supports MCP tasks gets a task and polls it.",
-			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+// tools are the tools of the extensions.
+func (e *mcpExt) tools() []mcpTool {
+	return []mcpTool{
+		{Name: "doctor", Title: "Check the JobVM install", ReadOnly: true,
+			Description: "Run the JobVM doctor for one stage. Each problem has its effect, the items (worst first) and the steps to do. Read only: it starts no workflow run. It can take a minute.",
+			Input: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 				"stage": map[string]any{"type": "string", "enum": doctorStages, "default": "deployed"},
-				"only":  map[string]any{"type": "string", "description": "check ID prefixes, comma list"}}}, "annotations": ro},
+				"only":  map[string]any{"type": "string", "description": "check ID prefixes, comma list"}}}},
+		{Name: "list_skills", Title: "List the JobVM skills", ReadOnly: true,
+			Description: "List the JobVM skills (install, failed jobs, cost) with their digests. The same text as the skills extension.",
+			Input:       map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
+		{Name: "get_skill", Title: "Read a JobVM skill", ReadOnly: true,
+			Description: "Return one file of a JobVM skill by its skill:// URI.",
+			Input: map[string]any{"type": "object", "required": []string{"uri"}, "additionalProperties": false,
+				"properties": map[string]any{"uri": map[string]any{"type": "string", "description": "for example skill://install-jobvm/SKILL.md"}}}},
 	}
 }
 
 func (e *mcpExt) has(tool string) bool {
-	return slices.Contains([]string{"list_skills", "get_skill", "doctor"}, tool)
+	return slices.ContainsFunc(e.tools(), func(t mcpTool) bool { return t.Name == tool })
+}
+
+// input is the schema of the arguments of a tool.
+func (e *mcpExt) input(tool string) map[string]any {
+	for _, t := range e.tools() {
+		if t.Name == tool {
+			return t.Input
+		}
+	}
+	return nil
+}
+
+// offers tells if a client gets a tool of the extensions. The list for a
+// modern client has the doctor. A legacy client gets the tools that it had
+// before, and the tools of the extensions only with --extensions.
+func (e *mcpExt) offers(r mcpRequest, tool string) bool {
+	return e.All || r.Modern && tool == "doctor"
 }
 
 func (e *mcpExt) find(uri string) (*skillFile, bool) {
 	for i := range e.Skills {
-		for j := range e.Skills[i].Files {
-			if e.Skills[i].Files[j].URI == uri {
-				return &e.Skills[i].Files[j], true
+		for j := range e.Skills[i].Resources {
+			if e.Skills[i].Resources[j].URI == uri {
+				return &e.Skills[i].Resources[j], true
 			}
 		}
 	}
@@ -194,6 +228,10 @@ func (e *mcpExt) call(ctx context.Context, tool string, args json.RawMessage) (j
 		if err != nil {
 			return nil, err
 		}
+		raw, _, err = consoleapi.Exclude(raw, e.Exclude)
+		if err != nil {
+			return nil, toolErr("doctor_failed", "the doctor gave no JSON")
+		}
 		// Scrub the strings, not the encoded text: a rule can cut an
 		// escape and break the JSON.
 		clean, err := scrubpkg.JSON(raw)
@@ -204,7 +242,7 @@ func (e *mcpExt) call(ctx context.Context, tool string, args json.RawMessage) (j
 	default:
 		return nil, toolErr("unknown_tool", "no tool %q", toolName(tool))
 	}
-	return json.Marshal(map[string]any{"tool": tool, "api_version": "v1", "provenance": "jobvm-cli", "data": data})
+	return json.Marshal(map[string]any{"tool": tool, "api_version": "v1", "provenance": "jobvm-cli", "suspicious_content": tool == "doctor" && consoleapi.SuspiciousData(data), "data": data})
 }
 
 func strictJSON(args json.RawMessage, v any) error {
@@ -245,97 +283,4 @@ func doctorViaCLI(c common, exclude []string) doctorRun {
 		}
 		return buf.Bytes(), nil
 	}
-}
-
-// ---- Tasks ----
-
-// mcpTask is the state of one long tool call. The store is in memory:
-// the doctor is read only, so a lost task costs a new call. The durable
-// store of the write scope is in the design (sec. 6.3).
-type mcpTask struct {
-	ID      string
-	Status  string // working, completed, failed, cancelled
-	Created time.Time
-	Result  map[string]any
-	Err     string
-	cancel  context.CancelFunc
-}
-
-type taskStore struct {
-	mu sync.Mutex
-	m  map[string]*mcpTask
-}
-
-const (
-	taskTTLms  = 3600000
-	taskPollMs = 2000
-)
-
-// start runs run in the background and returns the new task.
-func (ts *taskStore) start(ctx context.Context, run func(context.Context) (map[string]any, error)) *mcpTask {
-	var b [12]byte
-	_, _ = io.ReadFull(rand.Reader, b[:])
-	cctx, cancel := context.WithCancel(ctx)
-	t := &mcpTask{ID: "t-" + hex.EncodeToString(b[:]), Status: "working", Created: time.Now(), cancel: cancel}
-	ts.mu.Lock()
-	if ts.m == nil {
-		ts.m = map[string]*mcpTask{}
-	}
-	for id, o := range ts.m { // drop the expired tasks
-		if time.Since(o.Created) > taskTTLms*time.Millisecond {
-			delete(ts.m, id)
-		}
-	}
-	ts.m[t.ID] = t
-	ts.mu.Unlock()
-	go func() {
-		res, err := run(cctx)
-		ts.mu.Lock()
-		defer ts.mu.Unlock()
-		switch {
-		case t.Status == "cancelled":
-		case err != nil:
-			t.Status, t.Err = "failed", err.Error()
-		default:
-			t.Status, t.Result = "completed", res
-		}
-	}()
-	return t
-}
-
-// view is the task as the client sees it.
-func (ts *taskStore) view(id string) (map[string]any, bool) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	t, ok := ts.m[id]
-	if !ok {
-		return nil, false
-	}
-	return t.viewLocked(), true
-}
-
-func (t *mcpTask) viewLocked() map[string]any {
-	v := map[string]any{"resultType": "task", "taskId": t.ID, "status": t.Status, "ttlMs": taskTTLms, "pollIntervalMs": taskPollMs,
-		"createdAt": t.Created.UTC().Format(time.RFC3339)}
-	switch t.Status {
-	case "completed":
-		v["result"] = t.Result
-	case "failed":
-		v["error"] = map[string]any{"code": -32603, "message": t.Err}
-	}
-	return v
-}
-
-func (ts *taskStore) cancel(id string) (map[string]any, bool) {
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	t, ok := ts.m[id]
-	if !ok {
-		return nil, false
-	}
-	if t.Status == "working" {
-		t.Status = "cancelled"
-		t.cancel()
-	}
-	return t.viewLocked(), true
 }

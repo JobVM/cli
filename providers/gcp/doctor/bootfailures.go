@@ -49,7 +49,7 @@ func (c *Checker) bootFailures(ctx context.Context) provider.Result {
 	install := c.F.Get("JOBVM_INSTALL", c.F.Name)
 	rs, err := ReadEvents(ctx, c.API, c.origin(ctx), c.F.Project, install, since, string(events.VMBootFailure), bootFailMax)
 	if err != nil {
-		return apiErr("read events from Cloud Logging", err)
+		return c.apiErr("read events from Cloud Logging", err)
 	}
 	bySig := map[string]int{}
 	loader := map[string]int{} // loader reason -> count

@@ -47,7 +47,7 @@ func (c *Checker) sticky(ctx context.Context) provider.Result {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := c.API.Get(ctx, u, &out); err != nil {
-			return apiErr("list images", err)
+			return c.apiErr("list images", err)
 		}
 		for _, im := range out.Items {
 			if provider.SameInstall(im.Labels, install) {
@@ -66,7 +66,7 @@ func (c *Checker) sticky(ctx context.Context) provider.Result {
 		} `json:"quotas"`
 	}
 	if err := c.API.Get(ctx, computeAPI+"projects/"+c.F.Project, &proj); err != nil {
-		return apiErr("read the project quotas", err)
+		return c.apiErr("read the project quotas", err)
 	}
 	now := c.now()
 	keys := map[string]int{}

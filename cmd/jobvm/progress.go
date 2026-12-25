@@ -32,10 +32,10 @@ func startProgress(args []string, stdout, stderr *os.File) *progress.Line {
 	return progress.Start(stderr, func() int { n, _ := progress.Width(stderr); return n })
 }
 
-// wantsProgress tells if a command can have a progress line. "install"
-// shows its own steps and the output of terraform. "mcp" is a server.
+// wantsProgress tells if a command can have a progress line. "mcp" is a
+// server.
 func wantsProgress(args []string) bool {
-	if len(args) == 0 || args[0] == "install" || args[0] == "mcp" {
+	if len(args) == 0 || args[0] == "mcp" {
 		return false
 	}
 	for _, a := range args[1:] {

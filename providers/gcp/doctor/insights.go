@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -100,8 +101,10 @@ func (c *Checker) insightsCoverage(ctx context.Context) provider.Result {
 	src := &CostSource{API: c.API}
 	rows, err := src.query(ctx, c.F.Project, CoverageSQL(ds, tables), now.AddDate(0, 0, -CoverageDays))
 	if err != nil {
-		r := apiErr("insights coverage view", err)
-		r.Status = provider.Warn
+		r := c.apiErr("insights coverage view", err)
+		if r.Status == provider.Fail {
+			r.Status = provider.Warn
+		}
 		if strings.Contains(err.Error(), "coverage_daily") {
 			r.Fix = "terraform apply: the view coverage_daily is new"
 		}
@@ -177,7 +180,9 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 	}
 	if last == nil {
 		if len(problems) > 0 {
-			return warn(fix, "%s", strings.Join(problems, "; "))
+			r := warn(fix, "%s", strings.Join(problems, "; "))
+			r.Items = core.FactItems(provider.Low, problems...)
+			return r
 		}
 		return skip("no jobs in the last %d days", CoverageDays)
 	}
@@ -225,6 +230,7 @@ func CoverageResult(days []CoverageDay, tables bool, tableLast string, now time.
 	var res provider.Result
 	if len(problems) > 0 {
 		res = warn(fix, "%s", strings.Join(problems, "; "))
+		res.Items = core.FactItems(provider.Low, problems...)
 	} else {
 		res = pass("%s: %s, usage %.0f%%, cost %.0f%% of the VM jobs", last.Day, last.jobsText(),
 			share(last.Usage, last.VM), share(last.Cost, last.VM))

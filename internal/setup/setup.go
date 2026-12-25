@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/firstjob"
 	"github.com/jobvm/cli/internal/pagestyle"
 	"html/template"
 	"io"
@@ -142,6 +143,9 @@ type Handler struct {
 	// anonymous GET /users/NAME on the GitHub API.
 	OwnerType func(ctx context.Context, owner string) (string, error)
 	Now       func() time.Time // tests
+	// Env is the env of the install (JOBVM_ENV), for the label of the first
+	// workflow.
+	Env string
 }
 
 // DefaultLoadTimeout limits the read of the App list for the setup page.
@@ -155,6 +159,31 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /setup", h.start)
 	mux.HandleFunc("POST /setup/session", h.session)
 	mux.HandleFunc("GET /setup/callback", h.callback)
+	mux.HandleFunc("GET /setup/workflow", h.workflow)
+}
+
+// repoRE is the name of a GitHub repository, envRE an env of an install.
+var (
+	repoRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	envRE  = regexp.MustCompile(`^[a-z0-9-]{0,63}$`)
+)
+
+// workflow serves GET /setup/workflow, the form after the App install: it
+// goes to the page of GitHub that makes the first workflow file. It needs no
+// session: it reads nothing of the install, and the target is always the
+// GitHub host of the install.
+func (h *Handler) workflow(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	owner, repo, env := q.Get("owner"), strings.TrimSpace(q.Get("repo")), q.Get("env")
+	if o, name, ok := strings.Cut(repo, "/"); ok && strings.EqualFold(o, owner) {
+		repo = name // the user typed OWNER/REPO
+	}
+	if !ownerRE.MatchString(owner) || !repoRE.MatchString(repo) || strings.Trim(repo, ".") == "" || !envRE.MatchString(env) {
+		h.render(w, http.StatusBadRequest, pageData{Message: "The repository name is not valid. Go back, and type the name with no owner, for example my-app."})
+		return
+	}
+	h.headers(w)
+	http.Redirect(w, r, firstjob.URL(h.web(), owner, repo, env), http.StatusSeeOther)
 }
 
 func (h *Handler) now() time.Time {
@@ -498,7 +527,12 @@ Two JobVM installs on the same repository both start a VM for the same job. One 
 <li>Select {{if .Extra}}the same repositories as the first App{{else}}the repositories for this JobVM install{{end}}.</li>
 <li>Click "Install".</li>
 </ol>
-{{if .Extra}}<p>JobVM uses the new App at once. A restart is not necessary.</p>{{else}}<p>Then add <code>runs-on: jobvm/cpu=2</code> to a job.</p>{{end}}{{end}}
+{{if .Extra}}<p>JobVM uses the new App at once. A restart is not necessary.</p>{{else}}<h2>Run the first job</h2>
+<form method="get" action="/setup/workflow"><input type="hidden" name="owner" value="{{.Owner}}"><input type="hidden" name="env" value="{{.Env}}">
+<p><label>Repository of <code>{{.Owner}}</code> <input name="repo" required maxlength="140" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9._\-\/]+"></label>
+<button type="submit">Create the test workflow</button></p></form>
+<p>GitHub opens a new file with a small test job. Read it, and click "Commit changes". The job then starts on a new VM.
+For your own jobs, use <code>runs-on: {{.Label}}</code>.</p>{{end}}{{end}}
 </main></body></html>`))
 
 // unlock is the page that moves the token from the URL fragment into a
@@ -540,6 +574,7 @@ type pageData struct {
 	FilesLink          string
 	NoFiles            bool
 	DeleteLink         string
+	Env, Label         string // the first workflow, after the App install
 }
 
 func (h *Handler) headers(w http.ResponseWriter) {
@@ -849,7 +884,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	install := h.web() + "/apps/" + url.PathEscape(cfg.Slug) + "/installations/new"
 	d := pageData{Message: fmt.Sprintf("The GitHub App %q (%s) is ready.", cfg.Slug, cfg.Name),
-		Install: install, Extra: len(apps) > 1, Apps: apps}
+		Install: install, Extra: len(apps) > 1, Apps: apps, Owner: cfg.Owner, Env: h.Env, Label: firstjob.Label(h.Env)}
 	if h.Page != PageOn {
 		d.Help, d.Reopen = "The setup page is off from now on.", true
 	}

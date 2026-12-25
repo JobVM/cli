@@ -9,6 +9,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/jobvm/cli/internal/clicmd"
 	core "github.com/jobvm/cli/internal/doctor"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -80,6 +81,7 @@ func printConsole(out io.Writer, f *gcpdoctor.Facts) (url, notRead string) {
 		fmt.Fprintln(out, "Console: off. To turn it on: enable_console = true in main.tf, then apply")
 		return "", ""
 	}
-	fmt.Fprintf(out, "Console: %s\n  sign in: %s\n", page, signIn)
+	fmt.Fprintf(out, "Console: %s\n  log in: %s. To open it: %s\n", page, signIn,
+		clicmd.Install{Project: f.Project, Region: f.Region, Name: f.Name}.Text("jobvm console"))
 	return page, ""
 }

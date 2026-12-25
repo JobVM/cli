@@ -34,7 +34,7 @@ var startHere = []startKnob{
 		"Empty means none.",
 		"Add `\"OWNER/REPO\"` for a public repository. Read [the risks](security.md#public-repositories-and-forks) first."},
 	{"max_vms", "The most runner VMs at the same time; more jobs wait in the queue.",
-		fmt.Sprintf("This is no cap. `jobvm install` and `jobvm init` write `%d` (flag `--max-vms`).", defaultMaxVMs),
+		fmt.Sprintf("This is no cap. `jobvm init` writes `%d`, and `jobvm install` writes what your quotas hold, at most that number (flag `--max-vms`).", defaultMaxVMs),
 		"Raise it when jobs wait and your [quotas](quotas.md) hold more VMs. Use a small number for a test install."},
 	{"spend_limit_daily_usd", "The estimated spend in USD at which new jobs stop for the rest of the UTC day.",
 		"This means no limit. `--production` writes `" + productionValue("spend_limit_daily_usd") + "`.",
@@ -48,7 +48,7 @@ var startHere = []startKnob{
 	{"disk_default_gb", "The disk size of a job that has no `disk=` label.",
 		fmt.Sprintf("This means %d GB.", labels.Defaults().DiskGB),
 		"Use a smaller disk when the [disk quota](quotas.md#first-run-in-a-new-project) limits the parallel jobs. Use a larger one for large Docker images."},
-	{"alerts", "The alert policies of the install, for example for failed launches.",
+	{"alerts", "The alert policies of the install, for example for failed VM starts.",
 		"This means no alerts. `--production` writes `" + productionValue("alerts") + "`.",
 		"Set `{}` for a production install. It turns on all policies with their default values. See [alerts](observability.md#slos-and-alerts)."},
 	{"alert_emails", "The e-mail addresses that get the alerts of the install.",
@@ -78,7 +78,7 @@ func renderStartHere(knobs []Knob) string {
 	b.WriteString("defaults that work. All of them are in [the reference](#all-variables).\n\n")
 	b.WriteString("For a new install, `jobvm install` has a flag for some of them\n")
 	b.WriteString("([the flags](cli.md#the-first-settings-and-a-second-install)). For the\n")
-	b.WriteString("others, and to change an install, edit `main.tf` and apply it.\n\n")
+	b.WriteString("others, and to change an install, edit `main.tf` and run\n[`jobvm apply`](cli.md#jobvm-apply). To turn on the web page of the install,\nsee [the admin console](../README.md#the-admin-console).\n\n")
 	item := func(s string) {
 		b.WriteString("- " + wrapComment(s, 72, "  ") + "\n")
 	}

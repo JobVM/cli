@@ -170,9 +170,9 @@ func TestDispatchDoctorStatusAndLogs(t *testing.T) {
 		{[]string{"quota", "help"}, 0, false},
 		{[]string{"cache"}, 2, false},
 		{[]string{"status", "--provider", "homelab", "--project", "proj-p"}, 0, true},
-		{[]string{"logs"}, 0, true},
-		{[]string{"logs", "42", "43"}, 0, true},
-		{[]string{"logs", "42", "--provider", "homelab", "--project", "proj-p"}, 0, true},
+		{[]string{"logs"}, 2, true},
+		{[]string{"logs", "42", "43"}, 2, true},
+		{[]string{"logs", "42", "--provider", "homelab", "--project", "proj-p"}, 2, true},
 	}
 	for _, tc := range dispatchCases {
 		var out bytes.Buffer
@@ -421,11 +421,11 @@ func TestOptimizeAPIAndMCP(t *testing.T) {
 	}
 
 	mode = "status"
-	if rec, err := ca.SetStatus(ctx, "f-010203040506", "accepted", "ok"); err != nil || rec.Status != "accepted" {
+	if rec, err := ca.SetStatus(ctx, "f-010203040506", "accepted", "ok", false); err != nil || rec.Status != "accepted" {
 		t.Fatalf("SetStatus() = %+v, %v", rec, err)
 	}
 	mode = "badjson"
-	if _, err := ca.SetStatus(ctx, "f-010203040506", "accepted", ""); err == nil {
+	if _, err := ca.SetStatus(ctx, "f-010203040506", "accepted", "", false); err == nil {
 		t.Fatal("SetStatus bad json succeeded")
 	}
 	for _, m := range []string{"404", "500", "unauth", "off", "toolerr"} {
@@ -561,17 +561,17 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 	t.Setenv("CLOUDSDK_CORE_PROJECT", "")
 	t.Setenv("GOOGLE_CLOUD_PROJECT", "")
 
-	// licenseEnforceTarget on homelab and unknown provider.
+	// licenseEnvTarget on homelab and unknown provider.
 	ef := filepath.Join(t.TempDir(), "jobvm.env")
 	_ = os.WriteFile(ef, []byte("JOBVM_LICENSE_ENFORCE=true\n"), 0o600)
-	if v, ok := licenseEnforceTarget(ctx, common{provider: "homelab"}, ef); !ok || v != "true" {
-		t.Errorf("licenseEnforceTarget(homelab) = %q, %v", v, ok)
+	if v, ok := licenseEnvTarget(ctx, common{provider: "homelab"}, ef); !ok || v["JOBVM_LICENSE_ENFORCE"] != "true" {
+		t.Errorf("licenseEnvTarget(homelab) = %q, %v", v, ok)
 	}
-	if _, ok := licenseEnforceTarget(ctx, common{provider: "homelab"}, filepath.Join(t.TempDir(), "no.env")); ok {
-		t.Error("licenseEnforceTarget(missing env) = true")
+	if _, ok := licenseEnvTarget(ctx, common{provider: "homelab"}, filepath.Join(t.TempDir(), "no.env")); ok {
+		t.Error("licenseEnvTarget(missing env) = true")
 	}
-	if _, ok := licenseEnforceTarget(ctx, common{provider: "other"}, ""); ok {
-		t.Error("licenseEnforceTarget(other) = true")
+	if _, ok := licenseEnvTarget(ctx, common{provider: "other"}, ""); ok {
+		t.Error("licenseEnvTarget(other) = true")
 	}
 
 	// writeLicense branches.
@@ -588,7 +588,7 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 			Stale:       true,
 			Degraded:    true,
 			Enforce:     enf,
-		})
+		}, true)
 		if !strings.Contains(out.String(), "clock is behind") || !strings.Contains(out.String(), "7 days or more") || !strings.Contains(out.String(), "Degraded mode") {
 			t.Errorf("writeLicense(%v) =\n%s", *enf, out.String())
 		}
@@ -651,7 +651,7 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 	}
 	st := &filestate.FileState{Dir: stDir}
 	out.Reset()
-	_, _ = telemetryShow(ctx, st, "production", &out)
+	_, _ = telemetryShow(ctx, st, "production", false, &out)
 	if !strings.Contains(out.String(), "did not write its state yet") {
 		t.Errorf("telemetryShow empty =\n%s", out.String())
 	}
@@ -691,7 +691,7 @@ func TestLicenseTelemetryUsageSpendBranches(t *testing.T) {
 		wantCode int
 		wantErr  bool
 	}{
-		{[]string{"-h"}, 2, false},
+		{[]string{"-h"}, 0, false},
 		{[]string{"status", "--nope"}, 2, true},
 		{[]string{"unknown"}, 2, true},
 		{[]string{"status", "--provider", "gcp"}, 2, true},
@@ -878,7 +878,7 @@ func TestCostEventsAndCacheBranches(t *testing.T) {
 
 	out.Reset()
 	printCacheReport(&out, cacheReport{Install: "jobvm", Since: now, Truncated: true})
-	if !strings.Contains(out.String(), "No cache.op events") || !strings.Contains(out.String(), "Note: the read stopped") {
+	if !strings.Contains(out.String(), "No cache.op events") || !strings.Contains(out.String(), "Note: there are more events than --max") {
 		t.Errorf("printCacheReport empty =\n%s", out.String())
 	}
 	out.Reset()

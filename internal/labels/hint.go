@@ -272,6 +272,10 @@ func partHelp(p string) string {
 // minNear is the shortest text that gets a suggestion from the spelling.
 const minNear = 3
 
+// Nearest returns the one name that is near s, or "". The CLI uses it for a
+// command that it does not know.
+func Nearest(s string, names []string) string { return nearest(s, names) }
+
 // nearest returns the one name that is near s, or "". Near is: the same
 // letters without "-" and "_", or 1 edit (2 edits for 6 letters or more).
 // With two names at the same distance, there is no answer: no guess.

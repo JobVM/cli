@@ -44,6 +44,7 @@ type ClassCount struct {
 	Class string `json:"class"`
 	Infra bool   `json:"infra"`
 	N     int    `json:"count"`
+	Cause Cause  `json:"cause"` // who can correct it (CauseOf, with no OOM cause)
 }
 
 // Report is the summary of job.timeline and job.failure events.
@@ -222,7 +223,8 @@ func Summarize(rs []events.Record) Report {
 	seen := map[string]bool{}
 	add := func(c string, n int) {
 		infra := Class(c).Infra()
-		rep.Failures = append(rep.Failures, ClassCount{Class: c, Infra: infra, N: n})
+		cause := CauseOf(Class(c), "")
+		rep.Failures = append(rep.Failures, ClassCount{Class: c, Infra: infra, N: n, Cause: cause})
 		if infra {
 			rep.InfraFailures += n
 		}
@@ -248,3 +250,6 @@ func Summarize(rs []events.Record) Report {
 	}
 	return rep
 }
+
+// Kind is the kind of the class in words: infrastructure, VM size or job.
+func (c ClassCount) Kind() string { return CauseText[c.Cause] }

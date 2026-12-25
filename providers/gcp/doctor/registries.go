@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -62,31 +63,43 @@ func (c *Checker) registryMirrors(ctx context.Context) provider.Result {
 	sa := "serviceAccount:" + c.F.RunnerSA()
 	var problems, details []string
 	fix := "terraform apply"
-	for _, m := range repos {
-		var repo struct {
-			Format          string         `json:"format"`
-			Mode            string         `json:"mode"`
-			CleanupPolicies map[string]any `json:"cleanupPolicies"`
+	type mirrorRepo struct {
+		Format          string         `json:"format"`
+		Mode            string         `json:"mode"`
+		CleanupPolicies map[string]any `json:"cleanupPolicies"`
+	}
+	type mirrorRead struct {
+		repo           mirrorRepo
+		policy         policy
+		err, policyErr error
+	}
+	reads := make([]mirrorRead, len(repos))
+	together(len(repos), func(i int) {
+		rd := &reads[i]
+		if rd.err = c.API.Get(ctx, artifactAPI+repos[i].Name, &rd.repo); rd.err == nil && rd.repo.Mode == "REMOTE_REPOSITORY" {
+			rd.policyErr = c.API.Get(ctx, artifactAPI+repos[i].Name+":getIamPolicy", &rd.policy)
 		}
-		if err := c.API.Get(ctx, artifactAPI+m.Name, &repo); err != nil {
+	})
+	for i, m := range repos {
+		repo := reads[i].repo
+		if err := reads[i].err; err != nil {
 			if IsNotFound(err) {
 				problems = append(problems, m.Key+": repository "+m.Name+" not found")
 				continue
 			}
-			return apiErr("get repository "+m.Name, err)
+			return c.apiErr("get repository "+m.Name, err)
 		}
 		if repo.Mode != "REMOTE_REPOSITORY" {
 			problems = append(problems, fmt.Sprintf("%s: %s is %s, not a remote repository", m.Key, m.Name, repo.Mode))
 			continue
 		}
-		var p policy
-		if err := c.API.Get(ctx, artifactAPI+m.Name+":getIamPolicy", &p); err != nil {
-			return apiErr("get repository IAM policy", err)
+		if err := reads[i].policyErr; err != nil {
+			return c.apiErr("get repository IAM policy", err)
 		}
-		if !hasRole(p.roles(sa), "roles/artifactregistry.reader") {
+		if !hasRole(reads[i].policy.roles(sa), "roles/artifactregistry.reader") {
 			pp, err := c.projectPolicy(ctx)
 			if err != nil {
-				return apiErr("get project IAM policy", err)
+				return c.apiErr("get project IAM policy", err)
 			}
 			if !hasRole(pp.roles(sa), "roles/artifactregistry.reader") {
 				problems = append(problems, m.Key+": the runner service account cannot read "+m.Name)
@@ -99,6 +112,7 @@ func (c *Checker) registryMirrors(ctx context.Context) provider.Result {
 	}
 	if len(problems) > 0 {
 		r := fail(fix, "%s", strings.Join(problems, "; "))
+		r.Items = core.FactItems(provider.Low, problems...)
 		r.Details = details
 		return r
 	}
@@ -201,7 +215,7 @@ func (c *Checker) dockerCacheRepoCheck(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "repository %s not found", name)
 		}
-		return apiErr("get repository "+name, err)
+		return c.apiErr("get repository "+name, err)
 	}
 	if repo.Format != "DOCKER" || (repo.Mode != "" && repo.Mode != "STANDARD_REPOSITORY") {
 		return fail("terraform apply", "%s is %s %s, not a standard Docker repository", name, repo.Format, repo.Mode)
@@ -212,12 +226,12 @@ func (c *Checker) dockerCacheRepoCheck(ctx context.Context) provider.Result {
 	sa := "serviceAccount:" + c.F.RunnerSA()
 	var p policy
 	if err := c.API.Get(ctx, artifactAPI+name+":getIamPolicy", &p); err != nil {
-		return apiErr("get repository IAM policy", err)
+		return c.apiErr("get repository IAM policy", err)
 	}
 	if !hasRole(p.roles(sa), "roles/artifactregistry.writer") {
 		pp, err := c.projectPolicy(ctx)
 		if err != nil {
-			return apiErr("get project IAM policy", err)
+			return c.apiErr("get project IAM policy", err)
 		}
 		if !hasRole(pp.roles(sa), "roles/artifactregistry.writer") {
 			return fail("terraform apply, or grant roles/artifactregistry.writer on the repository to "+c.F.RunnerSA(),
@@ -249,18 +263,18 @@ func (c *Checker) dockerCacheGate(ctx context.Context, raw string) provider.Resu
 		if IsNotFound(err) {
 			return fail("terraform apply", "gate repository %s not found", name)
 		}
-		return apiErr("get repository "+name, err)
+		return c.apiErr("get repository "+name, err)
 	}
 	if repo.Format != "DOCKER" || (repo.Mode != "" && repo.Mode != "STANDARD_REPOSITORY") {
 		return fail("terraform apply", "%s is %s %s, not a standard Docker repository", name, repo.Format, repo.Mode)
 	}
 	var p policy
 	if err := c.API.Get(ctx, artifactAPI+name+":getIamPolicy", &p); err != nil {
-		return apiErr("get repository IAM policy", err)
+		return c.apiErr("get repository IAM policy", err)
 	}
 	pp, err := c.projectPolicy(ctx)
 	if err != nil {
-		return apiErr("get project IAM policy", err)
+		return c.apiErr("get project IAM policy", err)
 	}
 	ctrl := "serviceAccount:" + c.F.ControllerSA()
 	if !hasRole(p.roles(ctrl), "roles/artifactregistry.writer") && !hasRole(pp.roles(ctrl), "roles/artifactregistry.writer") {

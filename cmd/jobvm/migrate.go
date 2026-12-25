@@ -60,7 +60,7 @@ type migrateReport struct {
 func migrateCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, migrateUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, migrateUsage) }
 	dir := fs.String("dir", ".", "the repository checkout")
 	write := fs.Bool("write", false, "change the files in place")
 	from := fs.String("from", "", "the sources to rewrite, comma-separated (default all): "+strings.Join(migrate.Sources, ","))

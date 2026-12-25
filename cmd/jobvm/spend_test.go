@@ -42,7 +42,7 @@ func TestSpendStatusAndResume(t *testing.T) {
 		t.Fatal(code, err)
 	}
 	for _, want := range []string{"jobvm spend: warning", ": 9.00 USD, limit 10.00 USD", "owner acme: 9.00 USD, limit 100.00 USD",
-		"caps: max_vms 20, max_vcpus off", "budget stop: on at 100%, not active", "daily spend limit is at 90%"} {
+		"caps: max_vms 20, max_vcpus no limit", "budget stop: on at 100%, not active", "daily spend limit is at 90%"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status has no %q:\n%s", want, out.String())
 		}

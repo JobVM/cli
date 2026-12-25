@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -95,5 +96,67 @@ func TestFixTextNamesAnAction(t *testing.T) {
 	sort.Strings(bad)
 	for _, b := range bad {
 		t.Error(b)
+	}
+}
+
+// TestResultLiteralsHaveFix: a provider.Result literal with the status WARN
+// or FAIL has the field Fix. The helpers warn and fail have it already.
+func TestResultLiteralsHaveFix(t *testing.T) {
+	needSourceRepo(t)
+	read := 0
+	for _, dir := range append([]string{"../../providers/aws", "../../providers/example", "../../providers/aws/doctor"}, fixDirs...) {
+		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, name, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if sel, ok := lit.Type.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Result" {
+					return true
+				}
+				bad, fix := false, false
+				for _, e := range lit.Elts {
+					kv, ok := e.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					switch kv.Key.(*ast.Ident).Name {
+					case "Status":
+						sel, ok := kv.Value.(*ast.SelectorExpr)
+						bad = ok && (sel.Sel.Name == "Warn" || sel.Sel.Name == "Fail")
+					case "Fix":
+						fix = true
+					}
+				}
+				if bad {
+					read++
+				}
+				if bad && !fix {
+					t.Errorf("%s: a WARN or FAIL result without Fix", fset.Position(lit.Pos()))
+				}
+				return true
+			})
+		}
+	}
+	if read < 30 {
+		t.Fatalf("read only %d results", read)
+	}
+}
+
+// needSourceRepo skips a test in the CLI mirror, which has only the
+// exported packages (docs/launch-rehearsal.md, section 13).
+func needSourceRepo(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("../../../terraform/main.tf"); err != nil {
+		t.Skip("not in the JobVM source repository")
 	}
 }

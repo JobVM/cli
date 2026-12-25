@@ -35,6 +35,9 @@ module "jobvm" {
   allowed_owners   = ["acme"]
   name             = "ci"
 
+  # The JobVM cache is off for an organization. To turn it on, read
+  # https://jobvm.dev/docs/cache#organization-runners
+
   # max_vms: the fleet cap of jobvm init (default 10). A job over the
   # cap waits in the queue. Raise it for larger bursts; 0 is no cap.
   max_vms          = 10

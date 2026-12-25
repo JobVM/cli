@@ -68,8 +68,8 @@ func TestSetGetHistory(t *testing.T) {
 		after.By != "ops" || after.Reason != "image upgrade" || !after.At.Equal(now) {
 		t.Fatalf("set: %+v %+v %v", before, after, err)
 	}
-	_, after, err = s.Set(ctx, Paused, strings.Repeat("r", 400), "ops2", now.Add(time.Minute))
-	if err != nil || after.Previous != Draining || len(after.Reason) != MaxReason || len(after.History) != 1 || after.History[0].Mode != Draining {
+	_, after, err = s.Set(ctx, Paused, strings.Repeat("ab, ", 100), "ops2", now.Add(time.Minute))
+	if err != nil || after.Previous != Draining || len(after.Reason) > MaxReason || len(after.Reason) < MaxReason-4 || len(after.History) != 1 || after.History[0].Mode != Draining {
 		t.Fatalf("second set: %+v %v", after, err)
 	}
 	got, _ = s.Get(ctx, now)
@@ -363,6 +363,21 @@ func TestAnnounceOnce(t *testing.T) {
 	}
 }
 
+// CleanText removes a secret and the characters that hide text, also a secret
+// that such a character splits.
+func TestCleanTextSecrets(t *testing.T) {
+	for in, want := range map[string]string{
+		"key ghp_0123456789abcdefghijABCDEFGHIJ012345":            "key [REDACTED]",
+		"key ghp_0123456789\u200babcdefghijABCDEFGHIJ012345 done": "key [REDACTED] done",
+		"a\u202egnp.exe":                        "agnp.exe",
+		"upgrade to 1.3.0, by dana@example.com": "upgrade to 1.3.0, by dana@example.com",
+	} {
+		if got := CleanText(in, MaxReason); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 // Set removes the control characters of the reason and the name, and
 // cuts both on a character boundary.
 func TestSetCleansText(t *testing.T) {
@@ -384,11 +399,11 @@ func TestSetCleansText(t *testing.T) {
 	if _, _, err := s.Set(ctx, Paused, "\x1b\n\t", "ops", now); err == nil {
 		t.Error("a reason of control characters only must fail")
 	}
-	_, after, err = s.Set(ctx, Paused, strings.Repeat("é", 200), strings.Repeat("b", 2*MaxBy), now)
+	_, after, err = s.Set(ctx, Paused, strings.Repeat("é", 200), strings.Repeat("dana ", MaxBy), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Reason) > MaxReason || !utf8.ValidString(after.Reason) || len(after.By) != MaxBy {
+	if len(after.Reason) > MaxReason || !utf8.ValidString(after.Reason) || len(after.By) > MaxBy || len(after.By) < MaxBy-5 {
 		t.Fatalf("cut: %d %v %d", len(after.Reason), utf8.ValidString(after.Reason), len(after.By))
 	}
 }

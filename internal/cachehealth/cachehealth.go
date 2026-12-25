@@ -23,6 +23,7 @@ package cachehealth
 import (
 	"cmp"
 	"fmt"
+	"github.com/jobvm/cli/internal/compact"
 	"math"
 	"slices"
 	"strings"
@@ -50,6 +51,11 @@ const (
 	MinDuplicateKeys = 3
 	// MaxListedKeys is the most keys that a finding lists.
 	MaxListedKeys = 50
+	// MinEvents and MinDays are the cache events of a family, and the UTC
+	// days with one, that a saving needs. With less, it is "not enough data
+	// yet".
+	MinEvents = 5
+	MinDays   = 2
 	// MinSlowHits is the number of hits that the slow restore finding
 	// needs.
 	MinSlowHits = 3
@@ -105,6 +111,10 @@ func num(v any) int64 {
 	}
 	return 0
 }
+
+// OpDetails are the details of cache.op that FromRecord uses. A reader of the
+// events needs no others.
+var OpDetails = []string{"why", "key", "version", "matched_key", "exact", "restore_keys", "size", "bytes", "ms"}
 
 // FromRecord reads an Op. ok is false for another event.
 func FromRecord(r events.Record) (Op, bool) {
@@ -238,17 +248,30 @@ type Finding struct {
 	// PartlyKnown: Basis is no_data, but a part of the minutes is known,
 	// so the saving is at least this value.
 	PartlyKnown bool `json:"partly_known,omitempty"`
+	// Events and EventDays are the cache events of the family and the UTC
+	// days with one (duplicate_content: of the repository). NotEnough: "not
+	// enough data yet". Then there is no saving.
+	Events    int  `json:"events,omitempty"`
+	EventDays int  `json:"event_days,omitempty"`
+	NotEnough bool `json:"not_enough_data,omitempty"`
+	// Marker is the change marker whose earlier data does not count, in words.
+	Marker string `json:"marker,omitempty"`
 	// NoGain (slow_restore): the jobs with a hit were not faster.
 	NoGain bool `json:"no_gain,omitempty"`
 }
 
 // Report is the cache report of one period.
 type Report struct {
-	Period   time.Duration `json:"period_ns"`
-	Ops      int           `json:"ops"`
-	Jobs     int           `json:"jobs"` // job.timeline events used
-	Groups   []Group       `json:"groups"`
-	Findings []Finding     `json:"findings"`
+	Period time.Duration `json:"period_ns"`
+	Ops    int           `json:"ops"`
+	Jobs   int           `json:"jobs"` // job.timeline events used
+	// Families, Lookups and Found are of all groups: Groups can be cut. Found
+	// are the lookups with an exact or a partial hit.
+	Families int       `json:"families"`
+	Lookups  int       `json:"lookups"`
+	Found    int       `json:"found"`
+	Groups   []Group   `json:"groups"`
+	Findings []Finding `json:"findings"`
 	// MinutesSaved: for each group the largest finding (the findings of
 	// one group overlap), plus the duplicate findings.
 	MinutesSaved float64 `json:"minutes_saved"`
@@ -262,15 +285,24 @@ type Report struct {
 	DataDaysMin float64 `json:"data_days_min,omitempty"`
 	Note        string  `json:"data_note,omitempty"`
 	// FewRuns is the count of these values with less than 10 cache events.
-	FewRuns int          `json:"few_runs,omitempty"`
-	Days    span30.Range `json:"-"`
+	FewRuns int `json:"few_runs,omitempty"`
+	// DataText is the source of the total: "from 5 days of data".
+	DataText string `json:"data_text,omitempty"`
 	// PartlyKnown: a finding has a saving that is only partly known. The
 	// total is then not always the least value: see AtLeast.
 	PartlyKnown bool `json:"partly_known,omitempty"`
 }
 
-// DaysText is the source of the total: "from 5 days of data".
-func (r Report) DaysText() string { return r.Days.Text() }
+// FoundRate is the share of the lookups that found a cache, 0 to 1.
+func (r Report) FoundRate() float64 {
+	if r.Lookups == 0 {
+		return 0
+	}
+	return float64(r.Found) / float64(r.Lookups)
+}
+
+// DaysText is DataText.
+func (r Report) DaysText() string { return r.DataText }
 
 type jobKey struct{ repo, workflow, job string }
 
@@ -279,9 +311,25 @@ type groupData struct {
 	keys       map[string]bool
 	restoreMS  []int64
 	uploadMS   []int64
-	saves      []Op
-	vmHit      map[string]bool // unit (Op.unit) -> exact hit (true) or miss (false)
+	vmHit      map[int32]bool // the number of a unit (Op.unit) -> exact hit (true) or miss (false)
 	hasEntries bool
+	// The size and the version of the last save.
+	lastSize    int64
+	lastVersion string
+}
+
+// unitJob is the job of a unit; ok: its job time counts.
+type unitJob struct {
+	job jobKey
+	Sample
+	ok bool
+}
+
+// lookup keeps the first exact hit or miss of a unit.
+func (gd *groupData) lookup(unit int32, hit bool) {
+	if _, seen := gd.vmHit[unit]; !seen {
+		gd.vmHit[unit] = hit
+	}
 }
 
 // unit is the job of an Op for the miss cost: "job ID" when the event
@@ -299,7 +347,7 @@ func p50(v []int64) int64 { return quantile.Of(v, 0.5) }
 
 // NoSaving tells that the times are known and the saving is 0, for example
 // because the jobs with a miss were not slower.
-func (f Finding) NoSaving() bool { return f.Basis != BasisNoData && f.Minutes30d == 0 }
+func (f Finding) NoSaving() bool { return f.Basis != BasisNoData && f.Minutes30d == 0 && !f.NotEnough }
 
 // NoSaving tells that a finding has a measured saving and the total is 0.
 func (r Report) NoSaving() bool {
@@ -308,7 +356,7 @@ func (r Report) NoSaving() bool {
 
 // SomeNotMeasured tells that a finding has no known saving.
 func (r Report) SomeNotMeasured() bool {
-	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Basis == BasisNoData && !f.PartlyKnown })
+	return slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.NotEnough || f.Basis == BasisNoData && !f.PartlyKnown })
 }
 
 // MinutesText is a number of minutes with one decimal. A small value is not
@@ -329,7 +377,7 @@ func (r Report) AtLeast() bool {
 // NotMeasured tells that no finding has a known saving, so the total is
 // not 0 but not known. false: no finding.
 func (r Report) NotMeasured() bool {
-	return len(r.Findings) > 0 && !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Basis != BasisNoData || f.PartlyKnown })
+	return len(r.Findings) > 0 && !slices.ContainsFunc(r.Findings, func(f Finding) bool { return !f.NotEnough && (f.Basis != BasisNoData || f.PartlyKnown) })
 }
 
 // size is a readable size: "210 MB".
@@ -389,28 +437,42 @@ func VMJobOf(r events.Record) (VMJob, bool) {
 		Ended: r.Time, Failed: c != "" && c != "success"}, true
 }
 
+// Start gives the change marker of a repository (AnalyzeOps).
+type Start func(repo string) (at time.Time, text func(n int) string)
+
 // Analyze makes the report from cache.op and job.timeline records.
 // Other records are ignored. w is the window of the read of cache.op.
 // Each key family has its own days of data: from its first cache.op.
 func Analyze(rs []events.Record, w span30.Window) Report {
-	var ops []Op
-	var jobs []VMJob
+	var ops Ops
+	var jobs VMJobs
 	for _, r := range rs {
 		if j, ok := VMJobOf(r); ok {
-			jobs = append(jobs, j)
+			jobs.Append(j)
 		} else if o, ok := FromRecord(r); ok {
-			ops = append(ops, o)
+			ops.Append(o)
 		}
 	}
-	return AnalyzeOps(ops, jobs, w)
+	return AnalyzeOps(ops, jobs, w, nil)
 }
+
+// Ops and VMJobs keep many values in little memory (internal/compact).
+type (
+	Ops    = compact.List[Op]
+	VMJobs = compact.List[VMJob]
+)
 
 // AnalyzeOps makes the report from the cache operations (FromRecord)
 // and the VM jobs (VMJobOf) of the records. A caller that keeps these
 // small values, and not the records, uses it (the optimizer). An Op
 // without a key does not count. The order of each list is the order of
-// the records. AnalyzeOps sorts a copy of ops.
-func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
+// the records. AnalyzeOps sorts the indexes of ops.
+//
+// start is the change marker of a repository (internal/markers): only the
+// cache events at or after the time count, and text is the evidence for n jobs.
+// The families are not of one job, so only a marker of the repository or of the
+// install is for them. Nil, or the zero time: the full window.
+func AnalyzeOps(in Ops, jobs VMJobs, w span30.Window, start Start) Report {
 	rep := Report{Period: w.Until.Sub(w.Since)}
 	groups := map[string]*groupData{}
 	get := func(repo, key string) *groupData {
@@ -418,56 +480,69 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 		id := repo + "\x00" + f
 		gd := groups[id]
 		if gd == nil {
-			gd = &groupData{g: Group{Repo: repo, Family: f}, keys: map[string]bool{}, vmHit: map[string]bool{}}
+			gd = &groupData{g: Group{Repo: repo, Family: f}, keys: map[string]bool{}, vmHit: map[int32]bool{}}
 			groups[id] = gd
 		}
 		return gd
 	}
-	jobOf := map[string]jobKey{} // unit (Op.unit) -> workflow job
-	jobAt := map[string]VMJob{}  // unit -> the job
+	unitOf := map[string]int32{} // unit (Op.unit) -> its number
+	var jobAt []unitJob          // the job of each unit
 	type sizeKey struct {
 		repo, version string
 		size          int64
 	}
 	sameSize := map[sizeKey]map[string]bool{}
 	sizeUpload := map[sizeKey][]int64{}
-	for _, j := range jobs {
-		// The job ID, and the VM for an Op without a job ID (an older
-		// release). After a swap, one VM runs two jobs: only the job ID
-		// keeps them apart.
-		units := []string{j.VM}
-		if j.JobID != "" {
-			units = append(units, "job "+j.JobID)
+	starts := map[string]repoStart{}
+	startOf := func(repo string) repoStart {
+		st, ok := starts[repo]
+		if !ok && start != nil {
+			if st.at, st.text = start(repo); !st.at.After(w.Since) {
+				st = repoStart{}
+			}
+			starts[repo] = st
 		}
-		for _, u := range units {
-			jobOf[u] = jobKey{j.Repo, j.Workflow, j.JobName}
-			jobAt[u] = j
-		}
-		rep.Jobs++
+		return st
 	}
-	ops := make([]Op, 0, len(in))
-	for _, o := range in {
-		if o.Key != "" {
-			ops = append(ops, o)
+	type opAt struct{ at, i int64 }
+	var order []opAt
+	for i := range in.Len() {
+		if o := in.At(i); o.Key != "" && !o.Time.Before(startOf(o.Repo).at) {
+			order = append(order, opAt{o.Time.UnixNano(), int64(i)})
 		}
 	}
-	slices.SortStableFunc(ops, func(a, b Op) int { return a.Time.Compare(b.Time) })
-	rep.Ops = len(ops)
+	slices.SortFunc(order, func(a, b opAt) int { return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.i, b.i)) })
+	sorted := make([]int32, len(order))
+	for i, o := range order {
+		sorted[i] = int32(o.i)
+	}
+	ops := in.Pick(sorted)
+	order, sorted = nil, nil
+	rep.Ops = ops.Len()
 	// The span of each key family. An entry of a duplicate lives until the
 	// next change of the content, so a duplicate has the span of the
 	// repository.
 	type family struct{ repo, name string }
 	times := map[family][]time.Time{}
 	var allTimes []time.Time
-	for _, o := range ops {
+	for o := range ops.All() {
 		allTimes = append(allTimes, o.Time)
 		k := family{o.Repo, Family(o.Key)}
 		times[k] = append(times[k], o.Time)
 	}
 	spans, repoTimes, repoSpans := map[family]span30.Span{}, map[string][]time.Time{}, map[string]span30.Span{}
-	read := w.Of(span30.Times(allTimes))
+	reads := map[time.Time]span30.Span{}
+	readOf := func(from time.Time) span30.Span {
+		sp, ok := reads[from]
+		if !ok {
+			sp = w.Start(from).Of(span30.Times(allTimes))
+			reads[from] = sp
+		}
+		return sp
+	}
 	for k, ts := range times {
-		s := w.Group(read, span30.Times(ts))
+		from := startOf(k.repo).at
+		s := w.Start(from).Group(readOf(from), span30.Times(ts))
 		spans[k] = s
 		for _, t := range ts {
 			if s.Has(t) {
@@ -476,11 +551,50 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 		}
 	}
 	for repo, ts := range repoTimes {
-		repoSpans[repo] = w.Group(read, span30.Times(ts))
+		from := startOf(repo).at
+		repoSpans[repo] = w.Start(from).Group(readOf(from), span30.Times(ts))
 	}
-	ops = slices.DeleteFunc(ops, func(o Op) bool { return !spans[family{o.Repo, Family(o.Key)}].Has(o.Time) })
+	ops = ops.Filter(func(o Op) bool { return spans[family{o.Repo, Family(o.Key)}].Has(o.Time) })
 	var saved, all span30.Range
-	scaled := func(f *Finding, s span30.Span) {
+	repoJobs := map[string]map[string]bool{}
+	for o := range ops.All() {
+		if u := o.unit(); events.Reason(o.Reason) == events.RestoreHit || events.Reason(o.Reason) == events.RestoreMiss {
+			if _, ok := unitOf[u]; !ok {
+				unitOf[u] = int32(len(unitOf))
+			}
+		}
+		if startOf(o.Repo).text != nil {
+			if repoJobs[o.Repo] == nil {
+				repoJobs[o.Repo] = map[string]bool{}
+			}
+			repoJobs[o.Repo][o.unit()] = true
+		}
+	}
+	jobAt = make([]unitJob, len(unitOf))
+	for j := range jobs.All() {
+		// The job ID, and the VM for an Op without a job ID (an older
+		// release). After a swap, one VM runs two jobs: only the job ID
+		// keeps them apart.
+		units := []string{j.VM}
+		if j.JobID != "" {
+			units = append(units, "job "+j.JobID)
+		}
+		for _, u := range units {
+			if n, ok := unitOf[u]; ok {
+				jobAt[n] = unitJob{jobKey{j.Repo, j.Workflow, j.JobName}, Sample{Ended: j.Ended, MS: j.MS}, !j.Failed}
+			}
+		}
+		rep.Jobs++
+	}
+	scaled := func(f *Finding, s span30.Span, ts []time.Time) {
+		f.Events, f.EventDays = len(ts), eventDays(ts)
+		if text := startOf(f.Repo).text; text != nil {
+			f.Marker = text(len(repoJobs[f.Repo]))
+		}
+		// A refused save is a fault and has no saving: the first one counts.
+		if f.Kind != KindSaveRefused && (f.Events < MinEvents || f.EventDays > 0 && f.EventDays < MinDays) {
+			f.NotEnough, f.MinutesSaved = true, 0
+		}
 		f.Span, f.DataDays, f.FewRuns, f.Minutes30d = s, s.Days(), s.Few(), f.MinutesSaved*s.Scale()
 		f.PartlyKnown = optimizewire.PartlyKnown(f.Basis, 0, f.Minutes30d)
 		rep.PartlyKnown = rep.PartlyKnown || f.PartlyKnown
@@ -488,7 +602,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 			saved.Add(s)
 		}
 	}
-	for _, o := range ops {
+	for o := range ops.All() {
 		gd := get(o.Repo, o.Key)
 		g := &gd.g
 		switch events.Reason(o.Reason) {
@@ -500,9 +614,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 			if o.Exact {
 				g.Hits++
 				day.Hits++
-				if _, seen := gd.vmHit[o.unit()]; !seen {
-					gd.vmHit[o.unit()] = true
-				}
+				gd.lookup(unitOf[o.unit()], true)
 			} else {
 				g.Partial++
 				day.Partial++
@@ -514,18 +626,16 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 			if o.RestoreKeys == 0 {
 				g.MissesNoRestoreKeys++
 			}
-			if _, seen := gd.vmHit[o.unit()]; !seen {
-				gd.vmHit[o.unit()] = false
-			}
+			gd.lookup(unitOf[o.unit()], false)
 		case events.Save:
 			g.Saves++
 			g.BytesSaved += o.Size
 			gd.keys[o.Key] = true
 			gd.hasEntries = true
-			if n := len(gd.saves); n > 0 && o.Size > 0 && gd.saves[n-1].Size == o.Size && gd.saves[n-1].Version == o.Version {
+			if g.Saves > 1 && o.Size > 0 && gd.lastSize == o.Size && gd.lastVersion == o.Version {
 				g.SavesUnchanged++
 			}
-			gd.saves = append(gd.saves, o)
+			gd.lastSize, gd.lastVersion = o.Size, o.Version
 			if o.Size > 0 {
 				sk := sizeKey{o.Repo, o.Version, o.Size}
 				if sameSize[sk] == nil {
@@ -562,7 +672,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 			g.KeyChurn = float64(g.KeysSaved) / float64(g.Saves)
 		}
 		g.RestoreP50MS, g.UploadP50MS = p50(gd.restoreMS), p50(gd.uploadMS)
-		if c, ok := missCost(gd.vmHit, jobOf, jobAt); ok {
+		if c, ok := missCost(gd.vmHit, jobAt); ok {
 			g.MissCostMS, g.MissCostMaxMS, g.MissCostJobs, g.MissCostKnown = c.CostMS, c.MaxMS, c.Misses, true
 		}
 		fs := findings(gd)
@@ -570,18 +680,27 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 		all.Add(span)
 		best := 0.0
 		for i := range fs {
-			scaled(&fs[i], span)
+			scaled(&fs[i], span, times[family{g.Repo, g.Family}])
 			best = max(best, fs[i].MinutesSaved)
 		}
 		rep.MinutesSaved += best
 		rep.Minutes30d += best * span.Scale()
 		rep.Findings = append(rep.Findings, fs...)
 		rep.Groups = append(rep.Groups, *g)
+		rep.Families++
+		rep.Lookups += g.Lookups
+		rep.Found += g.Hits + g.Partial
 	}
 
 	// Duplicate content: one size and version under several keys.
 	var sks []sizeKey
 	for sk, ks := range sameSize {
+		// BuildKit makes the keys of its layers: nobody can change them.
+		for k := range ks {
+			if strings.HasPrefix(k, "buildkit-blob-") {
+				delete(ks, k)
+			}
+		}
 		if len(ks) >= MinDuplicateKeys {
 			sks = append(sks, sk)
 		}
@@ -605,7 +724,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 			f.MinutesSaved = float64(int64(len(names)-1)*p50(up)) / 60000
 			f.Basis = BasisMeasured
 		}
-		scaled(&f, repoSpans[sk.repo])
+		scaled(&f, repoSpans[sk.repo], repoTimes[sk.repo])
 		rep.MinutesSaved += f.MinutesSaved
 		rep.Minutes30d += f.Minutes30d
 		rep.Findings = append(rep.Findings, f)
@@ -614,7 +733,7 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 		saved = all
 	}
 	rep.Note = saved.Note()
-	rep.Days, rep.FewRuns = saved, saved.Few()
+	rep.DataText, rep.FewRuns = saved.Text(), saved.Few()
 	rep.DataDaysMin, rep.DataDays = saved.Days()
 
 	slices.SortStableFunc(rep.Groups, func(a, b Group) int {
@@ -626,14 +745,32 @@ func AnalyzeOps(in []Op, jobs []VMJob, w span30.Window) Report {
 	return rep
 }
 
+type repoStart struct {
+	at   time.Time
+	text func(int) string
+}
+
+// eventDays counts the UTC days; 0: a time is not known.
+func eventDays(ts []time.Time) int {
+	days := map[string]bool{}
+	for _, t := range ts {
+		if t.IsZero() {
+			return 0
+		}
+		days[t.UTC().Format(time.DateOnly)] = true
+	}
+	return len(days)
+}
+
 // missCost compares the miss jobs with the exact hit jobs for each
 // workflow job (Compare). The cost is the p50 of the workflow jobs, and
 // the upper limit is the largest one.
-func missCost(vmHit map[string]bool, jobOf map[string]jobKey, jobAt map[string]VMJob) (Comparison, bool) {
+func missCost(vmHit map[int32]bool, jobAt []unitJob) (Comparison, bool) {
 	samples := map[jobKey][]Sample{}
-	for vm, h := range vmHit {
-		if j, ok := jobAt[vm]; ok && !j.Failed {
-			samples[jobOf[vm]] = append(samples[jobOf[vm]], Sample{Ended: j.Ended, MS: j.MS, Hit: h})
+	for u, h := range vmHit {
+		if j := jobAt[u]; j.ok {
+			j.Hit = h
+			samples[j.job] = append(samples[j.job], j.Sample)
 		}
 	}
 	var costs []int64
@@ -698,7 +835,7 @@ func findings(gd *groupData) []Finding {
 		add(KindKeyChurn,
 			fmt.Sprintf("%d saves made %s, and %d of %s had no exact hit (%s). The key changes on almost every run.",
 				g.Saves, plural.N(g.KeysSaved, "new key", "new keys"), g.Lookups-g.Hits, plural.N(g.Lookups, "lookup", "lookups"), costText),
-			"Build the key from the lock file, for example key: NAME-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}. Do not put github.sha, github.run_id or a date in the key.",
+			"Build the key from the lock file of the project (go.sum, package-lock.json, Cargo.lock), for example key: NAME-${{ runner.os }}-${{ hashFiles('**/go.sum') }}. Do not put github.sha, github.run_id or a date in the key.",
 			secs, basis)
 	}
 

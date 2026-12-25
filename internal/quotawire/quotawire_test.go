@@ -94,7 +94,7 @@ func TestHintNameUnitAndText(t *testing.T) {
 		{
 			metric: "IN_USE_ADDRESSES", region: "us-central1", limit: 8, perVM: 1, fits: 8, ask: 10, count: 2,
 			wantName: "IN_USE_ADDRESSES", wantUnit: "addresses",
-			wantText: "your IN_USE_ADDRESSES quota in us-central1 (8 addresses) limits bursts to 8 VMs of 1 addresses; request 10 (2 launch options skipped in the last 24 h)",
+			wantText: "your IN_USE_ADDRESSES quota in us-central1 (8 addresses) limits bursts to 8 VMs; request 10 (2 launch options skipped in the last 24 h)",
 		},
 		{
 			metric: "HDB_TOTAL_IOPS", region: "us-central1-a", limit: 30000, perVM: 15000, fits: 2, ask: 45000, count: 2,
@@ -109,7 +109,7 @@ func TestHintNameUnitAndText(t *testing.T) {
 		{
 			metric: "INSTANCES", region: "us-central1", limit: 10, perVM: 1, fits: 10, ask: 12, count: 7,
 			wantName: "INSTANCES", wantUnit: "",
-			wantText: "your INSTANCES quota in us-central1 (10) limits bursts to 10 VMs of 1; request 12 (7 launch options skipped in the last 24 h)",
+			wantText: "your INSTANCES quota in us-central1 (10) limits bursts to 10 VMs; request 12 (7 launch options skipped in the last 24 h)",
 		},
 	}
 	for _, tc := range cases {

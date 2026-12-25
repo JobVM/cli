@@ -69,7 +69,12 @@ type installStep struct {
 
 // installPlan is the saved plan that needs the approval of the user.
 type installPlan struct {
-	File string `json:"file"` // absolute path
+	// File is the absolute path. Absent for jobvm apply, which deletes its
+	// plan at each end.
+	File string `json:"file,omitempty"`
+	// Fingerprint is the value for --approve-apply of jobvm apply. Absent
+	// for jobvm install.
+	Fingerprint string `json:"fingerprint,omitempty"`
 	// Summary has the keys add, change, destroy and replace. A replaced
 	// resource counts in replace only. It is never null.
 	Summary map[string]int `json:"summary"`
@@ -122,7 +127,10 @@ func (s scrubWriter) Write(p []byte) (int, error) {
 // one JSON object on out. An error is in the JSON; it also goes back to
 // main, which prints it on stderr. A panic is an error too.
 func installJSON(ctx context.Context, args []string, out io.Writer) (int, error) {
-	i := &installer{o: &initOpts{}, out: scrubWriter{installStderr}, json: true}
+	return jsonRun(ctx, &installer{o: &initOpts{}, out: scrubWriter{installStderr}, json: true}, args, out)
+}
+
+func jsonRun(ctx context.Context, i *installer, args []string, out io.Writer) (int, error) {
 	code, err := i.mainRecover(ctx, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0, nil
@@ -148,6 +156,9 @@ func (i *installer) mainRecover(ctx context.Context, args []string) (code int, e
 			code, err = 2, fmt.Errorf("internal error: %v", r)
 		}
 	}()
+	if i.ap != nil {
+		return i.applyMain(ctx, args)
+	}
 	return i.main(ctx, args)
 }
 
@@ -159,6 +170,7 @@ var jsonText = strings.NewReplacer(
 	"the error above", "the error in details",
 	"then answer yes, or give --approve-apply", "and ask the user to approve it",
 	"then give --approve-apply again", "and ask the user to approve it",
+	"then answer yes at a terminal, or give --approve-apply=FINGERPRINT", "and ask the user to approve it",
 )
 
 // doc makes the JSON object of a run. err is the error of main; for a
@@ -167,10 +179,13 @@ func (i *installer) doc(code int, err error) installDoc {
 	o := i.o
 	d := installDoc{Provider: "gcp", Name: o.Name, OK: code == 0, Status: installStatuses[code],
 		ExitCode: code, ExitMeaning: exitMeanings[code], Details: i.details, Checks: i.checks,
-		Step: installStep{Number: i.n, Total: installSteps, ID: i.stepID, Title: i.stepName}}
+		Step: installStep{Number: i.n, Total: i.total(), ID: i.stepID, Title: i.stepName}}
 	if i.settled {
 		s := o.settings()
 		d.Settings = &s
+	}
+	if i.ap != nil && code == 0 {
+		d.ExitMeaning = "done: the plan is applied and the controller is ready, or the plan has no changes"
 	}
 	if i.n == 0 {
 		d.Step.ID, d.Step.Title = "start", "read the flags and the install folder"
@@ -186,6 +201,14 @@ func (i *installer) doc(code int, err error) installDoc {
 	}
 	switch code {
 	case 0:
+		if i.ap != nil {
+			d.Reason = "the plan is applied and the controller is ready"
+			if i.planned == nil {
+				d.Reason = "nothing to do: the plan has no changes"
+			}
+			d.Next = "nothing"
+			break
+		}
 		d.Reason = "JobVM is installed and the controller is ready"
 		var steps []string
 		for n, s := range i.nextSteps() {
@@ -202,7 +225,7 @@ func (i *installer) doc(code int, err error) installDoc {
 		// Before step 1, the cause is a flag, a tool or a folder of another
 		// install. The same command gives the same error.
 		if !i.ready || i.n == 0 {
-			d.Next, d.NextCommand = "fix the flags or the tools (reason), then run jobvm install again. next_command prints the flags", "jobvm install -h"
+			d.Next, d.NextCommand = "fix the flags or the tools (reason), then run "+i.cmdName()+" again. next_command prints the flags", i.cmdName()+" -h"
 			break
 		}
 		if next, ok := isRefused(err); ok {
@@ -210,7 +233,7 @@ func (i *installer) doc(code int, err error) installDoc {
 			break
 		}
 		d.Next = "fix the cause (reason, details, checks), then run next_command. It skips the done steps"
-		if code == 1 && !i.o.Yes {
+		if code == 1 && !i.o.Yes && i.ap == nil {
 			d.Next += ". With --json, jobvm install asks no question. To answer yes to each change except the apply, add --yes (ask the user first)"
 		}
 		// The flag applies only a plan that an earlier run showed.
@@ -223,11 +246,17 @@ func (i *installer) doc(code int, err error) installDoc {
 }
 
 func (i *installer) planDoc() *installPlan {
-	file := filepath.Join(i.o.Dir, "tfplan")
-	if abs, err := filepath.Abs(file); err == nil {
-		file = abs
+	file := ""
+	if i.ap == nil {
+		file = filepath.Join(i.o.Dir, i.planFile())
+		if abs, err := filepath.Abs(file); err == nil {
+			file = abs
+		}
 	}
 	p := &installPlan{File: file, Cautions: []string{}}
+	if i.ap != nil {
+		p.Fingerprint = i.planSum
+	}
 	if s := i.planned; s != nil {
 		p.Summary = map[string]int{"add": s.Add, "change": s.Change, "destroy": s.Destroy, "replace": s.Replace}
 		p.Cautions = slices.Concat(p.Cautions, s.Gone, s.Other, s.Notes)
@@ -240,6 +269,9 @@ func (i *installer) planDoc() *installPlan {
 // and asJSON adds --json.
 func (i *installer) command(approve, asJSON bool) string {
 	o := i.o
+	if i.ap != nil {
+		return i.applyCommand(approve, asJSON)
+	}
 	a := []string{"jobvm install"}
 	for _, f := range [][2]string{{"project", o.Project}, {"region", o.Region}, {"owner", o.Owner}, {"dir", o.Dir}} {
 		a = append(a, "--"+f[0], core.ShellQuote(f[1]))
@@ -260,7 +292,7 @@ func (i *installer) command(approve, asJSON bool) string {
 			a = append(a, "--"+f.Name, core.ShellQuote(v))
 		case v == "true":
 			a = append(a, "--"+f.Name)
-		case v != "false":
+		case v != "false" || f.Name == "fit-quotas": // jobvm install fits by default
 			a = append(a, "--"+f.Name+"="+core.ShellQuote(v))
 		}
 	})

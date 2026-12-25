@@ -28,8 +28,10 @@ func (c *Checker) poolAdvisor(ctx context.Context) provider.Result {
 	st := apiState{API: c.API, Bucket: bucket, Prefix: "state/"}
 	s, ok, err := poolwire.ReadAdvice(ctx, st, c.F.Get("JOBVM_ENV", "production"))
 	if err != nil {
-		r := apiErr("pool advice state", err)
-		r.Status = provider.Warn
+		r := c.stateErr("pool advice state", err)
+		if r.Status == provider.Fail {
+			r.Status = provider.Warn
+		}
 		return r
 	}
 	if !ok {
@@ -55,7 +57,7 @@ func PoolAdvisorResult(s poolwire.Snapshot, now time.Time) provider.Result {
 	case n == 0:
 		r = pass("no warm pool pays off for the %d machine shapes of the history", len(s.Advice))
 	default:
-		r = pass("a warm pool pays off for %d of %d machine shapes (see the details)", n, len(s.Advice))
+		r = pass("A warm pool can make jobs start faster for %d of %d machine sizes", n, len(s.Advice))
 	}
 	if len(s.Limits) > 0 {
 		r = warn("raise max_usd_month of the pool, or set a smaller size, a shorter schedule or a cheaper machine",

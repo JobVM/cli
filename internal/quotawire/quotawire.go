@@ -171,6 +171,10 @@ func (h Hint) Text() string {
 		}
 		return Num(v) + " " + u
 	}
-	return fmt.Sprintf("your %s quota in %s (%s) limits bursts to %d VMs of %s; request %s (%d launch options skipped in the last 24 h)",
-		h.Name(), h.Region, unit(h.Limit), h.Fits, unit(h.PerVM), Num(h.Ask), h.Count)
+	each := " of " + unit(h.PerVM)
+	if h.PerVM == 1 && (u == "" || u == "addresses") {
+		each = "" // one VM uses one: INSTANCES, IN_USE_ADDRESSES
+	}
+	return fmt.Sprintf("your %s quota in %s (%s) limits bursts to %d VMs%s; request %s (%d launch options skipped in the last 24 h)",
+		h.Name(), h.Region, unit(h.Limit), h.Fits, each, Num(h.Ask), h.Count)
 }

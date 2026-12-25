@@ -70,7 +70,7 @@ func Check(lim Limits, t Totals, stop Stop, owner string, now time.Time) Decisio
 		switch {
 		case x.used >= x.max && !d.Refuse:
 			d.Refuse, d.Kind = true, x.kind
-			d.Reason = fmt.Sprintf("%s is reached (estimate %s of %s USD); new jobs are refused until %s (UTC). Ask the JobVM operator to raise the limit.",
+			d.Reason = fmt.Sprintf("%s is reached (estimate %s of %s USD); new jobs are refused until %s (UTC). Ask your JobVM administrator to raise the limit.",
 				x.what, usd(x.used), usd(x.max), x.until)
 		case x.used >= x.max*lim.soft() && x.used < x.max:
 			d.Soft = append(d.Soft, Warning{Key: x.key, Kind: x.kind,

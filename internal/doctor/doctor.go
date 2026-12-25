@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/quantile"
 	"github.com/jobvm/cli/internal/reqwork"
@@ -64,7 +65,7 @@ func runOne(ctx context.Context, c provider.Check, timeout time.Duration) (r Rep
 	go func() {
 		var res provider.Result
 		if err := reqwork.Catch("the check "+c.ID, func() error { res = c.Run(cctx); return nil }); err != nil {
-			res = provider.Result{Status: provider.Fail, Reason: err.Error()}
+			res = provider.Result{Status: provider.Fail, Reason: err.Error(), Fix: fixAgain(c.ID), Impact: ImpactUnknown}
 		}
 		done <- res
 	}()
@@ -72,10 +73,28 @@ func runOne(ctx context.Context, c provider.Check, timeout time.Duration) (r Rep
 	case res := <-done:
 		r.Result = res
 	case <-cctx.Done():
-		r.Result = provider.Result{Status: provider.Fail, Reason: "timeout after " + timeout.String()}
+		r.Result = provider.Result{Status: provider.Fail, Reason: "timeout after " + timeout.String(), Fix: fixAgain(c.ID), Impact: ImpactUnknown}
 	}
+	if (r.Status == provider.Warn || r.Status == provider.Fail) && strings.TrimSpace(r.Fix) == "" {
+		// Each check gives its own fix (fixtext_test.go). This is the last guard.
+		r.Fix = "read the reason and the details. " + fixAgain(c.ID)
+	}
+	Complete(&r)
 	r.Duration = time.Since(start)
 	return r
+}
+
+// fixAgain is the fix of a check that did not end, or that has no fix.
+func fixAgain(id string) string {
+	cmd := "jobvm doctor"
+	if strings.Contains(id, "hl.") {
+		cmd += " --provider homelab"
+	}
+	if StageOf(id) == Preflight {
+		cmd += " --stage preflight"
+	}
+	cmd += " --only " + id
+	return docsurl.Links("Run the check again: " + cmd + ". If the result stays, read docs/troubleshooting.md")
 }
 
 // Counts returns the number of results per status.
@@ -91,6 +110,44 @@ func Counts(rs []Report) map[provider.Status]int {
 // output without -v; FAIL lines and read errors are always there. A phone shows about 45 characters in a row.
 const maxTextDetails = 8
 
+// maxTextPass is the number of passed checks that the text output without -v
+// shows one by one.
+const maxTextPass = 5
+
+// summaryLine is the first line of the result, for a reader with no time.
+func summaryLine(c map[provider.Status]int) string {
+	n := func(k int, one, many string) string {
+		if k == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", k, many)
+	}
+	warn := n(c[provider.Warn], "warning", "warnings")
+	if f := c[provider.Fail]; f > 0 {
+		return fmt.Sprintf("Result: %s, %s. Fix the FAIL lines first.", n(f, "check failed", "checks failed"), warn)
+	}
+	if c[provider.Warn] > 0 {
+		return fmt.Sprintf("Result: no check failed, %s. A warning does not stop your jobs.", warn)
+	}
+	return "Result: no check failed, no warnings."
+}
+
+// warnLines are the details of a WARN in the text without -v: only the lines
+// that the fix names, and the read errors.
+func warnLines(r provider.Result) (lines []string, note string) {
+	for _, d := range r.Details {
+		if (slices.Contains(r.ReadErrors, d) || fixNamesLine(r.Fix, d)) && len(lines) < maxTextDetails {
+			lines = append(lines, d)
+		}
+	}
+	if n := len(r.Details) - len(lines); n == 1 {
+		note = "1 more line"
+	} else if n > 1 {
+		note = fmt.Sprintf("%d more lines", n)
+	}
+	return lines, note
+}
+
 // WriteText prints the reports: FAIL first, then WARN, SKIP and PASS, each
 // in the order of the checks. Fix lines follow WARN, FAIL and SKIP
 // results: a SKIP fix tells how to run the check. Without verbose, a WARN
@@ -102,20 +159,33 @@ func WriteText(w io.Writer, header string, rs []Report, verbose bool) {
 	if header != "" {
 		fmt.Fprintln(w, header)
 	}
+	c := Counts(rs)
+	fmt.Fprintln(w, summaryLine(c))
 	sorted := slices.Clone(rs)
 	slices.SortStableFunc(sorted, func(a, b Report) int { return rank(b.Status) - rank(a.Status) })
+	// A long list of good results hides the others.
+	short := !verbose && c[provider.Pass] > maxTextPass
 	for _, r := range sorted {
+		if short && r.Status == provider.Pass && len(readErrorLines(r.Result)) == 0 {
+			continue
+		}
 		reason := r.Reason
-		if !verbose && r.Brief != "" {
-			reason = r.Brief
+		if !verbose && r.Headline != "" {
+			reason = r.Headline
 		}
 		fmt.Fprintf(w, "%s %s: %s\n", r.Status, r.ID, reason)
 		bad := r.Status == provider.Warn || r.Status == provider.Fail
+		if bad && r.Impact != "" {
+			fmt.Fprintf(w, "  means: %s\n", r.Impact)
+		}
 		lines, note := r.Details, ""
 		switch {
 		case verbose:
+		case r.Status == provider.Warn:
+			lines, note = warnLines(r.Result)
 		case bad:
 			lines, note = textDetails(r.Result)
+			lines = append(itemLines(r.Result), lines...)
 		default:
 			lines = readErrorLines(r.Result)
 		}
@@ -129,8 +199,39 @@ func WriteText(w io.Writer, header string, rs []Report, verbose bool) {
 			fmt.Fprintf(w, "  fix: %s\n", r.Fix)
 		}
 	}
-	c := Counts(rs)
+	if short {
+		fmt.Fprintf(w, "%d checks passed: add -v to see them\n", c[provider.Pass])
+	}
 	fmt.Fprintf(w, "%d pass, %d warn, %d fail, %d skip\n", c[provider.Pass], c[provider.Warn], c[provider.Fail], c[provider.Skip])
+}
+
+// maxTextItems limits the item lines of one check in the short text output.
+const maxTextItems = 8
+
+// itemLines are the lines of the items that have a value now. The other
+// items come from the details, so the output has them already. Without
+// items, the line is the reason, when the headline cut a part of it.
+func itemLines(r provider.Result) (out []string) {
+	for _, it := range r.Items {
+		if it.Now == "" {
+			continue
+		}
+		l := strings.TrimSpace(it.Name+" "+it.Where) + ": now " + it.Now
+		if it.Want != "" {
+			l += ", wanted " + it.Want
+		}
+		if it.Problem != "" {
+			l += ". " + it.Problem
+		}
+		out = append(out, l)
+	}
+	if n := len(out) - maxTextItems; n > 0 {
+		out = append(out[:maxTextItems], fmt.Sprintf("%d more rows: add -v", n))
+	}
+	if len(r.Items) == 0 && r.Headline != "" && r.Headline != r.Reason {
+		return []string{r.Reason}
+	}
+	return out
 }
 
 // readErrorLines returns the details that tell about a failed read.
@@ -156,6 +257,7 @@ func textDetails(r provider.Result) (lines []string, note string) {
 		case hasPrefix(d, "FAIL "), slices.Contains(r.ReadErrors, d):
 			lines = append(lines, d)
 		case hasPrefix(d, "ok ", "PASS ", "INFO "):
+		case hasPrefix(d, "WARN ") && len(itemLines(r)) > 0:
 		case fixNamesLine(r.Fix, d):
 			named = append(named, d)
 		default:

@@ -19,7 +19,8 @@ func TestWantsProgress(t *testing.T) {
 		"usage --project p --json":       false,
 		"usage -json --project p":        false,
 		"usage --json=true --project p":  false,
-		"install --project p":            false,
+		"install --project p":            true,
+		"install --project p --json":     false,
 		"mcp --project p":                false,
 		"":                               false,
 	} {

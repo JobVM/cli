@@ -66,7 +66,7 @@ type Preflight struct {
 
 // Checks returns the preflight checks. Their IDs start with "pre.".
 func (p *Preflight) Checks() []provider.Check {
-	return []provider.Check{
+	cs := []provider.Check{
 		{ID: "pre.gcp.project", Title: "Credentials can read the project", Run: p.checkProject},
 		{ID: "pre.gcp.billing", Title: "Billing is enabled", Run: p.billing},
 		{ID: "pre.gcp.apis", Title: "APIs are on or can be turned on", Run: p.apis},
@@ -76,6 +76,10 @@ func (p *Preflight) Checks() []provider.Check {
 		{ID: "pre.gcp.controller-image", Title: "The controller image exists", Run: p.controllerImage},
 		{ID: "pre.gcp.installs", Title: "No other install in the project has the same env", Run: p.installsPre},
 	}
+	for i := range cs {
+		cs[i] = fillID(cs[i])
+	}
+	return cs
 }
 
 // DefaultEgress is the egress of a new network when the egress variable
@@ -166,7 +170,8 @@ func (p *Preflight) checkProject(ctx context.Context) provider.Result {
 	// gcloud token. A manual terraform or tofu run fails in init.
 	if h, ok := p.API.(*HTTPAPI); ok && h.Token != "" {
 		r.Status = provider.Warn
-		r.Reason += "; no Application Default Credentials: the checks use a gcloud token. jobvm install gives tofu or terraform a gcloud token, but your own tofu or terraform commands fail in init"
+		r.Details = append(r.Details, r.Reason+" with a gcloud token")
+		r.Reason = "no Application Default Credentials: your own terraform or tofu commands will fail in init (jobvm install works: it gives them a gcloud token)"
 		r.Fix = "gcloud auth application-default login"
 	}
 	return r
@@ -185,7 +190,7 @@ func (p *Preflight) billing(ctx context.Context) provider.Result {
 			}
 			return provider.Result{Status: provider.Skip, Reason: "cannot read the billing info: " + core.Trunc(err.Error(), 120), Fix: fix}
 		}
-		return apiErr("get billing info", err)
+		return readErr(false, p.Project, "get billing info", err)
 	}
 	if !b.BillingEnabled {
 		return fail("gcloud billing projects link "+p.Project+" --billing-account=ACCOUNT_ID", "billing is off for %s", p.Project)
@@ -252,7 +257,7 @@ func (p *Preflight) apis(ctx context.Context) provider.Result {
 			return provider.Result{Status: provider.Skip, Fix: newProjectFix(p.Project),
 				Reason: "list services: cannot use project " + p.Project + " yet: " + core.Trunc(err.Error(), 120)}
 		}
-		return apiErr("list services", err)
+		return readErr(false, p.Project, "list services", err)
 	}
 	var boot, rest []string
 	for _, a := range bootstrapAPIs {
@@ -371,7 +376,7 @@ func (p *Preflight) iam(ctx context.Context) provider.Result {
 	err := p.API.Post(ctx, crmAPI+"projects/"+p.Project+":testIamPermissions",
 		map[string]any{"permissions": applyPerms}, &out)
 	if err != nil {
-		return apiErr("testIamPermissions", err)
+		return readErr(false, p.Project, "read the permissions of your account", err)
 	}
 	var missing, roles []string
 	for _, ap := range applyPermRoles {
@@ -719,7 +724,7 @@ func (p *Preflight) quota(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("gcloud compute regions list", "region %s does not exist", p.Region)
 		}
-		return apiErr("get region", err)
+		return readErr(false, p.Project, "get region", err)
 	}
 	f := &Facts{Name: p.Name, Project: p.Project, Region: p.Region, Env: map[string]string{}, Params: p.Params}
 	if f.Params == nil {
@@ -734,6 +739,10 @@ func (p *Preflight) quota(ctx context.Context) provider.Result {
 	if region.Status != "" && region.Status != "UP" {
 		r.Status = core.Worse(r.Status, provider.Warn)
 		r.Details = append([]string{"region status: " + region.Status}, r.Details...)
+		if r.Fix == "" {
+			r.Reason = "the region " + p.Region + " has the status " + region.Status + "; " + r.Reason
+			r.Fix = "wait until the region is UP (gcloud compute regions describe " + p.Region + " --project " + p.Project + "), or choose another --region"
+		}
 	}
 	return r
 }
@@ -776,14 +785,14 @@ func (p *Preflight) controllerImage(ctx context.Context) provider.Result {
 		if IsDenied(err) {
 			return skip("cannot read the repository %s: %v", repo, core.Trunc(err.Error(), 80))
 		}
-		return apiErr("get repository", err)
+		return readErr(false, p.Project, "get repository", err)
 	}
 	tagPath := repoPath + "/packages/" + url.PathEscape(pkg) + "/tags/" + url.PathEscape(tag)
 	if err := p.API.Get(ctx, registryAPI+tagPath, &map[string]any{}); err != nil {
 		if IsNotFound(err) {
 			return fail(build, "tag %s of %s is not pushed", tag, pkg)
 		}
-		return apiErr("get tag", err)
+		return readErr(false, p.Project, "get tag", err)
 	}
 	return pass("%s:%s exists", pkg, tag)
 }

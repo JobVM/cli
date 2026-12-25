@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jobvm/cli/provider"
 )
 
 // ProfileFile is the full report in the folder of the per-job files.
@@ -32,14 +34,14 @@ const MaxProfileJSON = 32<<10 - 512
 // per-job files at their size limit. job.timeline gets <name>_cut: true.
 var FileCutNames = []string{"net", "inventory", "build", "cache_use", "profile", "steps"}
 
-// ProfileFolders returns the gs:// folders of the per-job files of a VM
+// ProfileFolders returns the folders of the per-job files of a VM
 // by the folder date rule: PREFIX/YYYY-MM-DD/VM with the UTC date of the
 // launch of the job (VM metadata jobvm-launch-at), then the next day. A
 // plugin of 2026-11-27 or older used the date of its start, which can be
 // after midnight. nil without an upload URL, a VM name or a launch time.
 func ProfileFolders(uploadURL, vm string, launch time.Time) []string {
 	u := strings.TrimRight(uploadURL, "/")
-	if !strings.HasPrefix(u, "gs://") || len(u) <= len("gs://") || vm == "" || strings.ContainsAny(vm, "/.") || launch.IsZero() {
+	if _, ok := provider.ParseFileLocation(u); !ok || vm == "" || strings.ContainsAny(vm, "/.") || launch.IsZero() {
 		return nil
 	}
 	d := launch.UTC()

@@ -479,3 +479,15 @@ func TestPoolEffectiveMode(t *testing.T) {
 		}
 	}
 }
+
+func TestIsBuiltin(t *testing.T) {
+	c, err := Load(`{"presets":{"ci":{"labels":"cpu=4"},"2cpu-linux-x64":{"labels":"cpu=2/ram=16"}}}`, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"ci": false, "2cpu-linux-x64": false, "4cpu-linux-x64": true, "none": false} {
+		if c.IsBuiltin(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
+}

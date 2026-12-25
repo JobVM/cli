@@ -21,6 +21,10 @@ var cliSubs = map[string][]string{
 	"quota":     {"plan", "request", "status"},
 	"spend":     {"status", "resume"},
 	"control":   {"status", "set-mode"},
+	"cost":      {"report"},
+	"jobs":      {"show", "rerun"},
+	"markers":   {"list", "show", "add", "remove", "ignore", "use"},
+	"repos":     {"show"},
 	"license":   {"status", "extend", "install"},
 	"telemetry": {"show", "history"},
 	"cache":     {"report"},
@@ -83,9 +87,9 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 	}
 	// All flags of all commands, for the text that names no command.
 	all := map[string]bool{}
-	cmds := []string{"install", "init", "doctor", "status", "logs", "upgrade", "cost",
+	cmds := []string{"install", "apply", "init", "doctor", "status", "console", "overview", "github", "capacity", "jobs", "repos", "alerts", "report", "fleet", "settings", "audit", "logs", "upgrade", "cost", "trends",
 		"quota", "spend", "control", "usage", "license", "events", "timeline",
-		"rightsize", "cache", "insights", "optimize", "migrate", "uninstall", "mcp",
+		"rightsize", "cache", "insights", "optimize", "markers", "migrate", "uninstall", "mcp",
 		"telemetry", "prices", "attest", "setup", "version"}
 	byCmd := map[string]map[string]bool{}
 	for _, c := range cmds {

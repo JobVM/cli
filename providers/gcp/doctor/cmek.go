@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jobvm/cli/internal/docsurl"
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -49,7 +50,7 @@ func (c *Checker) cmek(ctx context.Context) (out provider.Result) {
 	case IsDenied(err):
 		details = append(details, readErrs.Line("cannot read the key (roles/cloudkms.viewer on the key shows its state)"))
 	case err != nil:
-		return apiErr("get key", err)
+		return c.apiErr("get key", err)
 	default:
 		if k.Purpose != "" && k.Purpose != "ENCRYPT_DECRYPT" {
 			problems = append(problems, "the key purpose is "+k.Purpose+", not ENCRYPT_DECRYPT")
@@ -78,7 +79,7 @@ func (c *Checker) cmek(ctx context.Context) (out provider.Result) {
 		case IsDenied(err):
 			details = append(details, readErrs.Line("cannot read the IAM policy of the key: service agent roles not checked"))
 		case err != nil:
-			return apiErr("get key IAM policy", err)
+			return c.apiErr("get key IAM policy", err)
 		default:
 			names := make([]string, 0, len(agents))
 			for n := range agents {
@@ -138,6 +139,7 @@ func (c *Checker) cmek(ctx context.Context) (out provider.Result) {
 	}
 	if len(problems) > 0 {
 		r := fail(fix, "%s", problems[0])
+		r.Items = core.FactItems(provider.Medium, problems...)
 		r.Details = append(problems[1:], details...)
 		return r
 	}

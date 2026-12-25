@@ -5,9 +5,13 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
@@ -18,7 +22,7 @@ func TestCostFilter(t *testing.T) {
 	since := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	f := CostFilter(provider.CostQuery{Name: "jobvm", Since: since, Repo: "acme/web"})
 	for _, want := range []string{`resource.labels.service_name=("jobvm-controller" OR "jobvm-tasks")`, `jsonPayload.message="cost: job estimate"`,
-		`timestamp>="2026-11-20T12:00:00Z"`, `jsonPayload.repo:"acme/web"`} {
+		`timestamp>="2026-11-20T12:00:00Z"`, `(jsonPayload.repo:"acme/web" OR jsonPayload.ran_repo:"acme/web")`} {
 		if !strings.Contains(f, want) {
 			t.Errorf("filter %s: no %s", f, want)
 		}
@@ -76,6 +80,85 @@ func TestEstimatesFromLogs(t *testing.T) {
 	if err != nil || len(recs) != 0 {
 		t.Errorf("no data: %v %v", recs, err)
 	}
+}
+
+// A long period is read in windows at the same time: each line one time, the
+// newest first, and in less time than one page after the other.
+func TestEstimatesTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Now()
+		l := &timeLogs{cap: 100, took: time.Second}
+		for i := range 2000 {
+			l.lines = append(l.lines, timeLine{at: at.Add(-time.Duration(i) * 5 * time.Minute), id: strconv.Itoa(i)})
+		}
+		api := postFunc(func(body any, out any) error {
+			var page struct {
+				Entries []map[string]any `json:"entries"`
+				Next    string           `json:"nextPageToken,omitempty"`
+			}
+			if err := l.Post(t.Context(), "", body, &page); err != nil {
+				return err
+			}
+			for _, e := range page.Entries {
+				e["jsonPayload"] = map[string]any{"message": cost.LogMessage, "job": e["insertId"], "repo": "acme/web", "usd": 0.5}
+			}
+			b, err := json.Marshal(page)
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(b, out)
+		})
+		recs, err := (&CostSource{API: api}).Estimates(t.Context(), provider.CostQuery{Project: "p1", Since: at.Add(-7 * 24 * time.Hour)})
+		if err != nil || len(recs) != 2000 {
+			t.Fatalf("%d records, %v", len(recs), err)
+		}
+		for i, r := range recs {
+			if r.Job != strconv.Itoa(i) {
+				t.Fatalf("record %d is of job %s", i, r.Job)
+			}
+		}
+		if d := time.Since(at); d > 10*time.Second { // 20 s one page after the other
+			t.Errorf("the read took %s", d)
+		}
+	})
+}
+
+// The two borders have the full time: a read that goes on from the last line
+// must not count it two times. An older read order gives the oldest first.
+func TestReadCostLines(t *testing.T) {
+	since := time.Date(2026, 11, 21, 8, 0, 0, 123456789, time.UTC)
+	var bodies []map[string]any
+	api := postFunc(func(body any, out any) error {
+		bodies = append(bodies, body.(map[string]any))
+		return json.Unmarshal([]byte(`{"entries":[{"timestamp":"2026-11-21T08:00:01Z","jsonPayload":{"message":"cost: job estimate","job":"42","repo":"acme/web","usd":0.5,"workflow_path":".github/workflows/ci.yml","start_seconds":21.5,"job_seconds":60}}]}`), out)
+	})
+	var got []provider.CostRecord
+	for _, newest := range []bool{true, false} {
+		if err := ReadCostLines(t.Context(), api, provider.CostQuery{Project: "p1", Name: "ci", Since: since}, since.Add(time.Hour), newest, 10,
+			func(r provider.CostRecord) error { got = append(got, r); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, _ := bodies[0]["filter"].(string)
+	for _, want := range []string{`timestamp>="2026-11-21T08:00:00.123456789Z"`, `timestamp<"2026-11-21T09:00:00.123456789Z"`, `"ci-controller"`} {
+		if !strings.Contains(f, want) {
+			t.Errorf("filter %s: no %s", f, want)
+		}
+	}
+	if bodies[0]["orderBy"] != "timestamp desc" || bodies[1]["orderBy"] != "timestamp asc" {
+		t.Errorf("order %v, %v", bodies[0]["orderBy"], bodies[1]["orderBy"])
+	}
+	if len(got) != 2 || got[0].WorkflowPath != ".github/workflows/ci.yml" || got[0].StartSeconds != 21.5 || got[0].JobSeconds != 60 {
+		t.Errorf("records %+v", got)
+	}
+}
+
+// postFunc is an API that answers each POST.
+type postFunc func(body, out any) error
+
+func (f postFunc) Get(context.Context, string, any) error { return errors.New("no GET") }
+func (f postFunc) Post(_ context.Context, _ string, body, out any) error {
+	return f(body, out)
 }
 
 func TestBillingQuery(t *testing.T) {

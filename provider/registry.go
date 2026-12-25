@@ -79,6 +79,14 @@ func Register(kind Kind, name string, factory any) {
 		if _, ok := factory.(CostFactory); !ok {
 			panic(fmt.Sprintf("provider: Register %s/%s: the factory must be a provider.CostFactory, not %T", kind, name, factory))
 		}
+	case KindConsoleDB:
+		if _, ok := factory.(ConsoleDBFactory); !ok {
+			panic(fmt.Sprintf("provider: Register %s/%s: the factory must be a provider.ConsoleDBFactory, not %T", kind, name, factory))
+		}
+	case KindJobFiles:
+		if _, ok := factory.(JobFilesFactory); !ok {
+			panic(fmt.Sprintf("provider: Register %s/%s: the factory must be a provider.JobFilesFactory, not %T", kind, name, factory))
+		}
 	default:
 		if _, ok := factory.(ComponentFactory); !ok {
 			panic(fmt.Sprintf("provider: Register %s/%s: the factory must be a provider.ComponentFactory, not %T", kind, name, factory))

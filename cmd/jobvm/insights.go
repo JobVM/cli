@@ -8,10 +8,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"math"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
@@ -62,7 +62,7 @@ type insightsFindingsReport struct {
 func insightsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("insights", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, insightsUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, insightsUsage) }
 	var c common
 	c.bind(fs)
 	source := fs.String("source", insights.SourceViews, "data source: views (BigQuery daily_rollup and regressions) or findings (console API)")
@@ -240,12 +240,13 @@ func printInsightsFindings(out io.Writer, install string, rep optimizewire.Facts
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "RANK\tID\tRULE/KIND\tSCOPE\tUSD/30D\tMIN/30D\tBASIS\tCONFIDENCE\tCHANGE")
+	tw := texttable.New(out, 0)
+	fmt.Fprintln(tw, "RANK\tID\tFINDING\tWHERE\tUSD/30D\tMIN/30D\tBASIS\tCONFIDENCE\tCHANGE")
 	for i, f := range rep.Findings {
-		fmt.Fprintf(tw, "%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			i+1, f.ID, textcut.Printable(f.Rule), textcut.Printable(f.Kind),
-			textcut.Printable(f.Scope.String()), usd30(f.Saving), min30(f.Saving),
+		a := optimizewire.AdviceOf(f)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			i+1, f.ID, textcut.Printable(a.Headline), textcut.Printable(a.Where),
+			usd30(f.Saving), min30(f.Saving),
 			basisCell(f.Saving), f.Confidence, textcut.Printable(changeText(f.Change)))
 	}
 	tw.Flush()

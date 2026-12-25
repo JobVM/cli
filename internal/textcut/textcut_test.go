@@ -65,3 +65,22 @@ func TestPrintable(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestWords(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		n    int
+		want string
+	}{
+		{"one two", 7, "one two"},
+		{"one two three", 10, "one two..."},
+		{"one two three", 12, "one two..."},
+		{"one two three", 8, "one..."},
+		{"été été été", 10, "été été..."},
+		{"abcdefghij", 6, "abc..."},
+	} {
+		if got := Words(c.s, c.n, "..."); got != c.want {
+			t.Errorf("Words(%q, %d) = %q, want %q", c.s, c.n, got, c.want)
+		}
+	}
+}

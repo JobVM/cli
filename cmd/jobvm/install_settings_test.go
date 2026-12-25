@@ -66,7 +66,7 @@ func TestInstallSecond(t *testing.T) {
 			t.Errorf("no %q in main.tf:\n%s", w, main)
 		}
 	}
-	for _, w := range []string{"runs-on: jobvm/cpu=2/env=test ", "settings: env test, max_vms 2, max_vcpus 0 (no cap), egress nat"} {
+	for _, w := range []string{"runs-on: jobvm/cpu=2/env=test", "settings: env test, max_vms 2, max_vcpus 0 (no cap), egress nat"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("no %q in:\n%s", w, s)
 		}
@@ -108,7 +108,7 @@ func TestInstallSettingsDiffer(t *testing.T) {
 		{"env same", []string{"--env", "test"}, []string{"--env", "TEST"}, [2]string{}, nil},
 		{"env expression", []string{"--env", "test"}, []string{"--env", "test"}, [2]string{`"test"`, "var.env"}, []string{"main.tf sets env with an expression", "leave out --env"}},
 		{"max_vms", []string{"--max-vms", "2"}, []string{"--max-vms", "50"}, [2]string{}, []string{"main.tf has max_vms = 2", "--max-vms 50", "set max_vms = 50 in main.tf"}},
-		{"max_vms edited", nil, []string{"--max-vms", "10"}, [2]string{"= 10\n", "= 40 # more\n"}, []string{"main.tf has max_vms = 40"}},
+		{"max_vms edited", nil, []string{"--max-vms", "10"}, [2]string{"= 8\n", "= 40 # more\n"}, []string{"main.tf has max_vms = 40"}},
 		{"max_vms no cap", []string{"--max-vms", "0"}, []string{"--max-vms", "0"}, [2]string{}, nil},
 		{"max_vms no line", []string{"--max-vms", "0"}, []string{"--max-vms", "5"}, [2]string{}, []string{"main.tf has no max_vms line (the default is 0)"}},
 		{"egress", []string{"--egress", "nat"}, []string{"--egress", "self_nat"}, [2]string{}, []string{`main.tf has egress = "nat"`, `set egress = "self_nat" in main.tf`}},
@@ -184,7 +184,7 @@ func TestInstallJSONSettings(t *testing.T) {
 		}
 	}
 	d, _, _, _ := runInstallJSON(t, installArgs(t.TempDir(), "--yes", "--json")...)
-	check(d, "production", 10, "external_ip")
+	check(d, "production", 8, "external_ip")
 	d, _, _, _ = runInstallJSON(t, installArgs(dir, "--yes", "--json", "--env", "test", "--max-vms", "2", "--egress", "nat")...)
 	check(d, "test", 2, "nat")
 	if !strings.Contains(d.ApproveCommand, " --egress nat --env test --max-vms 2 ") {

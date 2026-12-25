@@ -83,8 +83,8 @@ func TestRunnerScopePerOwner(t *testing.T) {
 	// An owner without an installation: the type from GET /users/NAME.
 	gc.Install.Owners = []string{"acme", "ghost-org"}
 	r = check(t, gc, "gh.runner-scope")
-	expect(t, r, provider.Warn, "ghost-org has no installation of the App")
-	expect(t, r, provider.Warn, "ghost-org: account Organization")
+	// gh.auth has the FAIL for this owner.
+	expect(t, r, provider.Pass, "ghost-org: account Organization")
 
 	// No secret value in the result.
 	all := r.Reason + r.Fix + strings.Join(r.Details, " ")

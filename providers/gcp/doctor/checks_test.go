@@ -6,8 +6,11 @@ package doctor
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +47,9 @@ func TestHealthyInstallPasses(t *testing.T) {
 		}
 		if ch.ID == "gcp.state-lifecycle" && r.Status == provider.Skip {
 			continue // the healthy install has no state bucket (statelifecycle_test.go)
+		}
+		if ch.ID == "gcp.console-database" && r.Status == provider.Skip {
+			continue // the healthy install has no console database (consoledb_test.go)
 		}
 		if ch.ID == "gcp.insights-coverage" && r.Status == provider.Skip {
 			continue // the healthy install has no insights dataset (insights_test.go)
@@ -523,6 +529,21 @@ func TestVMs(t *testing.T) {
 	}
 }
 
+// TestListRunnersLabels: the page Fleet of the console reads these labels.
+func TestListRunnersLabels(t *testing.T) {
+	f := healthy("https://c.example")
+	v := vm("jobvm-5", "RUNNING", time.Minute, sub)
+	for k, x := range map[string]string{"jobvm-fleet": "release", "jobvm-preset": "ci", "jobvm-pool": "runner-ci", provider.LabelJob: "5", "jobvm-taken": "1700000000"} {
+		v["labels"].(map[string]string)[k] = x
+	}
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
+		"zones/us-central1-a": map[string]any{"instances": []any{v}}}})
+	rs, err := ListRunners(context.Background(), f, proj, reg)
+	if err != nil || len(rs) != 1 || rs[0].Fleet != "release" || rs[0].Preset != "ci" || rs[0].Pool != "runner-ci" || rs[0].Job != "5" || rs[0].Taken.Unix() != 1700000000 {
+		t.Errorf("%+v %v", rs, err)
+	}
+}
+
 func TestJanitor(t *testing.T) {
 	srv := statusServer(t, 200)
 	f := healthy(srv.URL)
@@ -558,6 +579,49 @@ func TestErrors(t *testing.T) {
 	want(t, r, provider.Fail, "6x (1h: 6) E task: failure: launch job N: boom")
 	want(t, r, provider.Fail, "Quota 'N2D_CPUS' exceeded")
 	want(t, r, provider.Fail, "HTTP 500 /tasks/launch")
+}
+
+// TestErrorsManyWarnings: with more warnings than one read has, an older error
+// still counts.
+func TestErrorsManyWarnings(t *testing.T) {
+	line := func(at time.Time, sev string) LogEntry {
+		return LogEntry{Timestamp: at, Severity: sev, JSONPayload: map[string]any{"message": sev + " line"}}
+	}
+	api := &sevAPI{API: healthy(statusServer(t, 200).URL)}
+	for i := range 3500 {
+		api.es = append(api.es, line(now.Add(-time.Duration(i)*time.Second), "WARNING"))
+	}
+	api.es = append(api.es, line(now.Add(-20*time.Hour), "ERROR"))
+	c := &Checker{API: api, F: &Facts{Project: proj, Name: "jobvm"}, Now: func() time.Time { return now }}
+	want(t, c.errors(t.Context()), provider.Warn, "1 errors in 24h (0 in 1h), at least 3000 warnings")
+}
+
+// sevAPI is a Cloud Logging with the severity filter and pages.
+type sevAPI struct {
+	API
+	es []LogEntry
+}
+
+func (a *sevAPI) Post(_ context.Context, _ string, body, out any) error {
+	b := body.(map[string]any)
+	filter := b["filter"].(string)
+	es := slices.DeleteFunc(slices.Clone(a.es), func(e LogEntry) bool {
+		return strings.Contains(filter, "severity>=ERROR") && e.Severity != "ERROR"
+	})
+	from := 0
+	if s, ok := b["pageToken"].(string); ok {
+		from, _ = strconv.Atoi(s)
+	}
+	to := min(len(es), from+b["pageSize"].(int))
+	page := map[string]any{"entries": es[from:to]}
+	if to < len(es) {
+		page["nextPageToken"] = strconv.Itoa(to)
+	}
+	j, err := json.Marshal(page)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(j, out)
 }
 
 func TestTerraform(t *testing.T) {

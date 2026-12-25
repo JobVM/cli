@@ -30,12 +30,15 @@ func TestRightsizeCmd(t *testing.T) {
 		return 0, 0
 	}
 	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
+		if event == "job.failure" { // an OOM kill keeps the memory
+			return nil, nil
+		}
 		if event != "job.usage" {
 			t.Errorf("event %q", event)
 		}
 		var rs []events.Record
-		for range 14 { // one hour each on n2d-standard-8, spot; 1.6 vCPUs, 6 GB
-			rs = append(rs, events.Record{Time: at, Event: event, Reason: "sampled", Repo: "acme/web", Workflow: "ci",
+		for i := range 14 { // one hour each on n2d-standard-8, spot; 1.6 vCPUs, 6 GB
+			rs = append(rs, events.Record{Time: at.Add(time.Duration(i) * 6 * time.Hour), Event: event, Reason: "sampled", Repo: "acme/web", Workflow: "ci",
 				JobName: "build", Machine: "n2d-standard-8", Zone: "us-central1-a", Spot: "true",
 				Details: map[string]any{"vcpus": float64(8), "mem_total_mb": float64(32768), "cpu_p95_pm": float64(200),
 					"mem_max_mb": float64(6144), "job_ms": float64(3_600_000), "req_cpu": float64(8)}})
@@ -54,7 +57,7 @@ func TestRightsizeCmd(t *testing.T) {
 	s := out.String()
 	// 14 h in 14 days -> 30 h per 30 days; spot 0.08 -> 0.04 USD/h saves 1.20.
 	for _, want := range []string{"15 sampled jobs in 2 groups", "cpu=8 → cpu=4", "1.6 of 8 (20 %)", "1.20",
-		"about 1.20 USD per 30 days", "JobVM changes no shape"} {
+		"about 1.20 USD per 30 days", "6.0 GB", "14 jobs on ", "Not enough data yet: 1 group.", "JobVM changes no shape"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output lacks %q:\n%s", want, s)
 		}
@@ -70,7 +73,7 @@ func TestRightsizeCmd(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil || rep.Jobs != 15 || len(rep.Suggestions) != 2 || rep.SaveUSDMonth != 1.2 {
 		t.Fatalf("json %+v %v", rep, err)
 	}
-	if rep.Suggestions[1].JobName != "test" || rep.Suggestions[1].Notes[0] != "cpu_bound" {
+	if rep.Suggestions[1].JobName != "test" || !rep.Suggestions[1].NotEnough {
 		t.Errorf("second group %+v", rep.Suggestions[1])
 	}
 }

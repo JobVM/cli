@@ -35,6 +35,7 @@ type Service struct {
 	URI      string            `json:"uri"`
 	URLs     []string          `json:"urls"`
 	Labels   map[string]string `json:"labels"`
+	Updated  time.Time         `json:"updateTime"` // of the last change, thus of the newest revision
 	Template struct {
 		ServiceAccount string `json:"serviceAccount"`
 		// Scaling: the minimum instances of the revision

@@ -112,3 +112,24 @@ func TestCheckRunAnnotations(t *testing.T) {
 		t.Fatalf("annotations %+v err %v", got, err)
 	}
 }
+
+func TestUpdateCheckRun(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PATCH" || r.URL.Path != "/repos/acme/web/check-runs/99" {
+			t.Errorf("call %s %s", r.Method, r.URL.Path)
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"id":99}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: StaticToken("t")}
+	err := c.UpdateCheckRun(context.Background(), Target{Owner: "acme", Repo: "web", InstallationID: 7}, 99,
+		CheckRun{Name: "n", HeadSHA: "abc", Conclusion: "success", Title: "T", Summary: "S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, sha := got["head_sha"]; sha || got["status"] != "completed" || got["conclusion"] != "success" || got["output"].(map[string]any)["title"] != "T" {
+		t.Errorf("body %v", got)
+	}
+}

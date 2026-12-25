@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,28 +43,28 @@ var licenseUsage = docsurl.Links(`usage: jobvm license status  --project P [--re
 // normal build accepts no test key (internal/license, keys.go).
 var licenseVerifier = license.DefaultVerifier
 
-// licenseEnforceTarget returns JOBVM_LICENSE_ENFORCE of the controller,
-// so that the text tells if the runner cap applies. ok is false when the
-// setting is not known. Tests replace it.
-var licenseEnforceTarget = func(ctx context.Context, c common, envFile string) (v string, ok bool) {
+// licenseEnvTarget returns the env of the controller: JOBVM_LICENSE_ENFORCE
+// tells if the runner cap applies, and JOBVM_LICENSE_REFRESH selects the
+// steps. ok is false when the settings are not known. Tests replace it.
+var licenseEnvTarget = func(ctx context.Context, c common, envFile string) (env map[string]string, ok bool) {
 	switch c.provider {
 	case "gcp":
 		api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
 		if err != nil {
-			return "", false
+			return nil, false
 		}
-		return gcpdoctor.ControllerEnv(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region}, "JOBVM_LICENSE_ENFORCE")
+		return gcpdoctor.ControllerEnv(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
 	case "homelab":
 		if envFile == "" {
 			envFile = hldoctor.DefaultEnvFile
 		}
 		env, err := hldoctor.ReadEnvFile(envFile)
 		if err != nil {
-			return "", false
+			return nil, false
 		}
-		return env["JOBVM_LICENSE_ENFORCE"], true
+		return env, true
 	}
-	return "", false
+	return nil, false
 }
 
 // licenseCmd is "jobvm license": status, extend and install.
@@ -75,7 +76,7 @@ func licenseCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	sub := args[0]
 	fs := flag.NewFlagSet("license "+sub, flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, licenseUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, licenseUsage) }
 	var c common
 	c.bindInstall(fs)
 	asJSON := fs.Bool("json", false, "print JSON (status)")
@@ -140,15 +141,19 @@ func licenseCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	if err != nil {
 		return 1, err
 	}
-	if e, ok := licenseEnforceTarget(ctx, c, *envFile); ok {
-		s.SetEnforce(e)
+	refresh := true // the default
+	if e, ok := licenseEnvTarget(ctx, c, *envFile); ok {
+		s.SetEnforce(e["JOBVM_LICENSE_ENFORCE"])
+		if v, err := strconv.ParseBool(e["JOBVM_LICENSE_REFRESH"]); err == nil {
+			refresh = v
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return 0, enc.Encode(s)
 	}
-	writeLicense(out, c, s)
+	writeLicense(out, c, s, refresh)
 	return 0, nil
 }
 
@@ -159,7 +164,19 @@ func orNone(s string) string {
 	return s
 }
 
-func writeLicense(out io.Writer, c common, s license.Status) {
+func writeLicense(out io.Writer, c common, s license.Status, refresh bool) {
+	b := s.Brief(refresh, c.provider == "homelab")
+	fmt.Fprintf(out, "License: %s\n%s\n", b.Short, b.Effect)
+	if len(b.Steps) == 0 {
+		fmt.Fprintln(out, "Nothing to do.")
+	}
+	for i, x := range b.Steps {
+		fmt.Fprintf(out, "%d. %s\n", i+1, strings.TrimSpace(x.Text+" "+x.URL))
+		if x.Command != "" {
+			fmt.Fprintf(out, "     %s\n", c.cmd(x.Command))
+		}
+	}
+	fmt.Fprintln(out, "\nDetails:")
 	fmt.Fprintf(out, "jobvm license: %s\n", c.cmd(s.Summary()))
 	fmt.Fprintf(out, "install_id: %s\n", orNone(s.InstallID))
 	if l := s.Lease; l != nil {

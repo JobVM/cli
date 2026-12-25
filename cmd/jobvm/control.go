@@ -34,7 +34,7 @@ const controlUsage = `usage: jobvm control status|set-mode --project P [--region
                           set the operator mode (writes the state object):
     active    the default: new jobs get runners
     draining  running jobs finish; no new job VM, hedge, warm pool VM or
-              pre-start VM; queued jobs stay queued
+              pre-start VM; new jobs wait
     paused    draining, and also no free runner hand-out to a waiting job,
               and the warm pools shrink to zero
 `
@@ -64,7 +64,10 @@ type controlStatus struct {
 func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fmt.Fprint(out, controlUsage)
-		if len(args) > 0 && !slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+		if len(args) > 0 {
+			if slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
+				return 0, nil
+			}
 			return 2, errors.New("put the command before the flags: jobvm control status --project P, or jobvm control set-mode MODE --reason TEXT --project P")
 		}
 		return 2, nil
@@ -84,7 +87,7 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 	asJSON := fs.Bool("json", false, "status: print JSON")
 	reason := fs.String("reason", "", "set-mode: why the mode changes (necessary; the controller log shows it)")
 	by := fs.String("by", "", "set-mode: the operator name in the state (default: $USER); a claim that nothing checks")
-	if err := fs.Parse(rest); err != nil {
+	if err := parseFlags(fs, rest, out, controlUsage); err != nil {
 		return 2, err
 	}
 	if sub == "set-mode" {
@@ -143,9 +146,9 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		case control.Active:
 			fmt.Fprintln(out, "New jobs get runners. The controller relaunches up to 1,000 held jobs within about 1 minute (the lost VM check), or at the next janitor run (every 10 minutes) when that check is off; the launch skips a job that is not queued.")
 		case control.Draining:
-			fmt.Fprintln(out, "Running jobs finish. New jobs stay queued. Idle runners go away by the usual idle rules.")
+			fmt.Fprintln(out, "Running jobs finish. New jobs wait. Idle runners go away by the usual idle rules.")
 		case control.Paused:
-			fmt.Fprintln(out, "Running jobs finish. New jobs stay queued. No free runner goes to a waiting job, and the warm pools shrink to zero.")
+			fmt.Fprintln(out, "Running jobs finish. New jobs wait. No free runner goes to a waiting job, and the warm pools shrink to zero.")
 		}
 		if after.Effective() != control.Active {
 			fmt.Fprintln(out, c.cmd("To go back: jobvm control set-mode active --reason TEXT"))
@@ -175,15 +178,15 @@ func controlCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 func writeControlStatus(out io.Writer, c common, s controlStatus) {
 	fmt.Fprintf(out, "jobvm control: %s\n", s.Mode)
 	if s.State.Seq > 0 {
-		fmt.Fprintf(out, "  set %s by %s (claimed): %q\n", s.State.At.UTC().Format(time.RFC3339), quoteOrDash(s.State.By), s.State.Reason)
+		fmt.Fprintf(out, "  set %s by %s: %q\n", s.State.At.UTC().Format(time.RFC3339), changeWho(s.State.Change), s.State.Reason)
 	} else {
 		fmt.Fprintln(out, "  never set: the default mode")
 	}
 	switch s.Mode {
 	case control.Draining:
-		fmt.Fprintln(out, "  running jobs finish; new jobs stay queued (no job VM, hedge, warm pool VM or pre-start VM)")
+		fmt.Fprintln(out, "  running jobs finish; new jobs wait (no job VM, hedge, warm pool VM or pre-start VM)")
 	case control.Paused:
-		fmt.Fprintln(out, "  running jobs finish; new jobs stay queued; no free runner hand-out; the warm pools shrink to zero")
+		fmt.Fprintln(out, "  running jobs finish; new jobs wait; no free runner hand-out; the warm pools shrink to zero")
 	}
 	if s.BudgetStop {
 		fmt.Fprintf(out, "budget stop: ACTIVE until %s; it also holds new jobs (%s)\n", s.Budget.Until.UTC().Format(time.RFC3339), c.cmd("jobvm spend status"))
@@ -202,10 +205,18 @@ func writeControlStatus(out io.Writer, c common, s controlStatus) {
 			if i >= 5 {
 				break
 			}
-			fmt.Fprintf(out, "  %s %s by %s (claimed): %q\n", h.At.UTC().Format(time.RFC3339), historyMode(h.Mode), quoteOrDash(h.By), h.Reason)
+			fmt.Fprintf(out, "  %s %s by %s: %q\n", h.At.UTC().Format(time.RFC3339), historyMode(h.Mode), changeWho(h), h.Reason)
 		}
 	}
 	fmt.Fprintf(out, "Each controller instance reads the mode again after %s.\n", s.CacheTTL)
+}
+
+// changeWho is control.Change.Who with the name as data (quoteOrDash).
+func changeWho(c control.Change) string {
+	if c.By != "" {
+		c.By = quoteOrDash(c.By)
+	}
+	return c.Who()
 }
 
 // historyMode shows the mode of an earlier change: the mode, or the

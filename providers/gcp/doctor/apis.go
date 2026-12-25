@@ -60,6 +60,8 @@ var OptionalAPIs = map[string]string{
 	"recommender.googleapis.com": "project_records = true (the default)",
 	// The module key of the runtime attestations (runtime_attestation.tf).
 	"cloudkms.googleapis.com": "runtime_attestation = true (without runtime_attestation_kms_key)",
+	// The database of the console (console_database.tf).
+	"firestore.googleapis.com": "console_database = \"default\" (the default, with the console on)",
 	// The IAP console service (console.tf).
 	"iap.googleapis.com": "console_iap_members not empty",
 }

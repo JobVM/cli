@@ -26,14 +26,18 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/firstjob"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -79,9 +83,9 @@ const installSteps = 8
 
 const installUsage = `jobvm install: install JobVM in a Google Cloud project with one command
 
-  jobvm install --project P --owner ORG [--region R] [--dir D] [--yes]
-                [--approve-apply] [--state-bucket B] [--fit-quotas]
-                [--production] [--json]
+  jobvm install [--project P] [--owner ORG] [--region R] [--dir D] [--yes]
+                [--approve-apply] [--state-bucket B]
+                [--fit-quotas[=nat|=false]] [--production] [--json]
                 [--name NAME] [--env ENV] [--max-vms N]
                 [--max-vcpus N] [--egress MODE]
 
@@ -101,7 +105,12 @@ The steps: 1. turn on the APIs, 2. preflight, 3. quota pre-check (it
 prints the requests and sends none), 4. write main.tf, 5. init and plan,
 6. apply, 7. wait for the controller, 8. the GitHub App steps.
 
-Each change asks one time. --yes answers yes, except for the apply: the
+At a terminal, jobvm install asks for a project, a region and an owner that
+no flag gives. It writes the largest max_vms that the quotas of the project can
+run now, at most 10. --max-vms N sets another value, and
+--fit-quotas=false always writes 10.
+
+Each change in the cloud asks one time. --yes answers yes, except for the apply: the
 apply always asks, unless --approve-apply is given. Run the same command
 again after a stop: it skips the done steps.
 
@@ -147,11 +156,12 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 	approve := fs.Bool("approve-apply", false, "apply the plan without a question (read the plan of an earlier run first)")
 	fs.StringVar(&o.StateBucket, "state-bucket", "", "keep the Terraform state in this GCS bucket; jobvm install creates it after a yes when it does not exist")
 	fs.StringVar(&o.StateProject, "state-project", "", "the project that owns the --state-bucket bucket, when it is not --project")
-	fs.Var(fitQuotasFlag{o}, "fit-quotas", "set max_vms and disk_default_gb to values that fit the quotas of the project (see jobvm init -h)")
+	fs.Var(fitQuotasFlag{o}, "fit-quotas", "set max_vms and disk_default_gb to values that fit the quotas of the project; on by default when --max-vms is not given; =false: no, =nat: with Cloud NAT (see jobvm init -h)")
 	fs.StringVar(&o.ModuleSource, "module-source", "", "the Terraform module source (default: the JobVM git repository at this version)")
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image (a release CLI: the public image ghcr.io/jobvm/controller, pinned by digest in the module; a dev CLI: REGION-docker.pkg.dev/PROJECT/jobvm/controller:latest)")
 	fs.StringVar(&o.IaC, "iac", "", "terraform or tofu (OpenTofu) (default: the first on PATH, terraform first)")
 	fs.BoolVar(&o.Production, "production", false, strings.TrimPrefix(productionUsage, "gcp: "))
+	fs.BoolVar(&i.noOpen, "no-browser", false, "do not open the GitHub setup page in a browser (the same: JOBVM_NO_BROWSER=1)")
 	fs.Bool("json", false, "print one JSON object on stdout at the end, and the text on stderr (for scripts and AI agents)")
 	if err := parseFlags(fs, args, out, installUsage); err != nil {
 		return 2, err
@@ -159,7 +169,9 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 	if fs.NArg() > 0 {
 		return 2, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
+	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) {
+		set[f.Name] = true
 		switch f.Name {
 		case "env":
 			o.envSet = true
@@ -169,6 +181,15 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 			o.maxVCPUsSet = true
 		}
 	})
+	// The largest limit that the project can run now, when the user gave no
+	// limit. --fit-quotas=false keeps the default.
+	if !set["max-vms"] && !set["fit-quotas"] {
+		o.FitQuotas, o.fitDefault = true, true
+	}
+	asked, err := i.fillMissing(ctx, set)
+	if err != nil {
+		return 2, err
+	}
 	// The flags first: a wrong flag is an error also with no tool on PATH.
 	iacGiven := o.IaC != ""
 	if err := o.complete(); err != nil {
@@ -185,13 +206,19 @@ func (i *installer) main(ctx context.Context, args []string) (int, error) {
 		return 2, err
 	}
 	o.CreateStateBucket = o.StateBucket != ""
-	o.in = bufio.NewReader(stdin)
+	if o.in == nil {
+		o.in = bufio.NewReader(stdin)
+	}
 	if i.json {
 		// No question with --json: an agent can have an open stdin that
 		// never gives a line. Each question gets no answer.
 		o.in = bufio.NewReader(strings.NewReader(""))
 	}
 	i.approve, i.run, i.ready = *approve, installRunner, true
+	removeOldPrivate(setupFilePrefix, setupFileLife)
+	if asked {
+		fmt.Fprintln(out, "The same command with no questions about these values: "+i.command(false, false))
+	}
 	return i.install(ctx)
 }
 
@@ -202,15 +229,17 @@ func installIaC() (string, error) {
 	if b, ok := iacOnPath(); ok {
 		return b, nil
 	}
-	return "", errors.New("no terraform or tofu on PATH: install Terraform >= 1.9 (https://developer.hashicorp.com/terraform/install) or OpenTofu >= 1.9 (https://opentofu.org/docs/intro/install/), then run jobvm install again")
+	return "", errors.New("no terraform or tofu on PATH: install Terraform >= 1.9 (https://developer.hashicorp.com/terraform/install) or OpenTofu >= 1.9 (https://opentofu.org/docs/intro/install/), then run the command again")
 }
 
 type installer struct {
 	o       *initOpts
 	out     io.Writer
 	approve bool
+	noOpen  bool // --no-browser
 	run     cmdRunner
 	n       int      // the current step
+	ap      *applier // set for "jobvm apply" (apply.go); nil: "jobvm install"
 	creds   iacCreds // the credential route of the binary (install_creds.go)
 	// The fingerprints of the plan of this run and of the last run that
 	// showed a plan (the file planSumFile). "": not known.
@@ -249,11 +278,36 @@ const exitApproval = 3
 
 func (e errStop) Error() string { return e.msg }
 
+// cmdName is the command of this run.
+func (i *installer) cmdName() string {
+	if i.ap != nil {
+		return "jobvm apply"
+	}
+	return "jobvm install"
+}
+
+// total is the number of steps.
+func (i *installer) total() int {
+	if i.ap != nil {
+		return applySteps
+	}
+	return installSteps
+}
+
+// planFile is the path of the saved plan, for a command that runs in the
+// install folder.
+func (i *installer) planFile() string {
+	if i.ap != nil {
+		return i.ap.planPath
+	}
+	return "tfplan"
+}
+
 // step starts a step. id is the stable name of the step in the JSON.
 func (i *installer) step(id, name string) {
 	i.n++
 	i.stepID, i.stepName = id, name
-	fmt.Fprintf(i.out, "\nStep %d/%d: %s\n", i.n, installSteps, name)
+	fmt.Fprintf(i.out, "\nStep %d/%d: %s\n", i.n, i.total(), name)
 }
 
 func (i *installer) say(format string, a ...any) { fmt.Fprintf(i.out, "  "+format+"\n", a...) }
@@ -273,7 +327,11 @@ func (i *installer) install(ctx context.Context) (int, error) {
 	o := i.o
 	fmt.Fprintf(i.out, "jobvm install (%s): %s in %s/%s for the GitHub owner %s, folder %s, tool %s\n",
 		version, o.Name, o.Project, o.Region, o.Owner, o.Dir, o.IaC)
-	err := i.steps(ctx)
+	return i.finish(i.steps(ctx))
+}
+
+// finish prints the end of the steps and gives the exit code.
+func (i *installer) finish(err error) (int, error) {
 	i.end = err
 	var stop errStop
 	var appr errApproval
@@ -281,16 +339,16 @@ func (i *installer) install(ctx context.Context) (int, error) {
 	case err == nil:
 		return 0, nil
 	case errors.As(err, &stop):
-		fmt.Fprintf(i.out, "\nStopped at step %d/%d: %s\nThen run jobvm install again with the same flags. When a fix names a flag, change that flag. The command skips the done steps.\n", i.n, installSteps, stop.msg)
+		fmt.Fprintf(i.out, "\nStopped at step %d/%d: %s\nThen run %s again with the same flags. When a fix names a flag, change that flag. The command skips the done steps.\n", i.n, i.total(), stop.msg, i.cmdName())
 		return 1, nil
 	case errors.As(err, &appr):
-		fmt.Fprintf(i.out, "\nStopped at step %d/%d for approval (exit code %d): %s\n", i.n, installSteps, exitApproval, appr.msg)
+		fmt.Fprintf(i.out, "\nStopped at step %d/%d for approval (exit code %d): %s\n", i.n, i.total(), exitApproval, appr.msg)
 		return exitApproval, nil
 	}
 	if i.n == 0 {
 		return 2, err
 	}
-	return 2, fmt.Errorf("step %d/%d: %w", i.n, installSteps, err)
+	return 2, fmt.Errorf("step %d/%d: %w", i.n, i.total(), err)
 }
 
 func (i *installer) steps(ctx context.Context) error {
@@ -370,9 +428,16 @@ func (i *installer) steps(ctx context.Context) error {
 		}
 	}
 
-	// 5. init and plan.
+	// 5. init and plan. From here to the end of the wait, a signal does not
+	// end the command while Terraform runs.
+	sctx, stop := stopSignals(ctx)
+	defer stop()
 	i.step("plan", o.IaC+" init and plan")
-	changes, err := i.plan(ctx, api)
+	changes, err := i.plan(sctx, api)
+	if sctx.Err() != nil {
+		i.removePlan()
+		return errSignal
+	}
 	if err != nil {
 		return err
 	}
@@ -381,20 +446,26 @@ func (i *installer) steps(ctx context.Context) error {
 	i.step("apply", o.IaC+" apply")
 	if !changes {
 		i.say("done: the plan has no changes")
-	} else if err := i.apply(ctx); err != nil {
+	} else if err := i.apply(sctx); err != nil {
+		if sctx.Err() != nil {
+			i.removePlan()
+		}
 		return err
 	}
 
 	// 7. The controller.
 	i.step("wait", "wait for the controller (doctor --stage deployed)")
-	if err := i.wait(ctx); err != nil {
+	if err := i.wait(sctx); err != nil {
 		return err
+	}
+	stop() // the next step has questions
+	if h := i.orgCacheHint(ctx); h != "" {
+		i.userStep(h)
 	}
 
 	// 8. The GitHub App.
 	i.step("github-app", "the GitHub App (in your browser)")
-	i.next()
-	return nil
+	return i.gitHubSteps(ctx, api)
 }
 
 // sameInstall checks that a main.tf is for this project, owner, region
@@ -535,6 +606,14 @@ func (i *installer) preflight(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	for k, r := range d.Checks {
+		// The tool gets a gcloud token from this command (install_creds.go).
+		if r.ID == "pre.gcp.project" && r.Status == provider.Warn && i.creds == credsGcloud {
+			d.Checks[k].Status = provider.Pass
+			d.Summary["warn"]--
+			d.Summary["pass"]++
+		}
+	}
 	i.printDoc(d)
 	if d.OK {
 		return nil
@@ -553,7 +632,9 @@ func (i *installer) preflight(ctx context.Context) error {
 	return errStop{"fix the FAIL lines above"}
 }
 
-// writeMain writes main.tf and .gitignore after a yes. It also checks
+// writeMain writes main.tf and .gitignore. It asks no question: the files
+// change nothing in the cloud, and the user reads the settings before the
+// question of the apply. It also checks
 // the state bucket (and creates it after a yes).
 func (i *installer) writeMain(ctx context.Context, api gcpdoctor.API) error {
 	o := i.o
@@ -577,9 +658,6 @@ func (i *installer) writeMain(ctx context.Context, api gcpdoctor.API) error {
 	i.say("%s", telemetryNotice("gcp"))
 	if s := licenseNotice(licenseEnforced); s != "" {
 		i.say("%s", s)
-	}
-	if !i.confirm("Write " + strings.Join(names, " and ") + "?") {
-		return errStop{"main.tf is not written"}
 	}
 	if err := o.writeInstall(files); err != nil {
 		return err
@@ -616,11 +694,20 @@ func (i *installer) tool(ctx context.Context, args ...string) (int, string, erro
 // idempotent: it keeps the installed modules and the providers of the
 // lock file, so a second init is fast.
 func (i *installer) plan(ctx context.Context, api gcpdoctor.API) (bool, error) {
+	if err := i.initTool(ctx); err != nil {
+		return false, err
+	}
+	return i.makePlan(ctx, api)
+}
+
+// initTool runs init.
+func (i *installer) initTool(ctx context.Context) error {
 	o := i.o
+	progress.Say(ctx, "runs "+o.IaC+" init")
 	i.say("running %s init (downloads the module and the providers when they are not there)", o.IaC)
 	code, s, err := i.tool(ctx, "init", "-input=false", "-no-color")
 	if err != nil {
-		return false, err
+		return err
 	}
 	if code != 0 {
 		i.toolFailed(s)
@@ -628,10 +715,18 @@ func (i *installer) plan(ctx context.Context, api gcpdoctor.API) (bool, error) {
 		if i.creds == credsNone {
 			msg += ". If it is a credentials error: " + adcFix
 		}
-		return false, errors.New(msg)
+		return errors.New(msg)
 	}
+	return nil
+}
+
+// makePlan makes the plan, checks it and prints its summary. It returns
+// true when the plan has changes.
+func (i *installer) makePlan(ctx context.Context, api gcpdoctor.API) (bool, error) {
+	o := i.o
+	progress.Say(ctx, "runs "+o.IaC+" plan")
 	i.say("running %s plan", o.IaC)
-	code, s, err = i.tool(ctx, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=tfplan")
+	code, s, err := i.tool(ctx, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out="+i.planFile())
 	if err != nil {
 		return false, err
 	}
@@ -646,42 +741,68 @@ func (i *installer) plan(ctx context.Context, api gcpdoctor.API) (bool, error) {
 	// The plan JSON can hold secret values. It stays in memory; only the
 	// addresses and the actions are printed.
 	var js bytes.Buffer
-	code, err = i.runIaC(ctx, &js, io.Discard, "show", "-json", "tfplan")
+	code, err = i.runIaC(ctx, &js, io.Discard, "show", "-json", i.planFile())
 	if err != nil {
 		return false, err
 	}
 	p, perr := parsePlan(js.Bytes())
 	sumPath := filepath.Join(o.Dir, planSumFile)
-	if b, err := os.ReadFile(sumPath); err == nil {
+	if i.ap != nil {
+		i.lastSum = i.ap.approved // no file: a file would approve a plan that nobody read
+	} else if b, err := os.ReadFile(sumPath); err == nil {
 		i.lastSum = strings.TrimSpace(string(b))
 	}
 	if code != 0 || perr != nil {
-		err = refuse("for the user: run jobvm version and "+o.IaC+" version, and use the newest patch release of each. To go on without jobvm install, "+o.byHand(),
-			"jobvm install cannot read the plan, so it cannot check that the plan changes no other install. To go on without this check, %s", o.byHand())
+		err = refuse("for the user: run jobvm version and "+o.IaC+" version, and use the newest patch release of each. To go on without "+i.cmdName()+", "+o.byHand(),
+			"%s cannot read the plan, so it cannot check that the plan changes no other install. To go on without this check, %s", i.cmdName(), o.byHand())
 	} else {
 		err = o.checkPlanOwner(ctx, api, p)
+		if err == nil && i.ap != nil {
+			err = i.checkOutside(p)
+		}
 	}
 	if err != nil {
 		// No later command must apply this plan.
 		_ = os.Remove(sumPath)
-		_ = os.Remove(filepath.Join(o.Dir, "tfplan"))
+		i.removePlan()
 		return false, err
 	}
 	i.planSum, i.planned = p.Sum(), &p
-	if err := os.WriteFile(sumPath, []byte(i.planSum+"\n"), 0o600); err != nil {
-		return false, err
+	if i.ap == nil {
+		if err := os.WriteFile(sumPath, []byte(i.planSum+"\n"), 0o600); err != nil {
+			return false, err
+		}
 	}
 	i.say("%s", p.String())
 	for _, g := range slices.Concat(p.Gone, p.Other, p.Notes) {
 		i.say("  CAUTION: %s", g)
 	}
+	for _, l := range consoleDBCost(p) {
+		i.say("  %s", l)
+	}
 	i.say("the full plan: %s", i.showPlanCmd())
+	if i.ap != nil && i.asks() {
+		i.say("the full plan, only while the question is open: %s -chdir=%s show %s", o.IaC, core.ShellQuote(o.Dir), core.ShellQuote(i.planFile()))
+	}
 	return true, nil
 }
 
-// showPlanCmd is the command that prints the saved plan.
+// showPlanCmd is the command that prints the saved plan. jobvm apply deletes
+// its plan at each end, so the command there makes a new plan.
 func (i *installer) showPlanCmd() string {
-	return i.o.IaC + " -chdir=" + core.ShellQuote(i.o.Dir) + " show tfplan"
+	if i.ap != nil {
+		return i.o.IaC + " -chdir=" + core.ShellQuote(i.o.Dir) + " plan"
+	}
+	return i.o.IaC + " -chdir=" + core.ShellQuote(i.o.Dir) + " show " + core.ShellQuote(i.planFile())
+}
+
+// removePlan deletes the saved plan: it can hold secret values.
+func (i *installer) removePlan() {
+	if i.ap != nil {
+		_ = os.RemoveAll(filepath.Dir(i.ap.planPath))
+		return
+	}
+	_ = os.Remove(filepath.Join(i.o.Dir, "tfplan"))
 }
 
 // planSummary counts the changes of a plan.
@@ -831,10 +952,52 @@ func parsePlan(b []byte) (planSummary, error) {
 	return p, nil
 }
 
+// apiWait is what the user does when a new API is not ready in an apply.
+const apiWait = "Wait 5 minutes, then run the same command again"
+
+// apiNotReady tells if Google refused a call because the API is off, or is on
+// only for some minutes: Terraform turns the APIs on in the same apply.
+func apiNotReady(s string) bool {
+	return strings.Contains(s, "SERVICE_DISABLED") || strings.Contains(s, "has not been used in project")
+}
+
+// stopSignals gives a context that ends with Ctrl-C, SIGTERM or SIGHUP. The
+// steps with Terraform look at it: the command stops after the tool ended.
+func stopSignals(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// errSignal is the stop after a signal before the apply.
+var errSignal = errStop{"a signal stopped the command. Nothing is applied, and the plan is deleted"}
+
+// readAnswer reads the answer to the question of the apply. A signal ends
+// the wait for the answer.
+func (i *installer) readAnswer(ctx context.Context) (string, error) {
+	read := make(chan string, 1)
+	go func() {
+		line, _ := i.o.in.ReadString('\n')
+		read <- line
+	}()
+	var line string
+	select {
+	case line = <-read:
+	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
+		fmt.Fprintln(i.out)
+		return "", errSignal
+	}
+	return line, nil
+}
+
 // apply applies tfplan. It always asks, unless --approve-apply is given.
 func (i *installer) apply(ctx context.Context) error {
 	o := i.o
-	if i.approve {
+	if i.ap != nil {
+		if err := i.approveApply(ctx); err != nil {
+			return err
+		}
+	} else if i.approve {
 		// --approve-apply applies only the plan that an earlier run showed
 		// (F-04 of the security review of 2026-11-27).
 		if i.lastSum == "" || i.planSum == "" {
@@ -846,27 +1009,43 @@ func (i *installer) apply(ctx context.Context) error {
 		i.say("--approve-apply: no question")
 	} else {
 		fmt.Fprintf(i.out, "  Apply this plan in %s? Type yes: ", o.Project)
-		line, _ := o.in.ReadString('\n')
+		line, err := i.readAnswer(ctx)
+		if err != nil {
+			return err
+		}
 		if strings.TrimSpace(line) != "yes" {
 			fmt.Fprintln(i.out)
 			return errApproval{"the plan is not applied. Read it (" + i.showPlanCmd() + "), then answer yes, or give --approve-apply"}
 		}
 	}
-	i.say("running %s apply (5 to 10 minutes)", o.IaC)
-	code, s, err := i.tool(ctx, "apply", "-input=false", "-no-color", "tfplan")
+	if ctx.Err() != nil {
+		return errSignal
+	}
+	i.say("running %s apply (%s)", o.IaC, map[bool]string{true: "a new controller revision needs 1 to 3 minutes", false: "5 to 10 minutes"}[i.ap != nil])
+	code, s, err := i.applyTool(ctx, "apply", "-input=false", "-no-color", i.planFile())
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		i.toolFailed(s)
-		return fmt.Errorf("%s apply failed (exit %d). Fix the error above, then run jobvm install again: it plans again", o.IaC, code)
+		if apiNotReady(s) {
+			return fmt.Errorf("%s apply failed (exit %d): a Google Cloud API that is new in the project is not ready yet. "+apiWait+"; it continues where it stopped", o.IaC, code)
+		}
+		return fmt.Errorf("%s apply failed (exit %d). Fix the error above, then run %s again: it plans again", o.IaC, code, i.cmdName())
 	}
 	for _, l := range strings.Split(s, "\n") {
 		if strings.HasPrefix(l, "Apply complete!") {
 			i.say("%s", l)
 		}
 	}
+	if i.ap != nil {
+		i.removeOldPlans(0) // no earlier plan is good after an apply
+	}
+	i.removePlan()
 	_ = os.Remove(filepath.Join(o.Dir, planSumFile))
+	if ctx.Err() != nil {
+		return errStop{"a signal stopped the command after the apply. It did not wait for the controller. Check it: " + o.doctorCmd("deployed")}
+	}
 	return nil
 }
 
@@ -881,7 +1060,11 @@ func (i *installer) wait(ctx context.Context) error {
 	var err error
 	for n := range installPolls {
 		if n > 0 {
+			progress.Begin(ctx, "waits for the controller", 0)
 			initSleep(installPoll)
+		}
+		if ctx.Err() != nil {
+			return errStop{"a signal stopped the wait for the controller. Check it: " + o.doctorCmd("deployed")}
 		}
 		d, err = i.doctorDoc(ctx, "deployed", "--tf", o.Dir)
 		if err != nil {
@@ -889,7 +1072,7 @@ func (i *installer) wait(ctx context.Context) error {
 			continue
 		}
 		if !d.OK {
-			i.say("wait %d/%d: %s", n+1, installPolls, failSummary(d))
+			i.say("not ready yet after %s; this is normal for some minutes. JobVM waits for: %s", time.Duration(n)*installPoll, waitsFor(d))
 		}
 		if d.OK {
 			i.printDoc(d)
@@ -937,21 +1120,25 @@ func lastingFails(d core.Doc) []string {
 	return ids
 }
 
-// failSummary is the short state of a wait: the number of FAIL checks
-// and their IDs, for example "2 FAIL (gcp.run, gcp.cache)".
-func failSummary(d core.Doc) string {
-	var ids []string
+// waitsFor names the checks that do not pass yet, for example "Controller
+// service (gcp.run), Cache bundle (gcp.cache)".
+func waitsFor(d core.Doc) string {
+	var out []string
 	for _, r := range d.Checks {
-		if r.Status == provider.Fail {
-			ids = append(ids, r.ID)
+		switch {
+		case r.Status != provider.Fail:
+		case r.Title == "":
+			out = append(out, r.ID)
+		default:
+			out = append(out, r.Title+" ("+r.ID+")")
 		}
 	}
-	return fmt.Sprintf("%d FAIL (%s)", len(ids), strings.Join(ids, ", "))
+	return strings.Join(out, ", ")
 }
 
-// next prints the GitHub steps.
-func (i *installer) next() {
-	for n, s := range i.nextSteps() {
+// printSteps prints the GitHub steps from an index on.
+func (i *installer) printSteps(from int) {
+	for n, s := range i.nextSteps()[from:] {
 		fmt.Fprintf(i.out, "  %d. %s\n", n+1, s)
 	}
 }
@@ -963,11 +1150,16 @@ func (i *installer) nextSteps() []string {
 	repo := "--repo " + o.Owner + "/REPO"
 	steps := []string{
 		"Show the setup URL in your own terminal. It holds the setup token: do not paste it into chat or tickets. " +
-			"Open it in a browser within 24 h of the apply: " + o.IaC + " -chdir=" + core.ShellQuote(o.Dir) + " output -raw setup_url",
+			"Open it in a browser within 24 h of the apply: " + i.setupURLCmd(),
 		"On the page, click \"Create the GitHub App\", then \"Create GitHub App\" on GitHub. The page selects the owner from allowed_owners (" + o.Owner + "). Then install the App on one private repository (REPO). A public repository needs allowed_public_repos.",
 		"Check the App: " + o.doctorCmd("github", repo),
-		"Add a job with runs-on: " + o.runsOn() + " to a workflow of REPO and run it. Then: " + o.doctorCmd("first-job", repo),
 	}
+	first := "Add a workflow with runs-on: " + o.runsOn() + " to REPO, and run it"
+	if web := i.gitHubWeb(); web != "" {
+		first = "Make a test workflow in REPO: put the repository name in this link in place of REPO, open it, and commit the file on GitHub: " +
+			firstjob.URL(web, o.Owner, "REPO", o.Env) + " . For your own jobs, use runs-on: " + o.runsOn()
+	}
+	steps = append(steps, first+". Then: "+o.doctorCmd("first-job", repo))
 	if o.Production {
 		steps = append(steps, productionStep+" Then run "+o.IaC+" plan and "+o.IaC+" apply in "+core.ShellQuote(o.Dir)+".")
 	}

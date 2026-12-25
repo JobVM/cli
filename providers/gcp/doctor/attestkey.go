@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/identity"
 	"github.com/jobvm/cli/provider"
 )
@@ -101,7 +102,7 @@ func (c *Checker) attestKey(ctx context.Context) (out provider.Result) {
 	case IsDenied(err):
 		details = append(details, readErrs.Line("cannot read the key version (roles/cloudkms.viewer on the key shows its state and algorithm)"))
 	case err != nil:
-		return apiErr("get key version", err)
+		return c.apiErr("get key version", err)
 	default:
 		if kv.State != "ENABLED" {
 			problems = append(problems, "the key version is "+cmp.Or(kv.State, "in an unknown state")+": the controller cannot sign (event job.attestation reason error)")
@@ -118,7 +119,7 @@ func (c *Checker) attestKey(ctx context.Context) (out provider.Result) {
 	case IsDenied(err):
 		details = append(details, readErrs.Line("cannot read the IAM policy of the key: the roles on the key are not checked"))
 	case err != nil:
-		return apiErr("get key IAM policy", err)
+		return c.apiErr("get key IAM policy", err)
 	default:
 		if !slices.Contains(kp.roles(ctl, false), attestSignRole) {
 			problems = append(problems, fmt.Sprintf("the controller service account has no %s on the key: it cannot sign", attestSignRole))
@@ -147,7 +148,7 @@ func (c *Checker) attestKey(ctx context.Context) (out provider.Result) {
 		case IsDenied(err):
 			details = append(details, readErrs.Line("cannot read the IAM policy of gs://"+bucket+": the create-only rule is not checked"))
 		case err != nil:
-			return apiErr("get bucket IAM policy", err)
+			return c.apiErr("get bucket IAM policy", err)
 		default:
 			p, w := bp.attestCreateOnly(ctl, "serviceAccount:"+c.F.RunnerSA())
 			problems = append(problems, p...)
@@ -157,11 +158,13 @@ func (c *Checker) attestKey(ctx context.Context) (out provider.Result) {
 
 	if len(problems) > 0 {
 		r := fail(fix, "%s", problems[0])
+		r.Items = append(core.FactItems(provider.High, problems...), core.FactItems(provider.Medium, warns...)...)
 		r.Details = append(append(problems[1:], warns...), details...)
 		return r
 	}
 	if len(warns) > 0 {
 		r := warn("set ebpf_profiles_legacy_upload = false after the runner images upload with the signed policy, and terraform apply", "%s", warns[0])
+		r.Items = core.FactItems(provider.Medium, warns...)
 		r.Details = append(warns[1:], details...)
 		return r
 	}

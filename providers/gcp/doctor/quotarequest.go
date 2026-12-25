@@ -55,17 +55,7 @@ func (r *QuotaReport) Present(fc quotaforecast.Snapshot, view quotawire.Snapshot
 // below the need and has no request (PresentLimits.Decide).
 func (r *QuotaReport) requests() (out []QuotaRequest, notes []string) {
 	present := r.Present(quotaforecast.Snapshot{}, quotawire.Snapshot{}, time.Time{})
-	for _, l := range r.Lines {
-		if l.Ask <= 0 || l.Ask <= l.Limit {
-			continue
-		}
-		q := QuotaRequest{Key: l.Key, Unit: l.Unit, Current: l.Limit, Value: l.Ask, PrefID: newPrefID(l.Key)}
-		where := "in " + l.Key.Region
-		if l.Key.Region == "" {
-			where = "in all regions"
-		}
-		q.Justification = fmt.Sprintf("JobVM self-hosted CI runners (one VM per job) %s: the planned peak of %d concurrent jobs needs %s %s.",
-			where, r.Need.Config.PeakJobs, num(l.Ask), l.Unit)
+	for _, q := range raise(r.planned(), r.seen) {
 		switch d := present.Decide(q); {
 		case d.Print:
 			out = append(out, d.Request)
@@ -74,6 +64,17 @@ func (r *QuotaReport) requests() (out []QuotaRequest, notes []string) {
 		}
 	}
 	return out, notes
+}
+
+// peakRequest is the request that makes a quota large enough for the peak.
+func peakRequest(l QuotaLine, peak int) QuotaRequest {
+	where := "in " + l.Key.Region
+	if l.Key.Region == "" {
+		where = "in all regions"
+	}
+	return QuotaRequest{Key: l.Key, Unit: l.Unit, Current: l.Limit, Value: l.Ask, PrefID: newPrefID(l.Key),
+		Justification: fmt.Sprintf("JobVM self-hosted CI runners (one VM per job) %s: the planned peak of %d concurrent jobs needs %s %s.",
+			where, peak, num(l.Ask), l.Unit)}
 }
 
 var notID = regexp.MustCompile(`[^a-z0-9-]+`)

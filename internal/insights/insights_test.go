@@ -191,7 +191,7 @@ func TestReadAndRank(t *testing.T) {
 		"Insights report: install my-ci (dataset data-proj.my_ci_insights)",
 		"2026-12-01 to 2026-12-16 UTC (15d; regressions compare last 3d vs prior 14d)",
 		"150 jobs (134 ok, 11 failed, 5 cancelled)",
-		"$4.00 est., $2.80 real ($14.00 GitHub, $10.00 saved)",
+		"4.00 USD est., 2.80 USD real (14.00 USD GitHub, 10.00 USD saved)",
 		"OOM 3", "infra 2",
 		"Cache: 40% hit rate (12 hits, 18 misses)",
 		"Query: 20.0 MiB billed (25.0 MiB processed)",
@@ -349,6 +349,9 @@ func TestFormatHelpers(t *testing.T) {
 	}
 	if got := FormatBytes(1536); got != "1.5 KiB" {
 		t.Errorf("FormatBytes(1536) = %q", got)
+	}
+	if got := usdText(-1.25); got != "-1.25 USD" {
+		t.Errorf("text of a negative amount: %s", got)
 	}
 	if got := usd(-1.25); got != "-$1.25" {
 		t.Errorf("usd(-1.25) = %q", got)

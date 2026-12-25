@@ -45,6 +45,43 @@ func (c Class) Infra() bool {
 	return false
 }
 
+// Cause tells who can correct a failure.
+type Cause string
+
+const (
+	// CauseInfra: JobVM, the cloud or GitHub stopped the job. A new run can pass.
+	CauseInfra Cause = "infrastructure"
+	// CauseVMSize: the memory or the disk of the VM was full. A new run
+	// fails again: a label with more memory or disk corrects it.
+	CauseVMSize Cause = "vm_size"
+	// CauseJob: the job failed by itself, also at a memory limit that the
+	// job set, for example for a container.
+	CauseJob Cause = "job"
+	// CauseCancelled: a person or a workflow rule stopped the job.
+	CauseCancelled Cause = "cancelled"
+)
+
+// CauseText are the words of the causes.
+var CauseText = map[Cause]string{CauseInfra: "infrastructure", CauseVMSize: "VM size", CauseJob: "job", CauseCancelled: "cancelled"}
+
+// CauseOf is the cause of a class. oomCause is details.oom_cause of the
+// event job.failure ("": not known). Infra does not change: the event, the
+// metric and the alert infra_failures count oom_kill and disk_full as
+// infrastructure (docs/start-time.md, "Failure classes").
+func CauseOf(c Class, oomCause string) Cause {
+	switch {
+	case c == OOMKill && (oomCause == string(events.OOMLimit) || oomCause == string(events.OOMLikelyLimit)):
+		return CauseJob // the VM had free memory: a larger VM does not help
+	case c == OOMKill, c == DiskFull:
+		return CauseVMSize
+	case c == Cancelled:
+		return CauseCancelled
+	case c.Infra():
+		return CauseInfra
+	}
+	return CauseJob
+}
+
 // Failed tells if a GitHub conclusion is a failed or cancelled job.
 // success, skipped and neutral are not failures.
 func Failed(conclusion string) bool {

@@ -109,6 +109,16 @@ func controllerInfo(ctx context.Context, hc *http.Client, base string) (versionA
 	return out, nil
 }
 
+// ControllerVersion is the version that the controller at base reports, or
+// "" when it reports none.
+func ControllerVersion(ctx context.Context, hc *http.Client, base string) string {
+	a, err := controllerInfo(ctx, hc, base)
+	if err != nil {
+		return ""
+	}
+	return a.Version
+}
+
 // ReadVersions reads the versions from the facts and from the controller.
 func ReadVersions(ctx context.Context, hc *http.Client, f *Facts) Versions {
 	v := Versions{
@@ -245,6 +255,7 @@ func (c *Checker) versions(ctx context.Context) (out provider.Result) {
 			"the install has no release version (a build before 0.1.0 or a dev build)")
 	case len(v.Mismatch()) > 0:
 		r = warn(fix, "version mismatch: release %s; %s", rel, strings.Join(v.Mismatch(), ", "))
+		r.Items = core.FactItems(provider.Medium, v.Mismatch()...)
 	case v.Controller == "":
 		r = warn(fix, "the controller does not report its version; module %s", rel)
 	default:

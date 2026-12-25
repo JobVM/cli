@@ -160,7 +160,8 @@ func (g *GitLabChecks) tokens(ctx context.Context) (out provider.Result) {
 	}
 	targets, err := (&gitlab.Setup{Client: c, Cfg: cfg}).Targets(ctx)
 	if err != nil {
-		return provider.Result{Status: provider.Fail, Reason: "cannot read the GitLab projects: " + short(err)}
+		return provider.Result{Status: provider.Fail, Reason: "cannot read the GitLab projects: " + short(err),
+			Fix: "correct gitlab.projects and gitlab.groups, and give the API token the scope read_api (the check gitlab.api tells more)"}
 	}
 	prefix := "jobvm-" + cfg.Install + "-"
 	var details, missing, unknown []string
@@ -193,7 +194,8 @@ func (g *GitLabChecks) tokens(ctx context.Context) (out provider.Result) {
 		return provider.Result{Status: provider.Fail, Reason: fmt.Sprintf("%d of %d JobVM runners have no token secret", len(missing), found),
 			Fix: "run jobvm setup gitlab --yes: the controller resets the token of each such runner and stores it", Details: append(missing, unknown...)}
 	case len(unknown) > 0:
-		return provider.Result{Status: provider.Warn, Reason: fmt.Sprintf("%d places or secrets not readable", len(unknown)), Details: append(unknown, details...)}
+		return provider.Result{Status: provider.Warn, Reason: fmt.Sprintf("%d places or secrets not readable", len(unknown)), Details: append(unknown, details...),
+			Fix: "for a secret, give your account roles/secretmanager.viewer; for a runner list, give the GitLab API token the role Owner or Maintainer. Then run jobvm doctor --only gitlab.tokens"}
 	case found == 0:
 		return provider.Result{Status: provider.Warn, Reason: "no JobVM runner in GitLab yet",
 			Fix: "run jobvm setup gitlab, check the plan, then run it again with --yes"}
@@ -267,7 +269,8 @@ func (g *GitLabChecks) api(ctx context.Context) provider.Result {
 			return provider.Result{Status: provider.Fail, Reason: fmt.Sprintf("GitLab refused the token (%d)", e.Status),
 				Fix: "make a new group or project access token with the scope read_api and add it to the token secret"}
 		}
-		return provider.Result{Status: provider.Fail, Reason: "cannot reach the GitLab API at " + c.Web() + ": " + err.Error()}
+		return provider.Result{Status: provider.Fail, Reason: "cannot reach the GitLab API at " + c.Web() + ": " + err.Error(),
+			Fix: "check gitlab.url, and that this machine reaches " + c.Web() + "/api/v4/version; then run jobvm doctor --only gitlab.api"}
 	}
 	var details, bad []string
 	for _, p := range s.Projects {
@@ -388,7 +391,8 @@ func (g *GitLabChecks) webhook(ctx context.Context) (out provider.Result) {
 	case len(ok) == 0:
 		return provider.Result{Status: provider.Skip, Reason: "cannot read any webhook list with the token", Details: details}
 	case len(unknown) > 0:
-		return provider.Result{Status: provider.Warn, Reason: fmt.Sprintf("webhook found in %d places; %d not readable", len(ok), len(unknown)), Details: details}
+		return provider.Result{Status: provider.Warn, Reason: fmt.Sprintf("webhook found in %d places; %d not readable", len(ok), len(unknown)), Details: details,
+			Fix: "give the token of gitlab.token_secret_id the role Maintainer in each project and Owner in each group, or check the webhook there by hand (Settings > Webhooks)"}
 	}
 	return provider.Result{Status: provider.Pass, Reason: fmt.Sprintf("job webhook to the controller in %d places", len(ok)), Details: details}
 }

@@ -36,6 +36,9 @@ module "jobvm" {
   # controller_image is not set: the module uses the public JobVM image
   # (ghcr.io, pinned by digest; release.tf of the module). Set it to use your image.
 
+  # The JobVM cache is off for an organization. To turn it on, read
+  # https://jobvm.dev/docs/cache#organization-runners
+
   # max_vms: the fleet cap of jobvm init (default 10). A job over the
   # cap waits in the queue. Raise it for larger bursts; 0 is no cap.
   max_vms          = 10

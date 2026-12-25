@@ -59,6 +59,11 @@ type RunInfo struct {
 	// the head commit of the pull request (the fork lookup of the cache
 	// write ref, server/cacheref.go).
 	HeadSHA string `json:"head_sha"`
+	// HeadCommit has the time of the head commit (RFC 3339) for the page
+	// Re-run. It is a string: a bad value must not stop a launch.
+	HeadCommit struct {
+		Timestamp string `json:"timestamp"`
+	} `json:"head_commit"`
 }
 
 // ForkHead tells if the head repository of the run is known and is not

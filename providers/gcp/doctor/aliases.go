@@ -75,6 +75,7 @@ func (c *Checker) imageAliases(ctx context.Context) provider.Result {
 		if err := d.Check(name); err != nil {
 			r.Status = provider.Fail
 			r.Details = append(r.Details, err.Error())
+			fixes = append(fixes, "correct the alias "+name+" in the Terraform variable images")
 			continue
 		}
 		type ref struct{ arch, path string }
@@ -96,6 +97,9 @@ func (c *Checker) imageAliases(ctx context.Context) provider.Result {
 			st, line, fix := c.aliasPath(ctx, x.arch, x.path, d.MinDiskGB, sa)
 			r.Status = core.Worse(r.Status, st)
 			r.Details = append(r.Details, label+": "+line)
+			if st == provider.Fail || st == provider.Warn {
+				r.Items = append(r.Items, provider.Item{Name: label, Problem: line, Severity: core.SeverityOf(st)})
+			}
 			if fix != "" && !slices.Contains(fixes, fix) {
 				fixes = append(fixes, fix)
 			}
@@ -114,7 +118,7 @@ func (c *Checker) imageAliases(ctx context.Context) provider.Result {
 	case provider.Warn:
 		r.Reason = "an image alias needs attention"
 	}
-	r.Fix = strings.Join(fixes, "; ")
+	r.Fix, r.Steps = strings.Join(fixes, "; "), fixes
 	return r
 }
 
@@ -138,7 +142,7 @@ func (c *Checker) aliasPath(ctx context.Context, arch, path string, minDisk int,
 			// does not prove that the controller cannot use the image.
 			return provider.Warn, p + ": not checked, no permission to read the image", "check that " + c.F.ControllerSA() + " has roles/compute.imageUser on project " + project
 		}
-		return provider.Fail, fmt.Sprintf("%s: %v", p, err), ""
+		return provider.Fail, fmt.Sprintf("%s: %v", p, err), fixRead
 	}
 	gb, _ := strconv.Atoi(im.DiskSizeGb)
 	have := map[string]string{"X86_64": "x64", "ARM64": "arm64"}[im.Architecture]
@@ -157,6 +161,9 @@ func (c *Checker) aliasPath(ctx context.Context, arch, path string, minDisk int,
 	if minDisk > 0 && gb > minDisk {
 		st = core.Worse(st, provider.Warn)
 		line += fmt.Sprintf(", min_disk_gb %d is below the image size (the controller uses %d)", minDisk, gb)
+		if fix == "" {
+			fix = fmt.Sprintf("set min_disk_gb of the alias to %d or more in the Terraform variable images", gb)
+		}
 	}
 	// The controller needs compute.images.useReadOnly on the image.
 	switch {

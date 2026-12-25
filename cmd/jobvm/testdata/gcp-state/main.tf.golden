@@ -37,6 +37,9 @@ module "jobvm" {
   controller_image = "us-central1-docker.pkg.dev/acme-ci-123/jobvm/controller:latest"
   allowed_owners   = ["acme"]
 
+  # The JobVM cache is off for an organization. To turn it on, read
+  # https://jobvm.dev/docs/cache#organization-runners
+
   # max_vms: the fleet cap of jobvm init (default 10). A job over the
   # cap waits in the queue. Raise it for larger bursts; 0 is no cap.
   max_vms          = 10

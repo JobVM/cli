@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/firstjob"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -132,6 +134,27 @@ type StepContext struct {
 	Dir      string   // the folder that jobvm init wrote, if known
 	IaC      string   // "terraform" or "tofu"; empty is "terraform"
 	Env      string   // the env of the install; empty or "production" is the default env
+	Web      string   // the address of GitHub; empty is https://github.com
+}
+
+// reSecretVersions reads a detail line of the check gcp.secrets.
+var reSecretVersions = regexp.MustCompile(`^(JOBVM_GITHUB_APP|GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN): [^,]+, (\d+) versions`)
+
+// hasCredential tells if the controller has a GitHub credential. Terraform
+// makes the first version of the App secret with no App in it; the setup page
+// adds the second one.
+func hasCredential(rs []Report) bool {
+	for _, r := range rs {
+		if r.ID != "gcp.secrets" {
+			continue
+		}
+		for _, d := range r.Details {
+			if m := reSecretVersions.FindStringSubmatch(d); m != nil && (m[1] != "JOBVM_GITHUB_APP" || m[2] != "1") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // NextStep returns the next action after the last stage of a run.
@@ -185,18 +208,24 @@ func NextStep(stages []Stage, rs []Report, sc StepContext) string {
 		}
 		// The command has -chdir: doctor runs in any folder, and a plain
 		// "terraform output" there reads no state.
+		if hasCredential(rs) {
+			return bundleHint(rs) + "check the GitHub side: " + doctor + " --stage github --repo " + repo
+		}
 		setup := "`" + tf + " -chdir=DIR output -raw setup_url` (DIR: the folder from jobvm init)"
 		if sc.Dir != "" {
 			setup = "`" + tf + " -chdir=" + ShellQuote(sc.Dir) + " output -raw setup_url`"
 		}
 		return bundleHint(rs) + "App mode: open the page from " + setup + " (valid for 24 h after the apply; the page selects the owner from allowed_owners) and install the App; token mode: add the repository webhook. Then: " + doctor + " --stage github --repo " + repo
 	case GitHub:
-		label := "jobvm/cpu=2"
-		if sc.Env != "" && sc.Env != "production" {
-			// A job without env=ENV goes to the install with the default env.
-			label += "/env=" + sc.Env
+		web := sc.Web
+		if web == "" {
+			web = "https://github.com"
 		}
-		return "use `runs-on: " + label + "` in a workflow of " + repo + " and run it; then: " + doctor + " --stage first-job --repo " + repo
+		open := ""
+		if owner, name, ok := strings.Cut(repo, "/"); ok && len(sc.Repos) > 0 {
+			open = " (this link makes a test workflow; read it, and commit it on GitHub: " + firstjob.URL(web, owner, name, sc.Env) + " )"
+		}
+		return "use `runs-on: " + firstjob.Label(sc.Env) + "` in a workflow of " + repo + open + " and run it; then: " + doctor + " --stage first-job --repo " + repo
 	}
 	if last == FirstJob && !Has(stages, GitHub) {
 		// The first-job checks read the jobs of the repository only. With

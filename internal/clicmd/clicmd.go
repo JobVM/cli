@@ -14,6 +14,7 @@ package clicmd
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	core "github.com/jobvm/cli/internal/doctor"
@@ -67,7 +68,7 @@ var reCommand = regexp.MustCompile(`jobvm (?:` + strings.Join([]string{
 	`cache report`, `quota (?:plan|request|status)`, `spend (?:status|resume)`,
 	`license (?:status|extend|install)`, `telemetry (?:show|history)`, `setup gitlab`,
 	`optimize (?:show|accept|dismiss|fixed|reopen|pr) [A-Za-z0-9_-]+`,
-	`(?:doctor|logs|events|timeline|rightsize|mcp|cost|usage|insights|optimize|quota|upgrade|uninstall)`,
+	`jobs (?:show|rerun) [0-9A-Z]+`, `repos show [A-Za-z0-9_./-]*[A-Za-z0-9_]`, `(?:doctor|console|overview|github|capacity|jobs|repos|alerts|report|fleet|settings|audit|logs|events|timeline|rightsize|mcp|cost report|cost|trends|usage|insights|optimize|quota|upgrade|uninstall)`,
 }, "|") + `)\b`)
 
 // reProse finds a text about a command: "jobvm doctor cannot see it".
@@ -114,13 +115,20 @@ func (i Install) Text(s string) string {
 }
 
 // Report returns r with the flags in its fix, and in each detail that is
-// a command. The other details can be log lines: they stay as they are.
+// a command, and in its steps and items. The other details can be log lines: they stay as they are.
 func (i Install) Report(r core.Report) core.Report {
 	r.Fix = i.Text(r.Fix)
 	for n, d := range r.Details {
 		if t := i.Text(d); strings.HasPrefix(d, "jobvm ") && t != d {
 			r.Details = append(append(append([]string{}, r.Details[:n]...), t), r.Details[n+1:]...)
 		}
+	}
+	r.Steps, r.Items = slices.Clone(r.Steps), slices.Clone(r.Items)
+	for n := range r.Steps {
+		r.Steps[n] = i.Text(r.Steps[n])
+	}
+	for n := range r.Items {
+		r.Items[n].Command, r.Items[n].Note = i.Text(r.Items[n].Command), i.Text(r.Items[n].Note)
 	}
 	return r
 }

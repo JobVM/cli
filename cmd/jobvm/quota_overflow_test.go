@@ -30,7 +30,7 @@ func TestQuotaPlanOverflow(t *testing.T) {
 	out := b.String()
 	for _, s := range []string{
 		"Overflow region us-west1",
-		"N2D-CPUS us-west1",
+		"N2D vCPUs, us-west1",
 		"--quota-id=N2D-CPUS-per-project-region --preferred-value=40 --dimensions=region=us-west1",
 		"--dimensions=region=us-central1",
 	} {

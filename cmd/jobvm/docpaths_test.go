@@ -63,15 +63,22 @@ func TestNamedDocsExist(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for _, m := range docPath.FindAllStringSubmatch(string(b), -1) {
-				if m[1] != "" {
+			for line := range strings.Lines(string(b)) {
+				// A path has no line break. The regular expression is
+				// slow with -race, and few lines have a path.
+				if !strings.Contains(line, "docs/") {
 					continue
 				}
-				page := m[0]
-				n++
-				if _, err := os.Stat(filepath.Join(root, page)); err != nil {
-					rel, _ := filepath.Rel(root, p)
-					missing[page] = append(missing[page], rel)
+				for _, m := range docPath.FindAllStringSubmatch(line, -1) {
+					if m[1] != "" {
+						continue
+					}
+					page := m[0]
+					n++
+					if _, err := os.Stat(filepath.Join(root, page)); err != nil {
+						rel, _ := filepath.Rel(root, p)
+						missing[page] = append(missing[page], rel)
+					}
 				}
 			}
 			return nil

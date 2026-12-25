@@ -147,7 +147,7 @@ func TestInsightsCmdFindings(t *testing.T) {
 	if strings.Contains(out.String(), secretTok) {
 		t.Fatal("console token leaked to stdout")
 	}
-	for _, want := range []string{"Insights findings: install jobvm (source job_facts)", "rightsize/downsize", "cpu=8 -> cpu=4", "10.0 MiB billed"} {
+	for _, want := range []string{"Insights findings: install jobvm (source job_facts)", "Smaller VM", "acme/web / ci / build", "cpu=8 -> cpu=4", "10.0 MiB billed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("text missing %q:\n%s", want, out.String())
 		}

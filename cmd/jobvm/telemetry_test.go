@@ -80,6 +80,18 @@ func TestTelemetryShowAndHistory(t *testing.T) {
 		!strings.Contains(bodies[0], `"jobs_day":1`) {
 		t.Fatalf("history %s %v", out.String(), err)
 	}
+	out.Reset()
+	if code, err := run(ctx, []string{"telemetry", "show", "--project", "proj-p1"}, &out); err != nil || !strings.Contains(out.String(), "last send: "+vendortel.MinuteText(now)+", sent") || !strings.Contains(out.String(), "  Jobs: 1 on the day") {
+		t.Errorf("show after a send: %d %v\n%s", code, err, out.String())
+	}
+	out.Reset()
+	if _, err := run(ctx, []string{"telemetry", "show", "--project", "proj-p1", "--json"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var x telemetryNext
+	if err := json.Unmarshal(out.Bytes(), &x); err != nil || !x.On || x.Last == nil || !x.Last.SentAt.Equal(now) || x.NextSend.IsZero() || !json.Valid(x.Payload) {
+		t.Errorf("show --json: %v\n%s", err, out.String())
+	}
 	if code, _ := run(ctx, []string{"telemetry", "bad"}, &out); code != 2 {
 		t.Error("an unknown command")
 	}

@@ -27,14 +27,19 @@ import (
 )
 
 const (
-	// eventReaders is the most calls at the same time. Each call holds one
-	// page of raw JSON (about 6.5 MB for job.timeline lines).
+	// eventReaders is the most calls at the same time in the controller.
+	// Each call holds one page of raw JSON (about 6.5 MB for job.timeline
+	// lines), and the controller has 512 MiB.
 	eventReaders = 4
-	// eventWindows is the most time windows for the lines that count
-	// (windowAges). Each window costs at least one call, so a small number is better for
-	// the limit of 60 calls in one minute. More windows than readers help
-	// when the load of the period is not even.
-	eventWindows = 8
+	// cliEventReaders is eventReaders for the CLI, which runs on a computer
+	// with more memory. A call takes about 2.6 s, and most of it is the
+	// search in Cloud Logging (2026-12-24).
+	cliEventReaders = 8
+	// readerWindows is the most time windows for the lines that count
+	// (windowAges), for each reader. Each window costs at least one call, so a
+	// small number is better for the limit of 60 calls in one minute. More
+	// windows than readers help when the load of the period is not even.
+	readerWindows = 2
 )
 
 // ReadEventsTogether is ReadEventsEach for a long read: the events of an
@@ -46,29 +51,50 @@ const (
 // With an error, fn already got the newest events without a hole: the
 // caller can show them for the time from the last event until now.
 func ReadEventsTogether(ctx context.Context, api API, o Origin, project, install string, since time.Time, event string, max int, keep []string, fn func(events.Record) error) error {
-	return readTogether(ctx, api, project, EventFilter(o, install, since, event), since, max, keep, fn)
+	if err := readTogether(ctx, api, project, EventFilter(o, install, since, event), since, max, keep, "reads job events", eventLineParser(fn)); err != nil {
+		return fmt.Errorf("read events from Cloud Logging: %w", err)
+	}
+	return nil
 }
 
-// readTogether is ReadEventsTogether for a filter with the start since.
-func readTogether(ctx context.Context, api API, project, filter string, since time.Time, max int, keep []string, fn func(events.Record) error) error {
-	ctx, count := progress.Reading(ctx, "reads job events")
+// lineParser reads the fields of one line. It returns the call that gives
+// the line to the caller, or nil for a line that does not count.
+type lineParser func(at time.Time, fields map[string]any) func() error
+
+func eventLineParser(fn func(events.Record) error) lineParser {
+	return func(at time.Time, f map[string]any) func() error {
+		rec, ok := events.FromFields(at, f)
+		if !ok {
+			return nil
+		}
+		return func() error { return fn(rec) }
+	}
+}
+
+// readTogether is ReadEventsTogether for a filter with the start since and
+// for each type of line. what is the text of the progress line.
+func readTogether(ctx context.Context, api API, project, filter string, since time.Time, max int, keep []string, what string, parse lineParser) error {
+	readers := eventReaders
+	if a, ok := api.(*HTTPAPI); ok && a.readers > 0 {
+		readers = a.readers
+	}
+	ctx, count := progress.Reading(ctx, what)
 	ctx, cancel := context.WithCancel(core.WithQuotaWait(ctx, nil))
-	r := &windowRead{api: api, project: project, filter: filter, keep: keep, max: max, count: count}
+	r := &windowRead{api: api, project: project, filter: filter, keep: keep, parse: parse, max: max, count: count, readers: readers}
 	r.cond = sync.NewCond(&r.mu)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
-	if err := r.read(ctx, &wg, since, fn); err != nil {
-		return fmt.Errorf("read events from Cloud Logging: %w", err)
-	}
-	return nil
+	return r.read(ctx, &wg, since)
 }
 
 type windowRead struct {
 	api             API
 	project, filter string
 	keep            []string
+	parse           lineParser
 	max             int
+	readers         int             // the calls at the same time
 	first           int             // the lines of the first page
 	firstKeys       map[logKey]bool // its lines with the time of its last line
 	count           *progress.Step
@@ -89,7 +115,7 @@ type eventWindow struct {
 	err    error
 }
 
-func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Time, fn func(events.Record) error) error {
+func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Time) error {
 	n := 0
 	give := func(ls []eventLine) error {
 		for _, l := range ls {
@@ -97,8 +123,8 @@ func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Ti
 				return nil
 			}
 			n++
-			if l.ok {
-				if err := fn(l.rec); err != nil {
+			if l.give != nil {
+				if err := l.give(); err != nil {
 					return err
 				}
 			}
@@ -126,7 +152,7 @@ func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Ti
 	r.first = n
 	r.split(since, page)
 	bulk := bulkLogs(ctx)
-	for range min(eventReaders, len(r.wins)) {
+	for range min(r.readers, len(r.wins)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -164,7 +190,7 @@ func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Ti
 func (r *windowRead) split(since time.Time, first eventPage) {
 	ls := first.Entries.lines
 	end := ls[len(ls)-1].key.at
-	ages := windowAges(end-since.UnixNano(), ls[0].key.at-end, int64(len(ls)), int64(r.max-r.first))
+	ages := windowAges(end-since.UnixNano(), ls[0].key.at-end, int64(len(ls)), int64(r.max-r.first), int64(r.readers))
 	border := func(op string, age int64) string {
 		return fmt.Sprintf(" AND timestamp%s%q", op, time.Unix(0, end-age).UTC().Format(time.RFC3339Nano))
 	}
@@ -193,11 +219,11 @@ func (r *windowRead) split(since time.Time, first eventPage) {
 // before the end of the first page. rest is the time that is not read yet.
 // The first page had lines in the time span, and the read needs at most
 // need lines more. When the newest part of rest has enough lines at that
-// rate, eventWindows windows share this part: with windows of the same size
+// rate, at most readerWindows*readers windows share this part: with windows of the same size
 // over 7 days, all lines that count are in the newest window, and one call
 // waits for the other. The windows of the older part get longer and longer:
 // they matter only when the rate was lower before.
-func windowAges(rest, span, lines, need int64) []int64 {
+func windowAges(rest, span, lines, need, readers int64) []int64 {
 	const second = int64(time.Second)
 	if rest < 2*second {
 		return nil
@@ -207,7 +233,7 @@ func windowAges(rest, span, lines, need int64) []int64 {
 	if t := float64(span) / float64(lines) * float64(need); t < part {
 		part = t
 	}
-	n := min(max(int64(part/float64(span)), eventReaders), eventWindows)
+	n := min(max(int64(part/float64(span)), readers), readerWindows*readers)
 	step := max(int64(part)/n, second)
 	var ages []int64
 	for age := step; age < rest-second/2; age += step {
@@ -283,7 +309,7 @@ func (r *windowRead) page(ctx context.Context, filter, tok string, want int, see
 	if len(seen) > 0 {
 		want++
 	}
-	p := eventPage{Entries: eventLines{keep: r.keep}}
+	p := eventPage{Entries: eventLines{keep: r.keep, parse: r.parse}}
 	if err := postLogs(context.WithValue(ctx, eventPageKey{}, true), r.api, listBody(r.project, filter, tok, min(want, 1000)), &p); err != nil {
 		return p, err
 	}
@@ -303,11 +329,10 @@ type eventPage struct {
 	keys    map[logKey]bool
 }
 
-// eventLine is one log line; ok is false when it is not an event.
+// eventLine is one log line; give is nil when the line does not count.
 type eventLine struct {
-	key logKey
-	rec events.Record
-	ok  bool
+	key  logKey
+	give func() error
 }
 
 // eventLines decodes one line after the other and keeps only the event and
@@ -315,6 +340,7 @@ type eventLine struct {
 // as maps, and 70 % of it is the job profile.
 type eventLines struct {
 	keep  []string
+	parse lineParser
 	lines []eventLine
 }
 
@@ -339,9 +365,7 @@ func (e *eventLines) UnmarshalJSON(b []byte) error {
 		if err != nil {
 			return err
 		}
-		x := eventLine{key: logKey{log: l.LogName, id: l.InsertID, at: l.Timestamp.UnixNano()}}
-		x.rec, x.ok = events.FromFields(l.Timestamp, f)
-		e.lines = append(e.lines, x)
+		e.lines = append(e.lines, eventLine{key: logKey{log: l.LogName, id: l.InsertID, at: l.Timestamp.UnixNano()}, give: e.parse(l.Timestamp, f)})
 	}
 	return nil
 }

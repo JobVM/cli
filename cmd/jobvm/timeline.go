@@ -9,14 +9,16 @@ import (
 	"flag"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"strings"
-	"text/tabwriter"
+	"sync"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/jobend"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/textcut"
 )
 
@@ -43,7 +45,7 @@ type timelineReport struct {
 func timelineCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("timeline", flag.ContinueOnError)
 	fs.SetOutput(out)
-	fs.Usage = func() { fmt.Fprint(out, timelineUsage); fs.PrintDefaults() }
+	fs.Usage = func() { printHelp(out, fs, timelineUsage) }
 	var c common
 	c.bind(fs)
 	since := fs.String("since", "24h", "period: days (7d) or a duration (36h)")
@@ -68,14 +70,29 @@ func timelineCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	defer cancel()
 	from := time.Now().Add(-d)
 	rep := timelineReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second)}
+	// The two reads run at the same time, with one progress line.
+	ctx, _ = progress.Reading(ctx, "reads job events")
+	names := []events.Name{events.JobTimeline, events.JobFailure}
+	reads := make([]struct {
+		rs  []events.Record
+		cut bool
+		err error
+	}, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			r := &reads[i]
+			r.rs, r.cut, r.err = readEvents(ctx, c, from, string(name), *max, jobend.ReportDetails...)
+		})
+	}
+	wg.Wait()
 	var all []events.Record
-	for _, name := range []events.Name{events.JobTimeline, events.JobFailure} {
-		rs, cut, err := readEvents(ctx, c, from, string(name), *max, jobend.ReportDetails...)
-		if err != nil {
-			return 1, err
+	for _, r := range reads {
+		if r.err != nil {
+			return 1, r.err
 		}
-		rep.Truncated = rep.Truncated || cut
-		all = append(all, rs...)
+		rep.Truncated = rep.Truncated || r.cut
+		all = append(all, r.rs...)
 	}
 	rep.Report = jobend.Summarize(all)
 	if *asJSON {
@@ -112,8 +129,8 @@ func printHealthStats(out io.Writer, rep timelineReport) {
 			fmt.Fprintf(out, "The jobs: %s\n", strings.Join(jobs, ", "))
 		}
 	}
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "VALUE\tJOBS\tP50\tP95")
+	tw := texttable.New(out, 0)
+	fmt.Fprintln(tw, "VALUE\tJOBS\tMEDIAN\tP95")
 	for _, h := range rep.Health {
 		fmt.Fprintf(tw, "%s\t%d\t%.1f\t%.1f\n", h.Key, h.N, h.P50, h.P95)
 	}
@@ -137,8 +154,8 @@ func printTimeline(out io.Writer, rep timelineReport) {
 		return
 	}
 	fmt.Fprintln(out)
-	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PHASE\tJOBS\tP50 (S)\tP95 (S)")
+	tw := texttable.New(out, 0)
+	fmt.Fprintln(tw, "PHASE\tJOBS\tMEDIAN (S)\tP95 (S)")
 	for _, p := range rep.Phases {
 		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", p.Phase, p.N, seconds(p.P50MS), seconds(p.P95MS))
 	}
@@ -146,18 +163,17 @@ func printTimeline(out io.Writer, rep timelineReport) {
 	printHealthStats(out, rep)
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Infrastructure failure rate: %.2f %% (%d of %d jobs)\n", 100*rep.InfraRate, rep.InfraFailures, rep.Jobs)
+	if n := rep.SizeFailures(); n > 0 {
+		fmt.Fprintf(out, "Of these failures, %d are out of memory or a full disk: the job, or a VM that is too small, is often the cause.\n", n)
+	}
 	if len(rep.Failures) == 0 {
 		fmt.Fprintln(out, "No failed or cancelled jobs.")
 		return
 	}
-	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	tw = texttable.New(out, 0)
 	fmt.Fprintln(tw, "CLASS\tKIND\tJOBS")
 	for _, f := range rep.Failures {
-		kind := "job"
-		if f.Infra {
-			kind = "infrastructure"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\n", f.Class, kind, f.N)
+		fmt.Fprintf(tw, "%s\t%s\t%d\n", f.Class, f.Kind(), f.N)
 	}
 	tw.Flush()
 }

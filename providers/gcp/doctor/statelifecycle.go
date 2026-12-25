@@ -73,7 +73,7 @@ func (c *Checker) stateLifecycle(ctx context.Context) provider.Result {
 		if IsNotFound(err) {
 			return fail("terraform apply", "state bucket %s not found", bucket)
 		}
-		return apiErr("get bucket "+bucket, err)
+		return c.apiErr("get bucket "+bucket, err)
 	}
 	var details, missing, short []string
 	for _, want := range stateRules {

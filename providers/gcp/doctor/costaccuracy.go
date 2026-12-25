@@ -42,19 +42,23 @@ func (c *Checker) costAccuracy(ctx context.Context) provider.Result {
 	src := &CostSource{API: c.API}
 	real, err := src.RealCosts(ctx, q)
 	if err != nil {
-		r := apiErr("real cost view", err)
-		r.Status = provider.Warn
+		r := c.apiErr("real cost view", err)
+		if r.Status == provider.Fail {
+			r.Status = provider.Warn
+		}
 		return r
 	}
 	recs, err := src.Estimates(ctx, q)
 	if err != nil {
-		r := apiErr("cost lines", err)
-		r.Status = provider.Warn
+		r := c.apiErr("cost lines", err)
+		if r.Status == provider.Fail {
+			r.Status = provider.Warn
+		}
 		return r
 	}
 	rep, err := cost.BuildReal(recs, real, cost.ByDay, "", q.Since, now, 0)
 	if err != nil {
-		return warn("run jobvm cost --real for the detail, and check the billing export (gcp.billing-export)", "%v", err)
+		return warn("run `jobvm cost --real` for the detail, and check the billing export (gcp.billing-export)", "%v", err)
 	}
 	return AccuracyResult(rep)
 }

@@ -96,7 +96,7 @@ func (c *Checker) natRoutes(ctx context.Context, s *subnet) ([]route, error) {
 func (c *Checker) selfNATEgress(ctx context.Context, s *subnet) provider.Result {
 	routes, err := c.natRoutes(ctx, s)
 	if err != nil {
-		return apiErr("list routes", err)
+		return c.apiErr("list routes", err)
 	}
 	regions := c.natRegions()
 	names := sortedKeys(regions)
@@ -178,7 +178,7 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 	}
 	all, err := listInstances(ctx, c.API, c.F.Project, "labels.jobvm=nat")
 	if err != nil {
-		return apiErr("list NAT VMs", err)
+		return c.apiErr("list NAT VMs", err)
 	}
 	regions := c.natRegions()
 	names := sortedKeys(regions)

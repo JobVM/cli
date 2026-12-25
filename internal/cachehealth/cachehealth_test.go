@@ -19,7 +19,7 @@ var t0 = time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 
 // op makes a cache.op record.
 func op(i int, repo, vm string, r events.Reason, d map[string]any) events.Record {
-	return events.Record{Time: t0.Add(time.Duration(i) * time.Minute), Event: string(events.CacheOp), Reason: string(r), Repo: repo, VM: vm, Details: d}
+	return events.Record{Time: t0.Add(time.Duration(i) * 5 * time.Hour), Event: string(events.CacheOp), Reason: string(r), Repo: repo, VM: vm, Details: d}
 }
 
 // timelineAt is timeline for a job that ended at minute i.

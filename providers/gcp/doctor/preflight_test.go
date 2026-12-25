@@ -65,7 +65,7 @@ func TestPreflightHealthy(t *testing.T) {
 	want(t, r, provider.Warn, "APIs off;")
 	want(t, preflightRun(t, f, nil, "pre.gcp.iam"), provider.Pass, "permissions for apply")
 	want(t, preflightRun(t, f, nil, "pre.gcp.orgpolicy"), provider.Pass, "none blocks")
-	want(t, preflightRun(t, f, nil, "pre.gcp.quota"), provider.Pass, "the quotas fit 10 concurrent jobs")
+	want(t, preflightRun(t, f, nil, "pre.gcp.quota"), provider.Pass, "The quotas are large enough for 10 jobs at the same time")
 	want(t, preflightRun(t, f, nil, "pre.gcp.controller-image"), provider.Skip, "no --controller-image")
 }
 

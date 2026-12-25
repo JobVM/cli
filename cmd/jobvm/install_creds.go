@@ -87,7 +87,7 @@ func (i *installer) resolveCreds(ctx context.Context) iacCreds {
 		return credsOwn
 	}
 	if _, err := gcloudToken(ctx); err == nil {
-		i.say("credentials for %s: no Application Default Credentials; jobvm install gives %s a gcloud access token in its environment only", i.o.IaC, i.o.IaC)
+		i.say("credentials for %s: no Application Default Credentials; %s gives %s a gcloud access token in its environment only", i.o.IaC, i.cmdName(), i.o.IaC)
 		i.say("for your own %s commands in this folder, run: %s", i.o.IaC, adcFix)
 		return credsGcloud
 	}
@@ -105,5 +105,8 @@ func (i *installer) runIaC(ctx context.Context, stdout, stderr io.Writer, args .
 			env = []string{"GOOGLE_OAUTH_ACCESS_TOKEN=" + tok}
 		}
 	}
-	return i.run.Run(ctx, i.o.Dir, env, stdout, stderr, i.o.IaC, args...)
+	// A kill can leave a lock or a broken state. At a terminal, the tool gets
+	// Ctrl-C itself and stops in the correct way. After another signal, jobvm
+	// waits for the tool.
+	return i.run.Run(context.WithoutCancel(ctx), i.o.Dir, env, stdout, stderr, i.o.IaC, args...)
 }

@@ -63,7 +63,8 @@ func (u *unreadRepos) reason() string {
 
 // result is the result of a check that read no repository.
 func (u *unreadRepos) result() provider.Result {
-	r := provider.Result{Status: provider.Warn, Reason: u.reason(), Fix: strings.Join(u.fixes, "; ")}
+	r := provider.Result{Status: provider.Warn, Reason: u.reason(), Fix: strings.Join(u.fixes, "; "),
+		Impact: ImpactUnknown, Items: FactItems(provider.Medium, u.texts...), Steps: u.fixes}
 	if len(u.texts) > 1 {
 		r.Details, r.ReadErrors = u.texts, u.texts
 	}
@@ -75,7 +76,13 @@ func (u *unreadRepos) addTo(r *provider.Result) {
 	if len(u.texts) == 0 {
 		return
 	}
+	was := *r
 	r.Status = Worse(r.Status, provider.Warn)
+	r.Items = append(r.Items, FactItems(provider.Medium, u.texts...)...)
+	r.Steps = append(slices.Clone(u.fixes), StepsOf(was)...)
+	if r.Headline = headline(was.Reason); was.Status == provider.Pass {
+		r.Headline, r.Impact = "Some repositories were not checked", ImpactUnknown
+	}
 	r.Reason = u.reason() + "; in the other repositories: " + r.Reason
 	if len(u.texts) > 1 {
 		r.Details = append(r.Details, u.texts...)
