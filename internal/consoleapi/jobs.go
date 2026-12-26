@@ -52,9 +52,32 @@ var JobsSpec = Spec{Name: "jobs", Scope: ScopeRead, Out: Jobs{},
 		{Name: "offset", Type: Integer, Min: 0, Max: 5000, Default: "0", Description: "leave out this number of jobs first"},
 	}}
 
+// Hold tells that an operator paused or drains the install: no new job starts.
+type Hold struct {
+	Mode   string    `json:"mode"` // draining or paused
+	Since  time.Time `json:"since,omitzero"`
+	Who    string    `json:"who,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	Resume string    `json:"resume"` // the command that starts new jobs again
+}
+
+// Text is the first sentence for a person.
+func (h Hold) Text() string { return "New jobs wait: this install is " + h.Mode + "." }
+
+// SetText tells since when, and who did it. "": not known.
+func (h Hold) SetText() string {
+	if h.Since.IsZero() {
+		return ""
+	}
+	return "Since " + h.Since.UTC().Format("2006-01-02 15:04") + " UTC, by " + h.Who + "."
+}
+
 // Jobs is the result of the feature jobs.
 type Jobs struct {
 	Read
+	// Hold is only there while an operator holds the new jobs, and jobs wait or
+	// the view is waiting.
+	Hold *Hold  `json:"hold,omitempty"`
 	View string `json:"view"`
 	// Since is the period of the ended jobs: 6h, 7d. "": the days From to To.
 	Since string `json:"since"`
@@ -67,7 +90,8 @@ type Jobs struct {
 	// or of the days. All numbers are complete for
 	// this shorter period. Not here: they cover Since.
 	Covers string `json:"covers,omitempty"`
-	// CoversWhy tells why. Not here: there are too many jobs.
+	// CoversWhy tells why, and with From what to do. Not here: Since has too
+	// many jobs.
 	CoversWhy string `json:"covers_why,omitempty"`
 	// Counts are the jobs for each state that match the filters.
 	Counts JobCounts `json:"counts"`
@@ -96,6 +120,9 @@ type Jobs struct {
 	// HiddenCanary are the canary jobs of the view that no number has. The
 	// parameter canary shows them.
 	HiddenCanary int `json:"hidden_canary,omitempty"`
+	// NoEnd are the jobs of the days From to To whose end is not known. They are
+	// not in the list. The view all with since 24h has them.
+	NoEnd int `json:"no_end,omitempty"`
 }
 
 // LoadingJobs is the text of CoversWhy while the console database gets the jobs
@@ -156,12 +183,20 @@ var JobSpec = Spec{Name: "job", Scope: ScopeRead, Out: Job{},
 type Job struct {
 	Read
 	MarkerUse
-	JobID    string `json:"job_id"`
-	Attempt  int    `json:"attempt,omitempty"`
-	Attempts []int  `json:"attempts,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-	Workflow string `json:"workflow,omitempty"`
-	Name     string `json:"name,omitempty"`
+	Hold *Hold `json:"hold,omitempty"` // only for a job that waits
+	// For a job that waits, when it is known. CancelAt: about at this time,
+	// GitHub cancels the job if no runner takes it. NextTryAt: about at this
+	// time, JobVM tries again to start a VM. UsualWaitMS: the median wait of the
+	// last jobs with the same reason.
+	CancelAt    time.Time `json:"cancel_at,omitzero"`
+	NextTryAt   time.Time `json:"next_try_at,omitzero"`
+	UsualWaitMS *int64    `json:"usual_wait_ms,omitempty"`
+	JobID       string    `json:"job_id"`
+	Attempt     int       `json:"attempt,omitempty"`
+	Attempts    []int     `json:"attempts,omitempty"`
+	Repo        string    `json:"repo,omitempty"`
+	Workflow    string    `json:"workflow,omitempty"`
+	Name        string    `json:"name,omitempty"`
 	// State is waiting, running, ended or failed. "" when the events do not
 	// tell it.
 	State  string `json:"state"`
@@ -178,7 +213,7 @@ type Job struct {
 	RunMS     int64    `json:"run_ms,omitempty"`
 	Links     []Link   `json:"links,omitempty"`
 	Numbers   []Fact   `json:"numbers,omitempty"` // start time, run time, machine, cost
-	Notes     []string `json:"notes,omitempty"`   // why the start or a step was slow
+	Notes     []string `json:"notes,omitempty"`   // why the start or a step was slow; how long the job can wait
 	Phases    []Phase  `json:"phases,omitempty"`
 	Steps     []Step   `json:"steps,omitempty"`
 	Machine   []Fact   `json:"machine,omitempty"`

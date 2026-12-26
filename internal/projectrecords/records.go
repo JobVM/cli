@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/textcut"
 	"github.com/jobvm/cli/provider"
 )
@@ -61,6 +62,9 @@ const (
 	StatusOK     = "ok"
 	StatusDenied = "denied" // no permission, or the API is off
 	StatusError  = "error"
+	// StatusIncomplete: the cloud has more records than one read gets.
+	// The read has the known part.
+	StatusIncomplete = "incomplete"
 )
 
 // Snapshot is the value of StateKey.
@@ -251,6 +255,14 @@ func (t *Tracker) read(ctx context.Context, now time.Time, prev Snapshot, metric
 			case err == nil:
 				rd.Status, snap.Status, snap.Error = StatusOK, StatusOK, ""
 				snap.WindowEnd, snap.VMs, snap.Gateways = end, len(res.VMs), len(res.Gateways)
+			case errors.Is(err, pages.ErrIncomplete):
+				// The known part is in use, and the window moves on: a new
+				// read of the same window stops at the same place, and
+				// the cloud bills it.
+				rd.Status, rd.Error = StatusIncomplete, textcut.Bytes(err.Error(), 300)
+				snap.Status, snap.Error = rd.Status, rd.Error
+				snap.WindowEnd, snap.VMs, snap.Gateways = end, len(res.VMs), len(res.Gateways)
+				errs = append(errs, err)
 			default:
 				rd.Status = StatusError
 				if errors.Is(err, provider.ErrRecordsDenied) {
@@ -274,6 +286,12 @@ func (t *Tracker) read(ctx context.Context, now time.Time, prev Snapshot, metric
 		switch {
 		case err == nil:
 			rd.IAMStatus, snap.IAMStatus, snap.IAMError = StatusOK, StatusOK, ""
+		case errors.Is(err, pages.ErrIncomplete):
+			// The next read is after IAMInterval: an early one stops at
+			// the same place.
+			rd.IAMStatus, rd.IAMError = StatusIncomplete, textcut.Bytes(err.Error(), 300)
+			snap.IAMStatus, snap.IAMError = rd.IAMStatus, rd.IAMError
+			errs = append(errs, err)
 		default:
 			rd.IAMStatus = StatusError
 			if errors.Is(err, provider.ErrRecordsDenied) {

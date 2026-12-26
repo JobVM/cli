@@ -22,6 +22,7 @@ import (
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/github"
 	"github.com/jobvm/cli/internal/textcut"
+	"github.com/jobvm/cli/provider"
 )
 
 var overviewUsage = docsurl.Links(`usage: jobvm overview --project P [--json]
@@ -31,14 +32,79 @@ var overviewUsage = docsurl.Links(`usage: jobvm overview --project P [--json]
   last 14 days. The same data as the Overview page of the console. The cost
   is an estimate. The data comes from the console of the controller
   (enable_console = true). With the console off, use "jobvm doctor".
+
+  The start time is from the creation of a job to its start. Each job that
+  started counts. "jobvm trends" has the same start times.
+
+Exit codes: 0 the output is complete, also when a check has FAIL. 1 the
+controller could not read all data. 2 wrong input.
 `)
 
 func overviewCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	return featureCmd(ctx, "overview", overviewUsage, consoleapi.OverviewSpec, nil, args, out, printOverview)
 }
 
+// printTodo prints the list "What to do now". Todo has its lines, and Problems the
+// steps of the most urgent checks.
+func printTodo(out io.Writer, c common, r consoleapi.Overview) {
+	steps := map[string]core.Report{}
+	for _, p := range r.Problems {
+		core.Complete(&p) // an older controller sends no headline
+		steps[p.ID] = p
+	}
+	detail := func(id string) {
+		for _, l := range core.ProblemLines(steps[id].Result) {
+			if rest, ok := strings.CutSuffix(l, core.MoreRows); ok { // this command has no -v
+				l = rest + ": " + c.cmd("jobvm doctor -v") + " shows all"
+			}
+			fmt.Fprintf(out, "    %s\n", textcut.Printable(l))
+		}
+	}
+	shown, fails := 0, 0
+	line := func(x consoleapi.TodoCheck, impact string) {
+		shown++
+		if x.Status == string(provider.Fail) {
+			fails++
+		}
+		fmt.Fprintf(out, "  %s %s: %s\n", x.Status, x.ID, textcut.Printable(x.Text))
+		if _, ok := steps[x.ID]; ok {
+			detail(x.ID)
+		} else if impact != "" {
+			fmt.Fprintf(out, "    For your jobs: %s\n", textcut.Printable(impact))
+		}
+	}
+	if len(r.Todo) == 0 { // an older controller has no list
+		for _, p := range r.Problems {
+			line(consoleapi.TodoCheck{ID: p.ID, Status: string(p.Status), Text: steps[p.ID].Headline}, "")
+		}
+	} else {
+		fmt.Fprintln(out, "What to do now:")
+	}
+	kind := ""
+	for _, t := range r.Todo {
+		if t.Kind != kind {
+			kind = t.Kind
+			fmt.Fprintf(out, " %s:\n", core.TodoKind(kind).Title())
+		}
+		line(t.TodoCheck, t.Impact)
+		for _, s := range t.Same {
+			line(s, "")
+		}
+	}
+	if more := r.Checks["FAIL"] + r.Checks["WARN"] - shown; more > 0 {
+		hidden := ""
+		if n := r.Checks["FAIL"] - fails; n > 0 {
+			hidden = fmt.Sprintf(", %d of them FAIL", n)
+		}
+		fmt.Fprintf(out, "  and %d more%s. %s shows all.\n", more, hidden, c.cmd("\"jobvm doctor\""))
+	}
+}
+
 func printOverview(out io.Writer, c common, r consoleapi.Overview) {
 	fmt.Fprintf(out, "Install %s, version %s, license: %s\n", r.Install.Name, dash(r.Install.Version), dash(r.Install.License))
+	if s := r.Install.ReleaseText(); s != "" {
+		fmt.Fprintf(out, "Release date of the version: %s\n", s)
+	}
 	if r.ModeText != "" {
 		fmt.Fprintf(out, "Mode: %s\n", textcut.Printable(r.ModeText))
 	}
@@ -51,15 +117,9 @@ func printOverview(out io.Writer, c common, r consoleapi.Overview) {
 	} else {
 		fmt.Fprintf(out, "Checks (%s UTC): %d FAIL, %d WARN, %d PASS, %d SKIP\n", r.ChecksAt.UTC().Format("2006-01-02 15:04"), n["FAIL"], n["WARN"], n["PASS"], n["SKIP"])
 	}
-	for _, p := range r.Problems {
-		core.Complete(&p) // an older controller sends no headline
-		fmt.Fprintf(out, "  %s %s: %s\n", p.Status, p.ID, textcut.Printable(p.Headline))
-		for _, l := range core.ProblemLines(p.Result) {
-			fmt.Fprintf(out, "    %s\n", textcut.Printable(l))
-		}
-	}
-	if r.More > 0 {
-		fmt.Fprintf(out, "  and %d more. %s shows all.\n", r.More, c.cmd("\"jobvm doctor\""))
+	printTodo(out, c, r)
+	if s := r.Saving; s != nil {
+		fmt.Fprintf(out, "Largest saving: %s, about %s in 30 days. %s shows all findings.\n", textcut.Printable(s.Title), s.Text, c.cmd("\"jobvm optimize list\""))
 	}
 	if j := r.JobsNow; j != nil && j.Reading {
 		fmt.Fprintln(out, "Jobs now: the controller reads them. Run the command again in one minute.")
@@ -98,7 +158,10 @@ func printOverview(out io.Writer, c common, r consoleapi.Overview) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", day, num(d.Jobs), num(d.Passed), num(d.Failed), ms(d.StartP50MS), ms(d.StartP95MS), cost)
 	}
 	tw.Flush()
-	fmt.Fprintln(out, "\"-\" is no data.")
+	fmt.Fprintln(out, "\"-\" is no data. "+startTimeText)
+	if t := r.NotAllJobs(); t != "" {
+		fmt.Fprintln(out, t)
+	}
 }
 
 var githubUsage = docsurl.Links(`usage: jobvm github --project P [--json]
@@ -110,6 +173,9 @@ var githubUsage = docsurl.Links(`usage: jobvm github --project P [--json]
   console of the controller (enable_console = true). With the console off,
   use "jobvm doctor --stage github": it calls GitHub from your computer.
 `)
+
+// startTimeText is the definition of the start time (jobend.WaitMS).
+const startTimeText = "Start: from the creation of the job to its start."
 
 func githubCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	return featureCmd(ctx, "github", githubUsage, consoleapi.GitHubSpec, nil, args, out, printGitHub)

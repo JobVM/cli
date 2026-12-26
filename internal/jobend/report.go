@@ -132,6 +132,39 @@ func PhasesOf(r events.Record) map[string]int64 {
 	return out
 }
 
+// WaitMS is the wait of a job in milliseconds: from the creation of the job on
+// the forge to the start of the job. It is the one definition of the start time
+// of a job (docs/cli.md, "The start time of a job"). duration is the duration_ms
+// of job.timeline: these two times. phases is the sum of the phases before the
+// job. It is the same time only when the timeline is complete. It is for the events
+// with no duration. 0: not known. The controller writes a
+// known wait of 0 as 1 ms.
+func WaitMS(duration, phases int64, complete bool) int64 {
+	switch {
+	case duration > 0:
+		return duration
+	case complete && phases > 0:
+		return phases
+	}
+	return 0
+}
+
+// WaitOf is WaitMS of the event job.timeline.
+func WaitOf(r events.Record) int64 {
+	var phases int64
+	ph, list := PhasesOf(r), ReportPhases
+	if _, ok := ph[PhaseGitLabWebhook]; ok {
+		list = GitLabPhases
+	}
+	for _, p := range list {
+		if p == PhaseJob {
+			break
+		}
+		phases += ph[p]
+	}
+	return WaitMS(r.Duration, phases, r.Reason == string(events.Complete))
+}
+
 // detailWaits is the details key of job.timeline with the holds of a job
 // (server.DetailWaitByReason).
 const detailWaits = "wait_ms_by_reason"
@@ -148,7 +181,9 @@ type HoldStat struct {
 
 // ReportDetails are the details of job.timeline that Summarize uses. A
 // reader of the events needs no others.
-var ReportDetails = []string{DetailPhases, DetailHealth, detailWaits}
+// The steps, the host groups and the tools are most of a health report.
+var ReportDetails = []string{DetailPhases, detailWaits, DetailHealth + ".v", DetailHealth + ".job",
+	DetailHealth + ".steps_cut", DetailHealth + ".steps_dropped"}
 
 // StartDetails are the details for the phases and the holds only.
 var StartDetails = []string{DetailPhases, detailWaits}

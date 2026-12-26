@@ -67,6 +67,18 @@ func TestProjectRecordsCheck(t *testing.T) {
 	if r := c.projectRecords(context.Background()); r.Status != provider.Warn || !strings.Contains(r.Reason, "IAM recommender") {
 		t.Errorf("iam denied: %+v", r)
 	}
+	// A read of only a part: warn.
+	snap.IAMStatus, snap.IAMError = "incomplete", "more than 20 pages"
+	f.set("GET", stateURL(projectrecords.StateKey), snap)
+	if r := c.projectRecords(context.Background()); r.Status != provider.Warn || !strings.Contains(r.Reason, "only a part of the recommendations") {
+		t.Errorf("iam incomplete: %+v", r)
+	}
+	snap.Status, snap.Error = "incomplete", "more than 20 pages"
+	f.set("GET", stateURL(projectrecords.StateKey), snap)
+	if r := c.projectRecords(context.Background()); r.Status != provider.Warn || !strings.Contains(r.Reason, "only a part of the records") {
+		t.Errorf("incomplete: %+v", r)
+	}
+	snap.Status, snap.Error = "ok", ""
 	// An old read: warn.
 	snap.IAMStatus, snap.Updated = "ok", now.Add(-5*time.Hour)
 	f.set("GET", stateURL(projectrecords.StateKey), snap)

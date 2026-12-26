@@ -18,10 +18,12 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -68,7 +70,13 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 		tasks, err := ListTasks(ctx, c.API, q)
 		if err != nil {
 			r.Details = append(r.Details, r.ReadErrors.Line(lastPart(q)+": list tasks: "+err.Error()))
-			continue
+			if len(tasks) == 0 && !errors.Is(err, pages.ErrIncomplete) {
+				continue
+			}
+			// A part of the tasks is never a PASS.
+			r.Status = provider.Warn
+			r.Reason = fmt.Sprintf("the check cannot read all tasks of the queue %s (at least %d)", lastPart(q), len(tasks))
+			r.Fix = c.taskFix()
 		}
 		retried := 0
 		for _, t := range tasks {
@@ -76,7 +84,7 @@ func (c *Checker) tasksCompletion(ctx context.Context) provider.Result {
 				retried++
 			}
 		}
-		r.Details = append(r.Details, fmt.Sprintf("%s: %d tasks, %d retried 3+ times", lastPart(q), len(tasks), retried))
+		r.Details = append(r.Details, fmt.Sprintf("%s: %s%d tasks, %d retried 3+ times", lastPart(q), atLeast(err), len(tasks), retried))
 		if retried > 0 {
 			r.Status = provider.Warn
 			r.Reason = fmt.Sprintf("tasks of the queue %s failed 3 times or more", lastPart(q))

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -523,7 +524,29 @@ func TestVMs(t *testing.T) {
 		"zones/us-central1-a": map[string]any{"instances": []any{vm("jobvm-4", "RUNNING", 9*time.Hour, sub)}}}})
 	want(t, runCheck(t, checker(t, f, srv, nil), "gcp.vms"), provider.Fail, "older than max-hours")
 
-	rs, err := ListRunners(context.Background(), f, proj, reg)
+	// A zone that does not answer: no PASS, and a FAIL keeps its reason.
+	silent := map[string]any{"warning": map[string]any{"code": "UNREACHABLE"}}
+	for _, tc := range []struct {
+		age  time.Duration
+		st   provider.Status
+		text string
+	}{{time.Hour, provider.Warn, "1 runner VMs in the other zones, none orphaned; the list of the VMs is not complete: no answer from us-central1-b"}, {9 * time.Hour, provider.Fail, "no answer from us-central1-b"}} {
+		f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{"zones/us-central1-b": silent, "zones/us-east1-b": silent,
+			"zones/us-central1-a": map[string]any{"instances": []any{vm("jobvm-4", "RUNNING", tc.age, sub)}}}})
+		r := runCheck(t, checker(t, f, srv, nil), "gcp.vms")
+		want(t, r, tc.st, tc.text)
+		if tc.st == provider.Fail && len(r.ReadErrors) != 1 {
+			t.Errorf("read errors %q: the text output hides the zone behind many old VMs", r.ReadErrors)
+		}
+	}
+	if zone, err := FindVM(context.Background(), f, proj, reg, "jobvm-9"); zone != "" || len(provider.SilentZones(err)) != 1 {
+		t.Errorf("FindVM: %q %v; want a SilentZonesError", zone, err)
+	}
+	if zone, err := FindVM(context.Background(), f, proj, reg, "jobvm-4"); zone != "us-central1-a" || err != nil {
+		t.Errorf("FindVM: %q %v; want the VM of the zone that answers", zone, err)
+	}
+
+	rs, _, err := ListRunners(context.Background(), f, proj, reg)
 	if err != nil || len(rs) != 1 || rs[0].Repo != "app" || !rs[0].Spot || rs[0].MachineType != "n2d-standard-2" {
 		t.Fatalf("ListRunners: %+v %v", rs, err)
 	}
@@ -538,7 +561,7 @@ func TestListRunnersLabels(t *testing.T) {
 	}
 	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{
 		"zones/us-central1-a": map[string]any{"instances": []any{v}}}})
-	rs, err := ListRunners(context.Background(), f, proj, reg)
+	rs, _, err := ListRunners(context.Background(), f, proj, reg)
 	if err != nil || len(rs) != 1 || rs[0].Fleet != "release" || rs[0].Preset != "ci" || rs[0].Pool != "runner-ci" || rs[0].Job != "5" || rs[0].Taken.Unix() != 1700000000 {
 		t.Errorf("%+v %v", rs, err)
 	}
@@ -606,7 +629,8 @@ func (a *sevAPI) Post(_ context.Context, _ string, body, out any) error {
 	b := body.(map[string]any)
 	filter := b["filter"].(string)
 	es := slices.DeleteFunc(slices.Clone(a.es), func(e LogEntry) bool {
-		return strings.Contains(filter, "severity>=ERROR") && e.Severity != "ERROR"
+		return strings.Contains(filter, "severity>=ERROR") && e.Severity != "ERROR" ||
+			strings.Contains(filter, `jsonPayload.message="cache sign: error"`) && e.JSONPayload["message"] != "cache sign: error"
 	})
 	from := 0
 	if s, ok := b["pageToken"].(string); ok {
@@ -721,4 +745,110 @@ func TestTerraformRemoteState(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "main.tf"), []byte("# backend \"gcs\" {\n"), 0o600)
 	c.F = Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
 	want(t, runCheck(t, c, "gcp.terraform"), provider.Warn, "state:")
+}
+
+// TestErrorsCacheFault: a temporary fault of the object store writes WARN lines.
+// A fault of some minutes is a FAIL; a short one is one error, also with many
+// lines. An older fault shows also behind many other warnings.
+func TestErrorsCacheFault(t *testing.T) {
+	line := func(ago time.Duration, msg string) LogEntry {
+		return LogEntry{Timestamp: now.Add(-ago), Severity: "WARNING", JSONPayload: map[string]any{"message": msg, "err": "GET gs://b: HTTP 503"}}
+	}
+	var long, short, behind []LogEntry
+	for i := range 180 { // 3 hours, one line each minute
+		long = append(long, line(time.Duration(i)*time.Minute, "cache sign: error"))
+	}
+	for range 30 {
+		short = append(short, line(5*time.Minute, "cache sign: error"))
+	}
+	for i := range 3500 {
+		behind = append(behind, line(time.Duration(i)*time.Second, "other"))
+	}
+	behind = append(behind, line(20*time.Hour, "cache sign: error"))
+	var single, gaps, both []LogEntry
+	for i := range 5 {
+		single = append(single, line(time.Duration(i)*11*time.Minute, "cache sign: error"))
+		gaps = append(gaps, line(time.Duration(2*i)*time.Minute, "cache sign: error"))
+	}
+	for i := range 3 {
+		e := line(time.Duration(i)*11*time.Minute, "cache sign: error")
+		both = append(both, e)
+		e.Severity = "ERROR"
+		both = append(both, e)
+	}
+	for name, c := range map[string]struct {
+		es   []LogEntry
+		st   provider.Status
+		text string
+	}{
+		"3 hours":         {long, provider.Fail, "0 errors in 1h, 0 in 24h, temporary cache faults in 180 min of 24h, 180 warnings"},
+		"short":           {short, provider.Warn, "0 errors in 24h (0 in 1h), temporary cache faults in 1 min of 24h, 30 warnings"},
+		"5 single faults": {single, provider.Warn, "0 errors in 24h (0 in 1h), temporary cache faults in 5 min of 24h, 5 warnings"},
+		"5 of 10 minutes": {gaps, provider.Fail, "0 errors in 1h, 0 in 24h, temporary cache faults in 5 min of 24h, 5 warnings"},
+		"WARN and ERROR":  {both, provider.Warn, "3 errors in 24h (3 in 1h), 3 warnings"},
+		"many others":     {behind, provider.Warn, "0 errors in 24h (0 in 1h), temporary cache faults in 1 min of 24h, at least 3001 warnings"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &sevAPI{API: healthy(statusServer(t, 200).URL), es: c.es}
+			want(t, (&Checker{API: api, F: &Facts{Project: proj, Name: "jobvm"}, Now: func() time.Time { return now }}).errors(t.Context()), c.st, c.text)
+		})
+	}
+}
+
+// The state of a backend "local" can be in another folder. The check reads
+// that file, and not terraform.tfstate of the install folder.
+func TestTerraformStatePath(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	const block = "terraform {\n  backend \"local\" {\n    path = \"%s\"\n  }\n}\n"
+	write := func(dir, name, text string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(dir string) provider.Result {
+		fx := Discover(context.Background(), f, provider.DoctorOptions{Name: "jobvm", Project: proj, Region: reg, TerraformDir: dir})
+		return runCheck(t, &Checker{API: f, F: fx, HTTP: srv.Client(), Now: func() time.Time { return now }}, "gcp.terraform")
+	}
+	away := t.TempDir()
+	abs := filepath.Join(away, "acme.tfstate")
+	state := `{"outputs":{"webhook_url":{"value":"` + srv.URL + `/webhook"}}}`
+	write(away, "acme.tfstate", state)
+
+	// main.tf names an absolute path, before the first init.
+	dir := t.TempDir()
+	write(dir, "main.tf", fmt.Sprintf(block, abs))
+	want(t, check(dir), provider.Pass, "1 outputs match")
+	write(away, ".acme.tfstate.lock.info", "{}")
+	want(t, check(dir), provider.Warn, "locked")
+
+	// Another .tf file names a relative path: it is relative to the folder.
+	dir = t.TempDir()
+	write(dir, "main.tf", "# backend \"local\" is in backend.tf\n")
+	write(dir, "backend.tf", fmt.Sprintf(block, "state/x.tfstate"))
+	want(t, check(dir), provider.Warn, filepath.Join(dir, "state", "x.tfstate"))
+	write(dir, "state/x.tfstate", state)
+	want(t, check(dir), provider.Pass, "1 outputs match")
+
+	// After init, Terraform writes the backend: it has the values of
+	// -backend-config too.
+	dir = t.TempDir()
+	write(dir, "main.tf", "terraform {\n  backend \"local\" {}\n}\n")
+	write(dir, ".terraform/terraform.tfstate", `{"version":3,"backend":{"type":"local","config":{"path":"`+abs+`","workspace_dir":null}}}`)
+	want(t, check(dir), provider.Warn, "locked")
+
+	// Another backend: the doctor has no state to read.
+	dir = t.TempDir()
+	write(dir, "main.tf", "terraform {\n  cloud {}\n}\n")
+	write(dir, ".terraform/terraform.tfstate", `{"version":3,"backend":{"type":"cloud","config":{"token":"SECRET"}}}`)
+	r := check(dir)
+	want(t, r, provider.Skip, "remote state (backend cloud)")
+	if strings.Contains(fmt.Sprint(r), "SECRET") {
+		t.Error("the check shows a value of the backend")
+	}
 }

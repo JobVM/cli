@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"io"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
@@ -96,18 +99,44 @@ func costCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 			return 2, err
 		}
 	}
+	var origin func() gcpdoctor.Origin
 	if c.provider == "gcp" {
-		q.EventOrigin = costOrigin(ctx, c).Clause()
+		setFaster(ctx, c.cmd(`Faster, for full UTC days and with the console on: `+costReportFor(d, *by, q.Repo)))
+		origin = sync.OnceValue(func() gcpdoctor.Origin { return costOrigin(ctx, c) })
 	}
 	src, err := newCostSource(ctx, c.provider, c.project)
 	if err != nil {
 		return 2, err
 	}
+	if s, ok := src.(*gcpdoctor.CostSource); ok && origin != nil {
+		s.Origin = origin
+		go origin()
+	} else if origin != nil {
+		q.EventOrigin = origin().Clause()
+	}
 	if *real {
 		q.BillingView = *view
+		setFaster(ctx, "")
 		return printRealCost(ctx, src, q, *by, *settle, *asJSON, out, now)
 	}
 	return printCost(ctx, src, q, *by, *asJSON, out, now)
+}
+
+// costReportFor is the command "jobvm cost report" for the period nearest to d,
+// with the same groups. The page Cost has the data ready.
+func costReportFor(d time.Duration, by, repo string) string {
+	i := slices.IndexFunc(consoleapi.CostPeriods, func(p consoleapi.Period) bool { return p.Duration() >= d })
+	if i < 0 {
+		i = len(consoleapi.CostPeriods) - 1
+	}
+	s := "jobvm cost report --since " + consoleapi.CostPeriods[i].Name()
+	if by != cost.ByRepo {
+		s += " --by " + by
+	}
+	if repo != "" {
+		s += " --repo " + repo
+	}
+	return s
 }
 
 // printRealCost prints the real cost per job against the estimate.
@@ -128,6 +157,9 @@ func printRealCost(ctx context.Context, src provider.CostSource, q provider.Cost
 	if err != nil {
 		return 2, err
 	}
+	if p, ok := src.(provider.PartCostSource); ok {
+		rep.DataFrom = p.DataFrom()
+	}
 	if asJSON {
 		return 0, rep.WriteJSON(out)
 	}
@@ -137,7 +169,7 @@ func printRealCost(ctx context.Context, src provider.CostSource, q provider.Cost
 func printCost(ctx context.Context, src provider.CostSource, q provider.CostQuery, by string, asJSON bool, out io.Writer, now time.Time) (int, error) {
 	recs, err := src.Estimates(ctx, q)
 	if err != nil {
-		return 1, err
+		return 1, quotaHint(ctx, err)
 	}
 	var billing []provider.BillingRow
 	if q.BillingTable != "" {
@@ -155,6 +187,9 @@ func printCost(ctx context.Context, src provider.CostSource, q provider.CostQuer
 	rep, err := cost.Build(recs, billing, by, q.Repo, q.Since, now)
 	if err != nil {
 		return 2, err
+	}
+	if p, ok := src.(provider.PartCostSource); ok {
+		rep.DataFrom = p.DataFrom()
 	}
 	if asJSON {
 		return 0, rep.WriteJSON(out)

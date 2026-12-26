@@ -6,6 +6,7 @@ package doctor
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jobvm/cli/internal/quotaforecast"
@@ -95,6 +96,9 @@ type Decision struct {
 	Note string
 	// Pending is the ID of the request that waits for Google, or "".
 	Pending string
+	// Denied is the ID of the request that Google denied for this value or a
+	// smaller one, or "". The same request again does not help.
+	Denied string
 	// Unknown: no read has the present limit.
 	Unknown bool
 }
@@ -138,6 +142,9 @@ func (p *PresentLimits) Decide(q QuotaRequest) Decision {
 	case own != nil && own.State() == "pending":
 		d.Pending = own.ID
 		d.Note = fmt.Sprintf("request %s: pending, asked %s for %s", own.ID, num(own.Preferred), q.Key)
+	case own != nil && own.State() == "denied" && q.Value >= own.Preferred:
+		d.Denied = own.ID
+		d.Note = fmt.Sprintf("no request for %s: Google denied the request %s for %s; %s", q.Key, own.ID, num(own.Preferred), strings.Join(insteadOf(q.Key), ", or "))
 	case !known:
 		d.Unknown = true
 		d.Note = unknownLimit

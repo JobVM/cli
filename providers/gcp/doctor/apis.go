@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jobvm/cli/internal/pages"
 )
 
 // InitAPIs are the APIs that "jobvm init" turns on in a new project: the
@@ -85,8 +87,7 @@ type APIEnabler struct {
 // Off returns the APIs of the list that are off, in the list order.
 func (e *APIEnabler) Off(ctx context.Context, apis []string) ([]string, error) {
 	on := map[string]bool{}
-	tok := ""
-	for range 10 {
+	err := pages.Each(10, func(tok string) (string, error) {
 		var out struct {
 			Services []struct {
 				Config struct {
@@ -100,14 +101,15 @@ func (e *APIEnabler) Off(ctx context.Context, apis []string) ([]string, error) {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := e.API.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, s := range out.Services {
 			on[s.Config.Name] = true
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	var off []string
 	for _, a := range apis {

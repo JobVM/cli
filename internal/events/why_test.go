@@ -38,6 +38,8 @@ func TestExplain(t *testing.T) {
 		{"only queued", []Record{queued}, "queued", "JobVM is starting a VM"},
 		{"newest wins", []Record{rec(LaunchSkip, Held, "mode", "paused"), rec(LaunchFail, Quota), queued}, "held", "paused"},
 		{"started", []Record{rec(RunnerStarted, "queued"), rec(LaunchSkip, CapWait)}, "", ""},
+		{"two tasks of one job", []Record{rec(LaunchSkip, ParallelLaunch, "step", "jit_config"), queued}, "parallel_launch", "another try"},
+		{"no other zone", []Record{rec(LaunchSkip, ZoneSilent, "silent_zone", "us-central1-a"), queued}, "zone_silent", "no other zone"},
 		{"capacity", []Record{rec(JobCheck, Queued), rec(LaunchFail, NoCapacity)}, "launch_no_capacity", "no free machine"},
 		{"permission", []Record{rec(LaunchFail, Error, "missing_permission", "administration:write", "fix", "accept the permission")}, "launch_error", "accept the permission"},
 		{"label error", []Record{rec(JobDead, Permanent, "label_error", true), LineRecord("reconcile: launch error is permanent; no relaunch for this job", `labels: unknown key "cpus"`)},

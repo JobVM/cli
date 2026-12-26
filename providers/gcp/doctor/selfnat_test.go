@@ -114,6 +114,20 @@ func TestEgressNATHealth(t *testing.T) {
 	f2.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"items": map[string]any{}})
 	want(t, runCheck(t, c2(), "gcp.egress-nat"), provider.Fail, "no NAT VM")
 
+	// A silent zone of one region does not hide the fault of another region.
+	cs := c2()
+	cs.F.Env["JOBVM_REGION_TAGS"] = `{"us-central1":["` + natTag + `"],"europe-west1":["x"]}`
+	f2.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"unreachables": []any{"zones/europe-west1-b"}})
+	r = cs.egressNAT(context.Background())
+	want(t, r, provider.Fail, "us-central1: no NAT VM")
+	want(t, r, provider.Fail, "WARN europe-west1: the list of the VMs is not complete: no answer from europe-west1-b")
+	f2.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"unreachables": []any{"zones/us-central1-b"}})
+	r = c2().egressNAT(context.Background())
+	want(t, r, provider.Warn, "no answer from us-central1-b")
+	if !strings.Contains(r.Fix, "again when the zones answer") {
+		t.Errorf("fix %q", r.Fix)
+	}
+
 	// Other egress modes skip the check.
 	cc := c()
 	cc.F.Env["JOBVM_EGRESS"] = "nat"

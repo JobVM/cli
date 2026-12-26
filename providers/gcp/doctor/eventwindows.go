@@ -14,14 +14,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/reqwork"
 )
@@ -134,6 +137,7 @@ func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Ti
 	// The first page is one call for the whole period: a small install
 	// needs no more. A page can be empty and have a next page.
 	var page eventPage
+	list := pages.Guard{Most: maxLogPages}
 	for tok := ""; ; tok = page.Next {
 		var err error
 		if page, err = r.page(ctx, r.filter, tok, r.max, nil); err != nil {
@@ -147,6 +151,9 @@ func (r *windowRead) read(ctx context.Context, wg *sync.WaitGroup, since time.Ti
 		}
 		if len(page.Entries.lines) > 0 {
 			break
+		}
+		if err = list.Next(page.Next); err != nil {
+			return fmt.Errorf("read the log: %w", err)
 		}
 	}
 	r.first = n
@@ -265,6 +272,7 @@ func (r *windowRead) worker(ctx context.Context) {
 
 func (r *windowRead) window(ctx context.Context, i int) error {
 	w := r.wins[i]
+	list := pages.Guard{Most: maxLogPages}
 	for tok := ""; ; {
 		// When the newer windows have max lines already, fn never gets a
 		// line of this window.
@@ -296,6 +304,9 @@ func (r *windowRead) window(ctx context.Context, i int) error {
 		w.n += len(page.Entries.lines)
 		r.cond.Broadcast()
 		r.mu.Unlock()
+		if err := list.Next(page.Next); err != nil {
+			return fmt.Errorf("read the log: %w", err)
+		}
 		if tok = page.Next; tok == "" {
 			return nil
 		}
@@ -329,10 +340,43 @@ type eventPage struct {
 	keys    map[logKey]bool
 }
 
+// decode reads the page from the connection, one line after the other. A page
+// has up to 6.5 MB, and the CLI reads 8 pages at the same time: with the full
+// answers in memory, "jobvm timeline" needed 340 MB for one day (2026-12-25).
+func (p *eventPage) decode(d *json.Decoder) error {
+	if t, err := d.Token(); err != nil {
+		return err
+	} else if t != json.Delim('{') {
+		return errors.New("the answer is not an object")
+	}
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch k {
+		case "entries":
+			err = p.Entries.decode(d)
+		case "nextPageToken":
+			err = d.Decode(&p.Next)
+		default:
+			err = d.Decode(new(json.RawMessage))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err := d.Token() // the end of the object, or the error that stopped More
+	return err
+}
+
 // eventLine is one log line; give is nil when the line does not count.
 type eventLine struct {
 	key  logKey
 	give func() error
+	// What Origin.Wrote needs.
+	origin   string
+	received time.Time
 }
 
 // eventLines decodes one line after the other and keeps only the event and
@@ -346,15 +390,21 @@ type eventLines struct {
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (e *eventLines) UnmarshalJSON(b []byte) error {
+	return e.decode(json.NewDecoder(bytes.NewReader(b)))
+}
+
+func (e *eventLines) decode(d *json.Decoder) error {
 	e.lines = nil
-	d := json.NewDecoder(bytes.NewReader(b))
 	if t, err := d.Token(); err != nil || t == nil { // null: no lines
 		return err
+	} else if t != json.Delim('[') {
+		return errors.New("the entries are not a list")
 	}
 	for d.More() {
 		var l struct {
 			InsertID  string                     `json:"insertId"`
 			Timestamp time.Time                  `json:"timestamp"`
+			Received  time.Time                  `json:"receiveTimestamp"`
 			LogName   string                     `json:"logName"`
 			Payload   map[string]json.RawMessage `json:"jsonPayload"`
 		}
@@ -365,13 +415,16 @@ func (e *eventLines) UnmarshalJSON(b []byte) error {
 		if err != nil {
 			return err
 		}
-		e.lines = append(e.lines, eventLine{key: logKey{log: l.LogName, id: l.InsertID, at: l.Timestamp.UnixNano()}, give: e.parse(l.Timestamp, f)})
+		line := eventLine{key: logKey{log: l.LogName, id: l.InsertID, at: l.Timestamp.UnixNano()}, give: e.parse(l.Timestamp, f), received: l.Received}
+		_ = json.Unmarshal(l.Payload[events.OriginField], &line.origin) // not a text: not the value of the controller
+		e.lines = append(e.lines, line)
 	}
-	return nil
+	_, err := d.Token() // the end of the list: an answer that stops here is an error
+	return err
 }
 
 // eventFields decodes the fields of a line, and of the details only those
-// in keep (nil: all).
+// in keep (nil: all). "a.b" is the field b of the object a only.
 func eventFields(raw map[string]json.RawMessage, keep []string) (map[string]any, error) {
 	f := make(map[string]any, len(raw))
 	for k, v := range raw {
@@ -384,17 +437,38 @@ func eventFields(raw map[string]json.RawMessage, keep []string) (map[string]any,
 				continue // not an object: a record has no such details
 			}
 			some := map[string]json.RawMessage{}
+			parts, objs := map[string]map[string]json.RawMessage{}, map[string]map[string]json.RawMessage{}
 			for _, name := range keep {
-				if d, ok := all[name]; ok {
+				name, field, part := strings.Cut(name, ".")
+				d, ok := all[name]
+				if !ok {
+					continue
+				}
+				if !part {
 					some[name] = d
+					continue
+				}
+				if parts[name] == nil {
+					parts[name] = map[string]json.RawMessage{}
+					var o map[string]json.RawMessage
+					_ = json.Unmarshal(d, &o) // not an object: it has no such field
+					objs[name] = o
+				}
+				if v, ok := objs[name][field]; ok {
+					parts[name][field] = v
 				}
 			}
-			if len(some) == 0 {
+			if len(some)+len(parts) == 0 {
 				continue
 			}
 			d, err := eventFields(some, nil)
 			if err != nil {
 				return nil, err
+			}
+			for name, o := range parts {
+				if d[name], err = eventFields(o, nil); err != nil {
+					return nil, err
+				}
 			}
 			f[k] = d
 			continue

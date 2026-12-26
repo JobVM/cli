@@ -209,7 +209,7 @@ func (c *Checker) Checks() []provider.Check {
 		cs = append(cs, provider.Check{ID: "gcp.gitlab-image", Title: "GitLab: the runner images have gitlab-runner (preview)", Run: c.gitlabImage})
 		cs = append(cs, provider.Check{ID: "gcp.gitlab-identity", Title: "GitLab: the GitLab VMs have their own service account (preview)", Run: c.gitlabIdentity})
 	}
-	if c.F.TFOutputs != nil || c.F.TFErr != nil || c.F.TFLocked || c.F.TFRemote {
+	if c.F.TFOutputs != nil || c.F.TFErr != nil || c.F.TFLocked || c.F.TFRemote != "" {
 		cs = append(cs, provider.Check{ID: "gcp.terraform", Title: "Terraform outputs match the live install", Run: c.terraform})
 	}
 	for i := range cs {

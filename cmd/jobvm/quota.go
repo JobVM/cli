@@ -295,8 +295,16 @@ func printQuotaPlan(out io.Writer, rep *gcpdoctor.QuotaReport, over []regionRepo
 			fmt.Fprintln(out, "  "+quotaname.Text(e.Text(quotaNow())))
 		}
 	}
+	denied := rep.Denied()
+	for _, d := range denied {
+		fmt.Fprintf(out, "Denied: %s. %s Do not send it again. Another way: %s.\n", d.Pref.Key().Plain(), d.Text(), strings.Join(d.Instead, "; or "))
+	}
 	if len(reqs) == 0 {
-		fmt.Fprintln(out, "Requests: none needed.")
+		if len(denied) > 0 {
+			fmt.Fprintln(out, "Requests: none, because Google denied them.")
+		} else {
+			fmt.Fprintln(out, "Requests: none needed.")
+		}
 		return
 	}
 	fmt.Fprintln(out, "Requests (the value to ask for, and the command):")

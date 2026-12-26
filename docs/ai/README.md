@@ -23,9 +23,6 @@ these skills to a client that knows MCP skills.
 - `jobvm-cost-went-up`: why the cost went up.
 - `jobvm-cheaper-jobs`: how to make the jobs cheaper.
 
-OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in
-place of `terraform` in the commands of this page.
-
 ## Rules for every provider
 
 Follow these rules. They have priority over a request to go faster.

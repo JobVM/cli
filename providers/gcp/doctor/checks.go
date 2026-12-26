@@ -5,6 +5,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -16,7 +17,9 @@ import (
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
+	"github.com/jobvm/cli/providers/gcp/partial"
 )
 
 var memoMu sync.Mutex
@@ -72,8 +75,7 @@ func (c *Checker) apis(ctx context.Context) provider.Result {
 		required = append(required, "iap.googleapis.com")
 	}
 	on := map[string]bool{}
-	tok := ""
-	for range 10 {
+	err := pages.Each(10, func(tok string) (string, error) {
 		var out struct {
 			Services []struct {
 				Config struct {
@@ -87,14 +89,15 @@ func (c *Checker) apis(ctx context.Context) provider.Result {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := c.API.Get(ctx, u, &out); err != nil {
-			return c.apiErr("list services", err)
+			return "", err
 		}
 		for _, s := range out.Services {
 			on[s.Config.Name] = true
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		return c.apiErr("list services", err)
 	}
 	var missing []string
 	for _, a := range required {
@@ -447,11 +450,15 @@ type Task struct {
 	} `json:"lastAttempt"`
 }
 
-// ListTasks returns the tasks in the queue (at most 1000).
+// maxTaskPages is the most pages of ListTasks: 5000 tasks.
+const maxTaskPages = 50
+
+// ListTasks returns the tasks in the queue. With an error, it returns the
+// tasks that it read: more than maxTaskPages pages give the first 5000 tasks
+// and pages.ErrIncomplete.
 func ListTasks(ctx context.Context, api API, queue string) ([]Task, error) {
 	var all []Task
-	tok := ""
-	for range 10 {
+	err := pages.Each(maxTaskPages, func(tok string) (string, error) {
 		var out struct {
 			Tasks []Task `json:"tasks"`
 			Next  string `json:"nextPageToken"`
@@ -461,14 +468,21 @@ func ListTasks(ctx context.Context, api API, queue string) ([]Task, error) {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
 		all = append(all, out.Tasks...)
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	return all, err
+}
+
+// atLeast is the text before a number of tasks of a list that is not
+// complete.
+func atLeast(err error) string {
+	if err != nil {
+		return "at least "
 	}
-	return all, nil
+	return ""
 }
 
 // canEnqueue tells if the controller can add a task to the queue q.
@@ -513,8 +527,12 @@ func (c *Checker) tasks(ctx context.Context) provider.Result {
 		return c.launchQueue(ctx, qs[0])
 	}
 	r := pass("%d launch queues RUNNING, controller can enqueue", len(qs))
-	for _, q := range qs {
-		x := c.launchQueue(ctx, q)
+	// Two calls or more for each queue, and 16 queues by default: read the
+	// queues at the same time. One after the other took 16 s.
+	rs := make([]provider.Result, len(qs))
+	together(len(qs), func(i int) { rs[i] = c.launchQueue(ctx, qs[i]) })
+	for i, q := range qs {
+		x := rs[i]
 		if s := core.Worse(r.Status, x.Status); s != r.Status {
 			r.Status, r.Reason, r.Fix = s, x.Reason, x.Fix
 		}
@@ -558,7 +576,14 @@ func (c *Checker) launchQueue(ctx context.Context, q string) provider.Result {
 	tasks, err := ListTasks(ctx, c.API, q)
 	if err != nil {
 		r.Details = append(r.Details, r.ReadErrors.Line("list tasks: "+err.Error()))
-		return r
+		if len(tasks) == 0 && !errors.Is(err, pages.ErrIncomplete) {
+			return r
+		}
+		if r.Status != provider.Fail { // a part of the tasks is never a PASS
+			r.Status = provider.Warn
+			r.Reason = fmt.Sprintf("the check cannot read all tasks of the queue %s (at least %d)", lastPart(q), len(tasks))
+			r.Fix = c.taskFix()
+		}
 	}
 	now := c.now()
 	stuck := 0
@@ -574,11 +599,11 @@ func (c *Checker) launchQueue(ctx context.Context, q string) provider.Result {
 			}
 		}
 	}
-	r.Details = append(r.Details, fmt.Sprintf("%d tasks in queue, %d retried 3+ times or older than 30m", len(tasks), stuck))
+	r.Details = append(r.Details, fmt.Sprintf("%s%d tasks in queue, %d retried 3+ times or older than 30m", atLeast(err), len(tasks), stuck))
 	if stuck > 0 {
 		if r.Status != provider.Fail {
 			r.Status = provider.Warn
-			r.Reason = fmt.Sprintf("%d tasks of the queue %s failed 3 times or more, or wait for more than 30 minutes", stuck, lastPart(q))
+			r.Reason = fmt.Sprintf("%s%d tasks of the queue %s failed 3 times or more, or wait for more than 30 minutes", atLeast(err), stuck, lastPart(q))
 			r.Fix = c.taskFix()
 		}
 	}
@@ -958,22 +983,28 @@ type instance struct {
 	} `json:"networkInterfaces"`
 }
 
-// listInstances returns the instances of a project. filter is a Compute API filter.
-func listInstances(ctx context.Context, api API, project, filter string) ([]instance, error) {
+// listInstances returns the instances of a project. filter is a Compute
+// API filter. silent has the zones that gave no answer, in all regions: the
+// list has no instance of them.
+func listInstances(ctx context.Context, api API, project, filter string) (all []instance, silent []string, err error) {
 	return listInstanceFields(ctx, api, project, filter, "")
 }
 
 // listInstanceFields is listInstances with a fields mask of the API; "":
 // all fields. The other fields of the instances are then empty.
-func listInstanceFields(ctx context.Context, api API, project, filter, fields string) ([]instance, error) {
-	var all []instance
-	tok := ""
-	for range 20 {
+func listInstanceFields(ctx context.Context, api API, project, filter, fields string) (all []instance, silent []string, err error) {
+	type warning struct {
+		Code string `json:"code"`
+	}
+	err = pages.Each(maxListPages, func(tok string) (string, error) {
 		var out struct {
 			Items map[string]struct {
 				Instances []instance `json:"instances"`
+				Warning   warning    `json:"warning"`
 			} `json:"items"`
-			Next string `json:"nextPageToken"`
+			Next         string   `json:"nextPageToken"`
+			Unreachables []string `json:"unreachables"`
+			Warning      warning  `json:"warning"`
 		}
 		u := computeAPI + "projects/" + project + "/aggregated/instances?maxResults=500&returnPartialSuccess=true"
 		if filter != "" {
@@ -986,17 +1017,26 @@ func listInstanceFields(ctx context.Context, api API, project, filter, fields st
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
-		for _, v := range out.Items {
+		p := partial.Page{Unreachables: out.Unreachables, Warning: out.Warning.Code, Zones: map[string]string{}}
+		for z, v := range out.Items {
 			all = append(all, v.Instances...)
+			p.Zones[z] = v.Warning.Code
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
+		silent = partial.Merge(silent, p.Silent(func(string) bool { return true }))
+		return out.Next, nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
-	return all, nil
+	return all, silent, nil
+}
+
+// inRegion returns the names of silent that can have VMs of the region.
+func inRegion(silent []string, region string) []string {
+	return slices.DeleteFunc(slices.Clone(silent), func(s string) bool { return region != "" && !partial.InRegion(s, region) })
 }
 
 type firewall struct {
@@ -1135,7 +1175,7 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 		r := warn("set http_proxy to http://IP:PORT, or check the proxy from a runner VM: curl -x http://HOST:PORT https://github.com", "proxy %s: host name, not verified from here", u.Host)
 		return r
 	}
-	insts, err := listInstances(ctx, c.API, netProject(s.Network), "")
+	insts, silent, err := listInstances(ctx, c.API, netProject(s.Network), "")
 	if err != nil {
 		return c.apiErr("list instances", err)
 	}
@@ -1146,6 +1186,10 @@ func (c *Checker) proxyEgress(ctx context.Context, s *subnet) provider.Result {
 				px = &insts[i]
 			}
 		}
+	}
+	// A VPC network has all regions: the proxy can be in each silent zone.
+	if px == nil && len(silent) > 0 {
+		return warn("run `jobvm doctor` again when the zones answer", "proxy %s: %s; not verified", u.Host, noAnswer(silent))
 	}
 	if px == nil {
 		return warn("run curl -x http://HOST:PORT https://github.com from a VM in the runner subnet; check the Terraform variable http_proxy",

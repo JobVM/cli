@@ -13,6 +13,7 @@ import (
 	"time"
 
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -36,8 +37,7 @@ const stickyLeftover = 2 * time.Hour
 func (c *Checker) sticky(ctx context.Context) provider.Result {
 	install := provider.InstallID(c.F.Name)
 	var imgs []stickyImage
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var out struct {
 			Items []stickyImage `json:"items"`
 			Next  string        `json:"nextPageToken"`
@@ -47,16 +47,17 @@ func (c *Checker) sticky(ctx context.Context) provider.Result {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := c.API.Get(ctx, u, &out); err != nil {
-			return c.apiErr("list images", err)
+			return "", err
 		}
 		for _, im := range out.Items {
 			if provider.SameInstall(im.Labels, install) {
 				imgs = append(imgs, im)
 			}
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		return c.apiErr("list images", err)
 	}
 	var proj struct {
 		Quotas []struct {

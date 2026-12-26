@@ -14,11 +14,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"slices"
 	"strings"
 
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/provider"
+	"github.com/jobvm/cli/providers/gcp/partial"
 )
+
+// OwnZones returns the names of silent that can have VMs of the install.
+// It returns all of them when the service was not read: its overflow
+// regions are then not known.
+func (f *Facts) OwnZones(silent []string) []string {
+	if f.Service == nil || f.Region == "" {
+		return silent
+	}
+	var out []string
+	for _, s := range silent {
+		if slices.ContainsFunc(append([]string{f.Region}, f.OverflowRegions()...), func(r string) bool { return partial.InRegion(s, r) }) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // OverflowRegions returns the overflow regions of the install, in order.
 func (f *Facts) OverflowRegions() []string { return splitList(f.Get("JOBVM_OVERFLOW_REGIONS", "")) }

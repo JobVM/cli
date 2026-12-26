@@ -97,7 +97,7 @@ func rightsizeCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	if con.on() {
 		v, err := readConsoleReport[consoleapi.Sizes](ctx, c, con, consoleapi.SizesSpec)
 		if err != nil {
-			return 1, err
+			return targetCode(err), err
 		}
 		rep := rightsizeReport{Install: c.name, Repos: c.repos, Since: v.ReadAt.AddDate(0, 0, -v.Days), PriceDate: v.PriceDate, Truncated: v.Part != "", MarkerUse: v.MarkerUse, Errors: v.Errors, Report: v.Report}
 		if *asJSON {
@@ -110,14 +110,15 @@ func rightsizeCmd(ctx context.Context, args []string, out io.Writer) (int, error
 	}
 	win := span30.Last(rightsizeNow(), d)
 	from := win.Since
-	rs, cut, err := readEvents(ctx, c, from, string(events.JobUsage), *max)
+	if c.provider == "gcp" {
+		setFaster(ctx, c.cmd("Faster, for the last 14 days and with the console on: jobvm rightsize --console"))
+	}
+	reads, err := readTwo(ctx, c, from, *max,
+		readSpec{events.JobUsage, rightsize.JobDetails()}, readSpec{events.JobFailure, rightsize.KillDetails})
 	if err != nil {
 		return 1, err
 	}
-	failed, cutFailed, err := readEvents(ctx, c, from, string(events.JobFailure), *max, rightsize.KillDetails...)
-	if err != nil {
-		return 1, err
-	}
+	rs, cut, failed, cutFailed := reads[0].rs, reads[0].cut, reads[1].rs, reads[1].cut
 	rep := rightsizeReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second), Truncated: cut || cutFailed,
 		PriceDate: machine.PriceDate, Report: rightsize.Analyze(append(rs, failed...), cutWindow(win, rs, cut), rightsizePrices)}
 	if *asJSON {

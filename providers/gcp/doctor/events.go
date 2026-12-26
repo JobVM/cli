@@ -8,9 +8,9 @@ package doctor
 // read-only (entries:list).
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -63,8 +63,17 @@ func JobFilter(o Origin, install string, since time.Time, jobID string) string {
 // memory holds one page of raw lines only. event, when it is not empty,
 // selects one event name.
 func ReadEventsEach(ctx context.Context, api API, o Origin, project, install string, since, until time.Time, event string, max, pageSize int, fn func(events.Record) error) error {
+	return ReadRepoEventsEach(ctx, api, o, project, install, since, until, event, "", max, pageSize, fn)
+}
+
+// ReadRepoEventsEach is ReadEventsEach for one repository. repo "": all events.
+func ReadRepoEventsEach(ctx context.Context, api API, o Origin, project, install string, since, until time.Time, event, repo string, max, pageSize int, fn func(events.Record) error) error {
 	ctx, _ = progress.Reading(ctx, "reads job events")
-	err := ReadLogsEach(ctx, api, project, EventRangeFilter(o, install, since, until, event), max, pageSize, func(es []LogEntry) error {
+	filter := EventRangeFilter(o, install, since, until, event)
+	if repo != "" {
+		filter += RepoClause([]string{repo}, false)
+	}
+	err := ReadLogsEach(ctx, api, project, filter, max, pageSize, func(es []LogEntry) error {
 		for i := range es {
 			if r, ok := events.FromFields(es[i].Timestamp, es[i].JSONPayload); ok {
 				if err := fn(r); err != nil {
@@ -119,16 +128,7 @@ func ReadJobEvents(ctx context.Context, api API, o Origin, project, install stri
 		}
 		go func() {
 			defer close(p.done)
-			p.err = reqwork.Catch("the read of the events of a job", func() error {
-				es, err := ReadLogs(ctx, api, project, filter, max)
-				for _, e := range es {
-					if r, ok := events.FromFields(e.Timestamp, e.JSONPayload); ok {
-						r.Unchecked = !o.Proved(e) // no value: an older controller, or a VM
-						p.rs = append(p.rs, r)
-					}
-				}
-				return err
-			})
+			p.rs, p.err = readJobPart(ctx, api, o, project, filter, max)
 		}()
 		parts, until = append(parts, p), p.from
 		if p.from.Equal(since) {
@@ -145,14 +145,103 @@ func ReadJobEvents(ctx context.Context, api API, o Origin, project, install stri
 		if len(out) >= max {
 			return out[:max], nil
 		}
-		if slices.ContainsFunc(p.rs, func(r events.Record) bool {
-			return r.Reason == string(events.Queued) && r.Event == string(events.WebhookReceived) && !r.Unchecked &&
-				r.Time.Sub(p.from) > jobStartMargin
-		}) {
+		if JobWhole(out, p.from) {
 			break
 		}
 	}
 	return out, nil
+}
+
+// readJobPart reads the events of one job with a filter, newest first.
+func readJobPart(ctx context.Context, api API, o Origin, project, filter string, max int) (rs []events.Record, err error) {
+	err = reqwork.Catch("the read of the events of a job", func() error {
+		es, err := ReadLogs(ctx, api, project, filter, max)
+		for _, e := range es {
+			if r, ok := events.FromFields(e.Timestamp, e.JSONPayload); ok {
+				r.Unchecked = !o.Proved(e) // no value: an older controller, or a VM
+				rs = append(rs, r)
+			}
+		}
+		return err
+	})
+	return rs, err
+}
+
+// JobWhole tells that rs, the events of one job from a time, has the start of the
+// job: no older line has an event of it.
+//
+// A webhook "queued" alone is no proof: GitHub can send an old one again, and the
+// job can then get a second VM. So an event must also tell when GitHub made the
+// job (details.since_queued_ms): launch.done, and webhook.received of a newer
+// controller. An event that tells an older time is the proof of the opposite.
+func JobWhole(rs []events.Record, from time.Time) bool {
+	in := func(t time.Time) bool { return t.Sub(from) > jobStartMargin }
+	start, made := false, false
+	for _, r := range rs {
+		if r.Unchecked {
+			continue
+		}
+		if ms, ok := r.Details["since_queued_ms"].(float64); ok {
+			if made = in(r.Time.Add(-time.Duration(ms) * time.Millisecond)); !made {
+				return false
+			}
+		}
+		start = start || r.Event == string(events.WebhookReceived) && r.Reason == string(events.Queued) && in(r.Time)
+	}
+	return start && made
+}
+
+const (
+	// jobSpanBefore is the time before the start of a job in ReadJobSpan.
+	jobSpanBefore = jobStartMargin + 5*time.Minute
+	// jobSpanAfter is the time after the end of a job. Its last events come at
+	// the delete of its VM: at most 21 minutes after the end for 461 jobs
+	// (2026-12-25).
+	jobSpanAfter = time.Hour
+	// jobRecordsAfter is the time after the end of a job for the event
+	// job.project_records. The hourly read of the metrics writes it. The read goes
+	// back at most 6 hours (projectrecords.MaxWindow), and it ends 10 minutes
+	// before the present time. An action in the console can come at any time after
+	// the end. A read with no limit took 1.7 to 5 s for a job of 2 to 14 days
+	// (2026-12-25), so an action after this time is not in the answer.
+	jobRecordsAfter = 7 * time.Hour
+)
+
+// jobLateEvents are the events that come later than jobSpanAfter.
+var jobLateEvents = strings.Join([]string{string(events.JobProjectRecords), string(events.ConsoleRerun), string(events.ConsoleDenied)}, ",")
+
+// ReadJobSpan is ReadJobEvents for a job with a known start and end (zero: it
+// runs). It searches only the logs of that time, so it is much faster: 0.8 s
+// and not 2.8 s for a job of the last day (2026-12-25).
+//
+// whole is false when the read does not have the start of the job, or has max
+// events. The caller then uses ReadJobEvents. It does the same when the answer
+// has no end record of a job with a known end: end can be too early.
+func ReadJobSpan(ctx context.Context, api API, o Origin, project, install string, start, end time.Time, jobID string, max int) (rs []events.Record, whole bool, err error) {
+	ctx = core.WithQuotaWait(ctx, nil)
+	from := start.Add(-jobSpanBefore)
+	filter := JobFilter(o, install, from, jobID)
+	late := func() ([]events.Record, error) { return nil, nil }
+	if to := end.Add(jobSpanAfter); !end.IsZero() && to.Before(time.Now()) {
+		border := to.UTC().Format(time.RFC3339)
+		filter += fmt.Sprintf(` AND timestamp<%q`, border)
+		var lateRs []events.Record
+		var lateErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			lateRs, lateErr = readJobPart(ctx, api, o, project, EventFilter(o, install, to, jobLateEvents)+
+				fmt.Sprintf(` AND jsonPayload.job_id=%q AND timestamp<%q`, jobID, end.Add(jobRecordsAfter).UTC().Format(time.RFC3339)), max)
+		}()
+		late = func() ([]events.Record, error) { <-done; return lateRs, lateErr }
+	}
+	rs, err = readJobPart(ctx, api, o, project, filter, max)
+	last, lateErr := late()
+	if err = cmp.Or(err, lateErr); err != nil {
+		return nil, false, fmt.Errorf("read events from Cloud Logging: %w", err)
+	}
+	rs = append(last, rs...)
+	return rs, len(rs) < max && JobWhole(rs, from), nil
 }
 
 // ReadEvents returns the events of an install since a time, newest first

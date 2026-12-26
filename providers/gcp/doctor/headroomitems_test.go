@@ -106,6 +106,14 @@ func TestQuotaHeadroomLong(t *testing.T) {
 		t.Errorf("last item %+v", it)
 	}
 
+	// Google refused the start of a VM: the job waited too.
+	fail := quotaWaitEvent("9", "")
+	fail["jsonPayload"].(map[string]any)["event"], fail["jsonPayload"].(map[string]any)["reason"] = "launch.fail", "quota"
+	logs(fail)
+	if r := runCheck(t, c, "gcp.quota-headroom"); r.Headline != "1 job waited for quota in the last 24 h" {
+		t.Errorf("a refused start: headline %q", r.Headline)
+	}
+
 	// The log cannot be read: the check says that it does not know.
 	f.set("POST", loggingAPI+"entries:list", &HTTPError{Code: 403, Msg: "no"})
 	r = check("9 quotas are full at times or nearly full", "IN_USE_ADDRESSES us-central1", provider.Medium)
@@ -115,7 +123,7 @@ func TestQuotaHeadroomLong(t *testing.T) {
 
 	// No job waited: the demo of the console shows this one.
 	logs()
-	r = check("No job waited, but 3 quotas are nearly full", "IN_USE_ADDRESSES us-central1", provider.Medium)
+	r = check("No job waited for quota in the last 24 h, but 3 quotas are nearly full", "IN_USE_ADDRESSES us-central1", provider.Medium)
 	rep := core.Report{ID: "gcp.quota-headroom", Title: "Quota headroom forecast", Result: r}
 	core.Complete(&rep)
 	got, err := json.MarshalIndent(rep, "", " ")

@@ -256,7 +256,13 @@ const (
 	// launch.skip: the delayed launch of a new runner attempt found that
 	// another runner counts for the waiting job (server/swapdelay.go).
 	CountedElsewhere Reason = "counted_elsewhere"
-	SwapSpared       Reason = "swap_spared"
+	// launch.skip: another task of the same job attempt has the runner name
+	// (server/jitconflict.go).
+	ParallelLaunch Reason = "parallel_launch"
+	// launch.skip: the first VM of the job is in a zone that does not answer,
+	// and the job can use no other zone (server/secondvm.go).
+	ZoneSilent Reason = "zone_silent"
+	SwapSpared Reason = "swap_spared"
 	// OptionalSkipped: github.budget, an optional step did not run.
 	OptionalSkipped Reason = "optional_skipped"
 	SpareTaken      Reason = "spare_taken"
@@ -626,7 +632,7 @@ var Catalog = []Spec{
 	{JobCheck, []Reason{Queued, InProgress, Completed, KnownGone, Unknown404, Unknown404Wait, GitHubErrorOpen, GitHubErrorWait, FreshSkip, QuotaFullSkip, CapFullSkip, WebhookTrust}},
 	{LaunchStart, runtimes},
 	{LaunchDone, runtimes},
-	{LaunchSkip, []Reason{JobGone, SpendLimit, Held, CapWait, LicenseCountWait, SwapSpared, Exists, Brake, Prestart, QuotaWait, QuotaWaitDelayed, MaxParallel, JobEndedAfterInsert, CountedElsewhere, ImageWait}},
+	{LaunchSkip, []Reason{JobGone, SpendLimit, Held, CapWait, LicenseCountWait, SwapSpared, Exists, Brake, Prestart, QuotaWait, QuotaWaitDelayed, MaxParallel, JobEndedAfterInsert, CountedElsewhere, ImageWait, ParallelLaunch, ZoneSilent}},
 	{LaunchFail, []Reason{NoCapacity, NotOffered, Quota, Error}},
 	{LaunchFallback, []Reason{OtherZone, OnDemand, OtherRegion, OlderImage}},
 	{LaunchAdvice, []Reason{ZoneOrder, LowScoreSkip, LowScoreKept, QuotaSkip, QuotaInsert}},

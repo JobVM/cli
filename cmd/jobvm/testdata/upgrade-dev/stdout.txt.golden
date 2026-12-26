@@ -1,30 +1,13 @@
 jobvm upgrade: jobvm on p1/us-central1, 0.1.0 -> 0.2.0
 You cannot change this install from 0.1.0 to 0.2.0 yet: 4 problems, 1 warning (see Checks).
 
-Installed parts:
-  controller        0.1.0
-  module            0.1.0
-  cache bundle      0.1.0
-  collector bundle  0.1.0
-  image             us-central1-docker.pkg.dev/p1/jobvm/controller:0.1.0
-
-Release notes:
-
-  ## 0.2.0 2026-12-10
-    ### Added
-    
-    - Feature B.
-
-  The release of 0.2.0: https://github.com/jobvm/cli/releases/tag/v0.2.0
-  All versions: https://jobvm.dev/releases
-
 Checks:
-  OK    upgrade 0.1.0 to 0.2.0
-  WARN  a change of the minor (0.x) version: it can contain changes that are not compatible
   BLOCK cache bundle x64 of 0.2.0 is not in the bucket (gs://art/jobvm-cache/0.2.0/jobvm-cache-x64.tar.gz); upload it before the controller (step 1)
   BLOCK cache bundle arm64 of 0.2.0 is not in the bucket (gs://art/jobvm-cache/0.2.0/jobvm-cache-arm64.tar.gz); upload it before the controller (step 1)
   BLOCK collector bundle x64 of 0.2.0 is not in the bucket (gs://art/jobvm-otelcol/0.2.0/jobvm-otelcol-x64.tar.gz); upload it before the controller (step 1)
   BLOCK collector bundle arm64 of 0.2.0 is not in the bucket (gs://art/jobvm-otelcol/0.2.0/jobvm-otelcol-arm64.tar.gz); upload it before the controller (step 1)
+  WARN  a change of the minor (0.x) version: it can contain changes that are not compatible
+  OK    upgrade 0.1.0 to 0.2.0
   OK    controller image us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0 (the CLI does not read the image; doctor gcp.versions checks the version after the apply)
 
 Steps (in this order):
@@ -48,5 +31,19 @@ Steps (in this order):
    Run one job, then: jobvm logs --project p1 --region us-central1 --full <job-id>
 Rollback: jobvm upgrade --project p1 --region us-central1 --to 0.1.0 --allow-downgrade --controller-image us-central1-docker.pkg.dev/p1/jobvm/controller:0.1.0
    Keep the bundle folders of 0.1.0 in the bucket until you do not need a rollback.
+
+Installed parts:
+  controller        0.1.0
+  module            0.1.0
+  cache bundle      0.1.0
+  collector bundle  0.1.0
+  image             us-central1-docker.pkg.dev/p1/jobvm/controller:0.1.0
+
+Release notes: the releases of this upgrade have no upgrade notes.
+
+  1 other change is not shown. To read all, add --notes to this command.
+
+  The release of 0.2.0: https://github.com/jobvm/cli/releases/tag/v0.2.0
+  All versions: https://jobvm.dev/releases
 
 BLOCKED: fix the BLOCK items first. Nothing was changed.

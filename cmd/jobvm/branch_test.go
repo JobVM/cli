@@ -136,7 +136,7 @@ func (stubCLIDoctor) Discover(_ context.Context, o provider.DoctorOptions) (*pro
 		ID:    "testdoc.one",
 		Title: "Stub deployed check",
 		Run: func(context.Context) provider.Result {
-			return provider.Result{Status: testDocStatus, Reason: "stub"}
+			return provider.Result{Status: testDocStatus, Reason: "stub, no-secret-access=" + o.Params["no-secret-access"]}
 		},
 	}}
 	return inst, checks, nil
@@ -220,7 +220,7 @@ func TestDispatchDoctorStatusAndLogs(t *testing.T) {
 		{name: "discover error", args: []string{"--provider", "testdoc"}, discErr: errors.New("disc fail"), wantCode: 2, wantErr: true},
 		{name: "bad github host", args: []string{"--provider", "testdoc"}, envHost: "http://bad/x", wantCode: 2, wantErr: true},
 		{name: "homelab preflight pass", args: []string{"--provider", "homelab", "--env-file", envFile, "--stage", "preflight", "--only", "pre.hl.env"}, wantCode: 0, wantSub: "local host"},
-		{name: "testdoc deployed text pass", args: []string{"--provider", "testdoc", "--stage", "deployed", "--no-secret-access", "--only", "testdoc.one", "-v"}, status: provider.Pass, wantCode: 0, wantSub: "testdoc.one"},
+		{name: "testdoc deployed text pass", args: []string{"--provider", "testdoc", "--stage", "deployed", "--no-secret-access", "--only", "testdoc.one", "-v"}, status: provider.Pass, wantCode: 0, wantSub: "no-secret-access=true"},
 		{name: "testdoc deployed json", args: []string{"--provider", "testdoc", "--stage", "deployed", "--json", "--only", "testdoc.one"}, status: provider.Pass, wantCode: 0, wantSub: `"testdoc.one"`},
 		{name: "testdoc deployed fail code 1", args: []string{"--provider", "testdoc", "--stage", "deployed", "--only", "testdoc.one"}, status: provider.Fail, wantCode: 1},
 		{name: "first-job run-test", args: []string{"--provider", "testdoc", "--stage", "first-job", "--only", "none", "--run-test", "acme/app", "--workflow", "ci.yml", "--run-timeout", "1s"}, status: provider.Pass, wantCode: 1, wantSub: "gh.run-test"},

@@ -127,9 +127,12 @@ const runnerPage = `{"id":"x","nextPageToken":"2","unreachables":["zones/us-cent
 // (the console, jobvm status, the check gcp.vms) gets a Runner only.
 func TestListRunnersFields(t *testing.T) {
 	m := &maskAPI{t: t, pages: map[string]string{"": runnerPage, "2": strings.NewReplacer(`"nextPageToken":"2",`, "", `"jobvm-1"`, `"jobvm-2"`).Replace(runnerPage)}}
-	rs, err := ListRunners(context.Background(), m, "p1", "us-central1")
+	rs, silent, err := ListRunners(context.Background(), m, "p1", "us-central1")
 	if err != nil || len(rs) != 2 || len(m.masks) != 2 {
 		t.Fatalf("%d VMs in %d pages, want 2 in 2: %v", len(rs), len(m.masks), err)
+	}
+	if len(silent) != 1 || silent[0] != "us-central1-f" {
+		t.Errorf("silent zones %v; want us-central1-f", silent)
 	}
 	for _, r := range rs {
 		v := reflect.ValueOf(r)

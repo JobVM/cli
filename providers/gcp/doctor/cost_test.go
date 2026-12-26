@@ -123,6 +123,42 @@ func TestEstimatesTogether(t *testing.T) {
 	})
 }
 
+// TestEstimatesCut: with more lines than the limit, the source tells the time of
+// the oldest line that it has. With the same number, it has the full period.
+func TestEstimatesCut(t *testing.T) {
+	for max, cut := range map[int]bool{699: true, 700: false, 5000: false} {
+		synctest.Test(t, func(t *testing.T) {
+			at := time.Now()
+			l := &timeLogs{cap: 100, took: time.Second}
+			for i := range 700 {
+				l.lines = append(l.lines, timeLine{at: at.Add(-time.Duration(i) * 5 * time.Minute), id: strconv.Itoa(i)})
+			}
+			api := postFunc(func(body any, out any) error {
+				var page struct {
+					Entries []map[string]any `json:"entries"`
+					Next    string           `json:"nextPageToken,omitempty"`
+				}
+				if err := l.Post(t.Context(), "", body, &page); err != nil {
+					return err
+				}
+				for _, e := range page.Entries {
+					e["jsonPayload"] = map[string]any{"message": cost.LogMessage, "job": e["insertId"], "usd": 0.5}
+				}
+				b, _ := json.Marshal(page)
+				return json.Unmarshal(b, out)
+			})
+			src := &CostSource{API: api, Origin: func() Origin { return Origin{} }, max: max}
+			recs, err := src.Estimates(t.Context(), provider.CostQuery{Project: "p1", Since: at.Add(-7 * 24 * time.Hour)})
+			if err != nil || len(recs) != min(max, 700) {
+				t.Fatalf("%d records, %v", len(recs), err)
+			}
+			if from := src.DataFrom(); from.IsZero() == cut || cut && !from.Equal(recs[len(recs)-1].Time) {
+				t.Errorf("limit %d: the data starts at %s", max, from)
+			}
+		})
+	}
+}
+
 // The two borders have the full time: a read that goes on from the last line
 // must not count it two times. An older read order gives the oldest first.
 func TestReadCostLines(t *testing.T) {

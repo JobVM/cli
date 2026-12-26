@@ -16,6 +16,10 @@ type Period int
 // Hours24 is the default period of the jobs.
 const Hours24 Period = 24
 
+// Yesterday is the last full UTC day. It is shorter than all other periods, and
+// "jobvm jobs --since" has the same word.
+const Yesterday Period = -Hours24
+
 // Periods are the periods that a page can offer. A page offers only those
 // that its data covers.
 var Periods = []Period{1, 6, Hours24, 7 * Hours24, 14 * Hours24, 30 * Hours24, 90 * Hours24}
@@ -28,7 +32,9 @@ var (
 	EventPeriods = Periods[:6]
 	// CostPeriods are those of the feature cost. It has one number for each
 	// full day, so it has no hours.
-	CostPeriods = Periods[3:]
+	CostPeriods = append([]Period{Yesterday}, Periods[3:]...)
+	// AuditPeriods are those of the feature audit.
+	AuditPeriods = Periods[2:5]
 	// TrendPeriods are those of the feature trends: days, and the events of 30
 	// days.
 	TrendPeriods = Periods[3:6]
@@ -36,6 +42,9 @@ var (
 
 // Name is the value in an address and of --since: 6h, 7d.
 func (p Period) Name() string {
+	if p == Yesterday {
+		return "yesterday"
+	}
 	if p > Hours24 && p%Hours24 == 0 {
 		return fmt.Sprintf("%dd", int(p/Hours24))
 	}
@@ -45,6 +54,8 @@ func (p Period) Name() string {
 // Text is the period in words: "24 hours", "7 days".
 func (p Period) Text() string {
 	switch {
+	case p == Yesterday:
+		return "day"
 	case p == 1:
 		return "1 hour"
 	case p > Hours24 && p%Hours24 == 0:
@@ -53,10 +64,10 @@ func (p Period) Text() string {
 	return fmt.Sprintf("%d hours", int(p))
 }
 
-func (p Period) Duration() time.Duration { return time.Duration(p) * time.Hour }
+func (p Period) Duration() time.Duration { return time.Duration(max(p, -p)) * time.Hour }
 
 // Days is the period in days, at least 1.
-func (p Period) Days() int { return max(1, int((p+Hours24-1)/Hours24)) }
+func (p Period) Days() int { return max(1, int((max(p, -p)+Hours24-1)/Hours24)) }
 
 // PeriodOf reads since (a name), or else days (the older parameter). The
 // value is one of list, or def.

@@ -100,13 +100,21 @@ func TestNextStep(t *testing.T) {
 	if s := NextStep(DefaultStages, ok, sc); !strings.Contains(s, "the install works") {
 		t.Errorf("default stages: %q", s)
 	}
+	// This run did not read the secrets of the install (--only): the next
+	// step must not tell the setup of the GitHub App.
+	for _, rs := range [][]Report{ok, {{ID: "gcp.secrets", Result: provider.Result{Status: provider.Skip}}}} {
+		if s := NextStep([]Stage{Deployed}, rs, sc); strings.Contains(s, "setup_url") || strings.Contains(s, "App mode") || !strings.HasSuffix(s, "check the GitHub side: jobvm doctor --provider gcp --project p --region r --stage github --repo acme/app") {
+			t.Errorf("deployed, no secrets check: %q", s)
+		}
+	}
 	// The setup_url command has -chdir: doctor runs in any folder.
-	if s := NextStep([]Stage{Deployed}, ok, sc); !strings.Contains(s, "`terraform -chdir=DIR output -raw setup_url` (DIR: the folder from jobvm init)") {
+	noApp := []Report{{ID: "gcp.secrets", Result: provider.Result{Status: provider.Pass}}}
+	if s := NextStep([]Stage{Deployed}, noApp, sc); !strings.Contains(s, "`terraform -chdir=DIR output -raw setup_url` (DIR: the folder from jobvm init)") {
 		t.Errorf("deployed, no dir: %q", s)
 	}
 	sd := sc
 	sd.Dir = "out/fresh5"
-	if s := NextStep([]Stage{Deployed}, ok, sd); !strings.Contains(s, "`terraform -chdir=out/fresh5 output -raw setup_url`") {
+	if s := NextStep([]Stage{Deployed}, noApp, sd); !strings.Contains(s, "`terraform -chdir=out/fresh5 output -raw setup_url`") {
 		t.Errorf("deployed, dir: %q", s)
 	}
 	// The App exists for a long time: no setup page.
@@ -119,7 +127,7 @@ func TestNextStep(t *testing.T) {
 	}
 	// A folder with a space is quoted.
 	sd.Dir = "/Users/a b/jobvm install"
-	if s := NextStep([]Stage{Deployed}, ok, sd); !strings.Contains(s, "`terraform -chdir='/Users/a b/jobvm install' output -raw setup_url`") {
+	if s := NextStep([]Stage{Deployed}, noApp, sd); !strings.Contains(s, "`terraform -chdir='/Users/a b/jobvm install' output -raw setup_url`") {
 		t.Errorf("deployed, dir with a space: %q", s)
 	}
 	sc.IaC = "tofu"

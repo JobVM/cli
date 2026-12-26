@@ -140,14 +140,20 @@ Examples:
 
 const upgradeUsage = `usage: jobvm upgrade [--to VERSION] [--dir DIR] [--dry-run] --project P
 
-The plan of an upgrade: the release notes, the checks and the steps. It
-changes main.tf only (never with --dry-run), and it applies nothing.
+The plan of an upgrade: the checks, the steps, and the notes to read before
+the apply. --notes prints all release notes. The command changes main.tf only
+(never with --dry-run), and it applies nothing.
+
+It reads the install from ./jobvm-install/main.tf, and asks before it changes
+that file. With --dir, it changes the file with no question.
 
 Examples:
   jobvm upgrade --dry-run                    (reads ./jobvm-install/main.tf)
   jobvm upgrade --dir jobvm-install
 
-Exit codes: 0 good, 1 a check blocks the upgrade, 2 an error.
+Exit codes: 0 main.tf has the new version, or a dry run, or nothing to do.
+1 a check blocks the upgrade. 2 an error. 3 main.tf did not change: no
+terminal for the question, an answer other than yes, or no folder.
 `
 
 const versionUsage = `usage: jobvm version [--project P] [--json]

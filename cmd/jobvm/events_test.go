@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
 )
@@ -74,10 +76,10 @@ func TestEventFilter(t *testing.T) {
 }
 
 // noRunViewer is an account with no right to read the Cloud Run service.
-type noRunViewer struct{ gets int }
+type noRunViewer struct{ gets atomic.Int32 }
 
 func (n *noRunViewer) Get(context.Context, string, any) error {
-	n.gets++
+	n.gets.Add(1)
 	return errors.New("HTTP 403")
 }
 func (n *noRunViewer) Post(context.Context, string, any, any) error { return nil }
@@ -96,8 +98,8 @@ func TestReadOriginOnce(t *testing.T) {
 			t.Errorf("clause %q", o.Clause())
 		}
 	}
-	if api.gets != 1 {
-		t.Errorf("%d reads of the service, want 1", api.gets)
+	if n := api.gets.Load(); n != 2 { // the service and its revisions
+		t.Errorf("%d reads, want 2", n)
 	}
 }
 
@@ -119,5 +121,50 @@ func TestReadOriginNoRevisions(t *testing.T) {
 	o := readOrigin(t.Context(), &serviceOnly{}, common{project: "p", region: "r", name: "no-revisions"})
 	if want := ` AND (jsonPayload.jobvm_origin="v" OR receiveTimestamp<"2026-12-22T02:00:00Z")`; o.Clause() != want {
 		t.Errorf("clause %q, want %q", o.Clause(), want)
+	}
+}
+
+// TestEventsPartial: a read that the quota stops gives the newest events and
+// says from when. With --max it is an error: the user asks for that number.
+func TestEventsPartial(t *testing.T) {
+	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+	old := eventSource
+	t.Cleanup(func() { eventSource = old })
+	var err error
+	var keep []string
+	eventSource = func(ctx context.Context, _ common, _ time.Time, _ string, _ int, k ...string) ([]events.Record, error) {
+		keep = k
+		return []events.Record{{Time: at, Event: "vm.deleted", Reason: "job_done", VM: "ci-5"},
+			{Time: at.Add(-time.Hour), Event: "vm.deleted", Reason: "job_done", VM: "ci-4"}}, err
+	}
+	cmd := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		_, err := run(t.Context(), append([]string{"events", "--project", "proj-p1"}, args...), &out)
+		return out.String(), err
+	}
+	whole, e := cmd()
+	if e != nil || strings.Contains(whole, "Note:") || len(keep) != 1 {
+		t.Errorf("a whole read: keep %q, %v\n%s", keep, e, whole)
+	}
+	if _, e := cmd("--list", "1"); e != nil || keep != nil {
+		t.Errorf("--list needs all details: %q, %v", keep, e)
+	}
+	err = fmt.Errorf("read: %w", core.ErrReadQuota)
+	if s, e := cmd(); e != nil || !strings.Contains(s, "stopped at 2 events (the newest, from 2026-11-22 09:00 UTC)") {
+		t.Errorf("a part: %v\n%s", e, s)
+	}
+	if s, e := cmd("--json"); e != nil || !strings.Contains(s, `"oldest_read": "2026-11-22T09:00:00Z"`) {
+		t.Errorf("json: %v\n%s", e, s)
+	}
+	// The oldest event has no repository: it counts for the time of the read.
+	if s, e := cmd("--json", "--repo", "acme/web"); e != nil || !strings.Contains(s, `"oldest_read": "2026-11-22T09:00:00Z"`) {
+		t.Errorf("json with --repo: %v\n%s", e, s)
+	}
+	if s, e := cmd("--max", "50"); !errors.Is(e, core.ErrReadQuota) {
+		t.Errorf("--max: %v\n%s", e, s)
+	}
+	err = errors.New("HTTP 500")
+	if s, e := cmd(); e == nil {
+		t.Errorf("another error is no part:\n%s", s)
 	}
 }

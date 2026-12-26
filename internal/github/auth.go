@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/jobvm/cli/internal/reqwork"
 )
 
 // TokenSource gives a token for the GitHub REST API.
@@ -169,10 +171,21 @@ func (a *App) fetchToken(ctx context.Context, installationID int64, call *tokenC
 		a.mu.Unlock()
 		close(call.done)
 	}()
+	// A panic is the error of all callers that wait. Without the catch, it
+	// stops the controller.
+	var token string
+	err := reqwork.Catch("the read of a GitHub token", func() (err error) {
+		token, err = a.readToken(ctx, installationID)
+		return err
+	})
+	call.token, call.err = token, err
+}
+
+// readToken makes the token call and puts the answer in the cache.
+func (a *App) readToken(ctx context.Context, installationID int64) (string, error) {
 	jwt, err := a.JWT()
 	if err != nil {
-		call.err = err
-		return
+		return "", err
 	}
 	c := a.jwtClient(jwt)
 	var out struct {
@@ -182,8 +195,7 @@ func (a *App) fetchToken(ctx context.Context, installationID int64, call *tokenC
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", installationID)
 	if err := c.do(ctx, 0, http.MethodPost, path, nil, &out); err != nil {
-		call.err = err
-		return
+		return "", err
 	}
 	a.mu.Lock()
 	if a.cache == nil {
@@ -191,7 +203,7 @@ func (a *App) fetchToken(ctx context.Context, installationID int64, call *tokenC
 	}
 	a.cache[installationID] = cachedToken{out.Token, out.ExpiresAt, out.Permissions}
 	a.mu.Unlock()
-	call.token = out.Token
+	return out.Token, nil
 }
 
 // ErrPermissionsUnknown tells that the credential has no installation

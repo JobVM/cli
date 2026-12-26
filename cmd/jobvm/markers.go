@@ -110,8 +110,8 @@ func printMarkers(out io.Writer, c common, l consoleapi.Markers) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.ID, m.At.UTC().Format(markerTime), dash(m.Text), dash(m.Scope()), m.State())
 	}
 	tw.Flush()
-	if last := l.Offset + len(l.Markers); last < l.Total {
-		fmt.Fprintf(out, "\n%d of %d markers. The next ones: --offset %d.\n", len(l.Markers), l.Total, last)
+	if s := l.NextPart(); s != "" {
+		fmt.Fprintln(out, "\n"+s)
 	}
 }
 

@@ -222,7 +222,7 @@ func checkUpgradeShowsRelease(t *testing.T, text string, r Release) {
 	to := r.Version
 	f, srv := upgradeFake(t, "0.0.1", "0.0.1", to)
 	o := upOpts(to)
-	o.Changelog = text
+	o.Changelog, o.Notes = text, true
 	var out bytes.Buffer
 	if _, err := runUpgrade(context.Background(), f, srv.Client(), o, &out); err != nil {
 		t.Fatal(err)
@@ -234,9 +234,6 @@ func checkUpgradeShowsRelease(t *testing.T, text string, r Release) {
 	first := strings.TrimSpace(strings.SplitN(rs[0].Body, "\n", 2)[0])
 	if first == "" || !strings.Contains(s, first) {
 		t.Errorf("no first line %q of the %s section in:\n%s", first, to, s)
-	}
-	if rs[0].Notes != "" && !strings.Contains(s, to+" upgrade notes:") {
-		t.Errorf("no upgrade notes of %s in:\n%s", to, s)
 	}
 	// Decision A18: the links of the release in jobvm/cli and of the site
 	// page, never of the private repository.
@@ -257,7 +254,7 @@ func checkUpgradeShowsRelease(t *testing.T, text string, r Release) {
 		}
 	}
 	// The plan names the fake project p1; check only the notes part.
-	i, j := strings.Index(s, "Release notes:"), strings.Index(s, "\nChecks:")
+	i, j := strings.Index(s, "Release notes:"), strings.Index(s, "\nDry run:")
 	if i < 0 || j < i {
 		t.Fatalf("no release notes part in:\n%s", s)
 	}
@@ -444,7 +441,7 @@ func TestUpgradeBlocksWithoutBundles(t *testing.T) {
 		"JOBVM_VERSION=0.2.0 cache/build-bundle.sh out gs://art/jobvm-cache/0.2.0",
 		"JOBVM_VERSION=0.2.0 otelcol/build.sh out gs://art/jobvm-otelcol/0.2.0",
 		"docker build --build-arg JOBVM_VERSION=0.2.0 -t us-central1-docker.pkg.dev/p1/jobvm/controller:0.2.0",
-		"Feature B.",
+		"1 other change is not shown. To read all, add --notes",
 		"jobvm doctor --project p1 --region us-central1 --stage deployed --only gcp.versions",
 		"Rollback: jobvm upgrade --project p1 --region us-central1 --to 0.1.0 --allow-downgrade",
 		"BLOCKED",
@@ -572,7 +569,7 @@ func TestUpgradeShort(t *testing.T) {
 		var out bytes.Buffer
 		code, err := runUpgrade(context.Background(), f, srv.Client(), o, &out)
 		b, _ := os.ReadFile(path)
-		if err != nil || code != 0 || (string(b) != main) != tc.change {
+		if err != nil || code != map[bool]int{true: 0, false: exitApproval}[tc.change] || (string(b) != main) != tc.change {
 			t.Errorf("%+v: exit %d %v\n%s", tc, code, err, out.String())
 		}
 		if !strings.Contains(out.String(), "tofu -chdir=jobvm-install init -upgrade") || strings.Contains(out.String(), "terraform -chdir") {

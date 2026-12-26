@@ -3,7 +3,13 @@
 
 package consoleapi
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jobvm/cli/internal/plural"
+)
 
 // FleetSpec is the use of the places now.
 var FleetSpec = Spec{Name: "fleet", Scope: ScopeRead, Out: Fleet{},
@@ -21,6 +27,19 @@ type FleetWait struct {
 	Since time.Time `json:"since"`
 }
 
+// Text names the job and its fleet: "job 77, fleet release". "": both are not
+// known.
+func (w FleetWait) Text() string {
+	var out []string
+	if w.Job != 0 {
+		out = append(out, "job "+strconv.FormatInt(w.Job, 10))
+	}
+	if w.Fleet != "" {
+		out = append(out, "fleet "+w.Fleet)
+	}
+	return strings.Join(out, ", ")
+}
+
 // Fleet is the result of the feature fleet. The texts of jobs and repositories
 // in it are not trusted.
 type Fleet struct {
@@ -31,13 +50,16 @@ type Fleet struct {
 	Next  string `json:"next_step,omitempty"` // what to do about an error, or about a full install
 	Held  string `json:"held,omitempty"`      // the operator mode when it holds new jobs
 	// Install is the use of max_vms. Nil: not known.
-	Install  *FleetLimit  `json:"install"`
-	VCPUs    *FleetVCPUs  `json:"vcpus,omitempty"` // only with max_vcpus
+	Install *FleetLimit `json:"install"`
+	VCPUs   *FleetVCPUs `json:"vcpus,omitempty"` // only with max_vcpus
+	// Quota is the number of jobs that the quotas of Google hold. Nil: not known.
+	Quota    *QuotaFit    `json:"quota,omitempty"`
 	Fleets   []FleetLimit `json:"fleets"`
 	Waiting  *int         `json:"jobs_waiting"` // jobs that wait for a place; null: not known
 	Oldest   *FleetWait   `json:"longest_wait,omitempty"`
 	WaitErr  string       `json:"-"`
 	NamesErr string       `json:"-"`   // some job names can be missing
+	Partial  string       `json:"-"`   // the zones that did not answer; Errors has them for a client
 	VMs      []FleetRow   `json:"vms"` // the VMs of jobs, the oldest first
 	// VMsTotal are the VMs that match, before limit and offset.
 	VMsTotal int         `json:"vms_total"`
@@ -80,6 +102,24 @@ type FleetLimit struct {
 	Max     int    `json:"max_vms"`      // 0: no limit
 	Waiting *int   `json:"jobs_waiting"` // null: not known, or the fleet has no limit
 	Full    bool   `json:"full"`
+}
+
+// QuotaFirst tells that the quotas of Google hold fewer jobs than max_vms.
+func (f Fleet) QuotaFirst() bool {
+	return f.Quota != nil && f.Install != nil && (f.Install.Max == 0 || f.Quota.Jobs < f.Install.Max)
+}
+
+// Text is the limit in words.
+func (q QuotaFit) Text() string {
+	if q.Jobs == 0 {
+		return "No job fits in your Google quotas."
+	}
+	return "About " + plural.N(q.Jobs, "job", "jobs") + " can run at the same time."
+}
+
+// Why names the quota.
+func (q QuotaFit) Why() string {
+	return "Your Google quota for " + q.Limit + " is the limit (for jobs of the default size)."
 }
 
 // FleetVCPUs is the use of max_vcpus, from the names of the machine types.

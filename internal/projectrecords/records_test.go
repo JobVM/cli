@@ -5,11 +5,13 @@ package projectrecords
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -27,22 +29,22 @@ func (f *fakeSource) ProjectRecords(_ context.Context, q provider.RecordsQuery) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queries = append(f.queries, q)
-	if f.err != nil {
+	if f.err != nil && !errors.Is(f.err, pages.ErrIncomplete) {
 		return provider.RecordsResult{Calls: 1}, f.err
 	}
 	return provider.RecordsResult{Calls: 11, Series: 40,
 		Gateways: []provider.NATGateway{{Region: "us-central1", Gateway: "jobvm", DroppedNoPorts: 12}},
-		VMs:      []provider.VMRecord{{Name: "jobvm-101", NATDroppedNoPorts: 12, NATGateway: "jobvm"}}}, nil
+		VMs:      []provider.VMRecord{{Name: "jobvm-101", NATDroppedNoPorts: 12, NATGateway: "jobvm"}}}, f.err
 }
 
 func (f *fakeSource) RoleRecommendations(_ context.Context, members []string) ([]provider.RoleRecommendation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.iam++
-	if f.iamErr != nil {
+	if f.iamErr != nil && !errors.Is(f.iamErr, pages.ErrIncomplete) {
 		return nil, f.iamErr
 	}
-	return []provider.RoleRecommendation{{ID: "r-1", Member: members[0], Subtype: "REMOVE_ROLE", RemovedRole: "roles/storage.admin"}}, nil
+	return []provider.RoleRecommendation{{ID: "r-1", Member: members[0], Subtype: "REMOVE_ROLE", RemovedRole: "roles/storage.admin"}}, f.iamErr
 }
 
 func newTracker(src provider.ProjectRecorder, st provider.StateStore, now *time.Time) (*Tracker, *[]Read) {
@@ -178,5 +180,30 @@ func TestNoMembers(t *testing.T) {
 	_ = tr.Tick(context.Background())
 	if src.iam != 0 || len(src.queries) != 1 {
 		t.Errorf("iam %d, queries %d", src.iam, len(src.queries))
+	}
+}
+
+// A read that got only a part of the records: the known part goes to Emit,
+// the status tells it, and the window moves on (a new read of the same
+// window stops at the same place).
+func TestIncomplete(t *testing.T) {
+	src := &fakeSource{err: fmt.Errorf("%w: more than 20 pages", pages.ErrIncomplete), iamErr: fmt.Errorf("%w: more than 20 pages", pages.ErrIncomplete)}
+	now := now0
+	tr, reads := newTracker(src, &provider.MemState{}, &now)
+	if err := tr.Tick(context.Background()); !errors.Is(err, pages.ErrIncomplete) {
+		t.Errorf("error %v", err)
+	}
+	r := (*reads)[0]
+	if r.Status != StatusIncomplete || r.IAMStatus != StatusIncomplete || r.Error == "" || r.IAMError == "" || len(r.Result.VMs) != 1 || len(r.Recs) != 1 {
+		t.Errorf("read %+v", r)
+	}
+	s := tr.Snapshot()
+	if !s.WindowEnd.Equal(now0.Add(-Delay)) || s.Status != StatusIncomplete || s.VMs != 1 || s.IAMStatus != StatusIncomplete {
+		t.Errorf("snapshot %+v", s)
+	}
+	now = now0.Add(IAMRetryAfter + time.Minute)
+	_ = tr.Tick(context.Background())
+	if src.iam != 1 {
+		t.Errorf("%d reads of the recommendations; want the next one after a day", src.iam)
 	}
 }

@@ -520,7 +520,7 @@ Rules for an agent:
 ## A second install in the same project
 
 When the project already has a JobVM install, read
-[Several installs in one project](https://jobvm.dev/docs/architecture#several-installs-in-one-project)
+[Several installs in one project](https://jobvm.dev/docs/several-installs)
 first. Then do these steps:
 
 1. Ask the user for a new install name. `--name` and the

@@ -71,12 +71,12 @@ func (c *Checker) profileExport(ctx context.Context) provider.Result {
 		}
 		switch err := c.API.Get(ctx, secretsAPI+secret+"/versions?filter=state:ENABLED&pageSize=100", &vs); {
 		case IsNotFound(err):
-			worse(provider.Fail, "gcloud secrets create "+name+" --data-file=- (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
+			worse(provider.Fail, "gcloud secrets create --data-file=- "+name+" (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
 				fmt.Sprintf("the secret %s of auth_secret does not exist", name))
 		case err != nil:
 			r.Details = append(r.Details, r.ReadErrors.Line("list the versions of "+name+": "+core.Trunc(err.Error(), 80)))
 		case len(vs.Versions) == 0:
-			worse(provider.Fail, "gcloud secrets versions add "+name+" --data-file=- (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
+			worse(provider.Fail, "gcloud secrets versions add --data-file=- "+name+" (the headers in the OTEL_EXPORTER_OTLP_HEADERS format)",
 				fmt.Sprintf("the secret %s has no enabled version: the plugin cannot read the headers", name))
 		default:
 			r.Details = append(r.Details, fmt.Sprintf("auth_secret %s: %d enabled versions (the values are not read)", name, len(vs.Versions)))

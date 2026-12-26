@@ -20,6 +20,7 @@ import (
 
 	"github.com/jobvm/cli/internal/optimizewire"
 	"github.com/jobvm/cli/internal/progress"
+	"github.com/jobvm/cli/internal/textcut"
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
@@ -43,8 +44,15 @@ type consoleAPI struct {
 // JOBVM_CONSOLE_URL sets the URL, JOBVM_CONSOLE_TOKEN the token. Else, on
 // GCP, the URL is the URL of the Cloud Run service and the token comes
 // from Secret Manager (the secret NAME-console-token, with your Google
-// credentials). Tests replace it.
+// credentials). A token from Secret Manager goes only to an address of that
+// service (errOtherConsole), and a token of the environment only to an address
+// of the user (errTokenAlone). Tests replace it.
 var optimizeTarget = func(ctx context.Context, c common, consoleURL string) (*consoleAPI, error) {
+	return consoleTarget(ctx, c, consoleURL, func() (gcpdoctor.API, error) { return gcpdoctor.NewHTTPAPI(ctx, c.project) })
+}
+
+// consoleTarget is optimizeTarget with the cloud API of the command.
+func consoleTarget(ctx context.Context, c common, consoleURL string, cloud func() (gcpdoctor.API, error)) (*consoleAPI, error) {
 	base := strings.TrimRight(firstNonEmpty(consoleURL, firstEnv("JOBVM_CONSOLE_URL")), "/")
 	base = strings.TrimSuffix(base, "/console")
 	tok := firstEnv("JOBVM_CONSOLE_TOKEN")
@@ -52,28 +60,58 @@ var optimizeTarget = func(ctx context.Context, c common, consoleURL string) (*co
 		if c.provider != "gcp" {
 			return nil, errors.New("set --console-url (or JOBVM_CONSOLE_URL) and JOBVM_CONSOLE_TOKEN: the controller console has the data")
 		}
-		api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
+		if tok != "" {
+			return nil, errTokenAlone{c.project}
+		}
+		api, err := cloud()
 		if err != nil {
 			return nil, err
 		}
-		u, t, err := gcpdoctor.ConsoleAccess(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
+		u, t, err := gcpdoctor.ConsoleAccessAt(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region}, base)
 		if err != nil {
 			if errors.Is(err, gcpdoctor.ErrConsoleOff) {
 				return nil, errConsoleOff{err}
+			}
+			if errors.Is(err, gcpdoctor.ErrOtherConsole) {
+				return nil, errOtherConsole{base, c.project}
 			}
 			return nil, fmt.Errorf("the controller console has the data: %w", err)
 		}
 		if base == "" {
 			base = u
 		}
-		if tok == "" {
-			tok = t
-		}
+		tok = t
 	}
 	if err := checkConsoleURL(base); err != nil {
 		return nil, err
 	}
 	return &consoleAPI{Base: base, Token: tok, HTTP: &http.Client{Timeout: 2 * time.Minute}}, nil
+}
+
+// errOtherConsole is wrong input: the token of the project is not for the
+// address of the user.
+type errOtherConsole struct{ base, project string }
+
+func (e errOtherConsole) Error() string {
+	return fmt.Sprintf("the console address %s is not an address of the install in the project %s, so the CLI does not send the token of this install to it. "+
+		"Set JOBVM_CONSOLE_TOKEN to the token of that console, or remove JOBVM_CONSOLE_URL and --console-url", textcut.Printable(e.base), e.project)
+}
+
+// errTokenAlone is wrong input: a token with no address can be of an install
+// other than the one of the project.
+type errTokenAlone struct{ project string }
+
+func (e errTokenAlone) Error() string {
+	return fmt.Sprintf("JOBVM_CONSOLE_TOKEN is set, but no console address is set. The token can be of another install, so the CLI does not send it to the install in the project %s. "+
+		"Set JOBVM_CONSOLE_URL (or --console-url) to the console of this token, or remove JOBVM_CONSOLE_TOKEN to use the token from Secret Manager", e.project)
+}
+
+// targetCode is the exit code for an error of optimizeTarget.
+func targetCode(err error) int {
+	if errors.As(err, new(errOtherConsole)) || errors.As(err, new(errTokenAlone)) {
+		return 2
+	}
+	return 1
 }
 
 // errConsoleOff is the error of a command that needs the console, when the

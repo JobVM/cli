@@ -113,11 +113,16 @@ type EventRow struct {
 
 // Day is one UTC day of the overview. A value that is not here is not known.
 type Day struct {
-	Day        string   `json:"day"`
-	Complete   bool     `json:"complete"`
-	Jobs       *int     `json:"jobs,omitempty"`
-	Passed     *int     `json:"passed,omitempty"`
-	Failed     *int     `json:"failed,omitempty"`
+	Day      string `json:"day"`
+	Complete bool   `json:"complete"`
+	Jobs     *int   `json:"jobs,omitempty"`
+	Passed   *int   `json:"passed,omitempty"`
+	Failed   *int   `json:"failed,omitempty"`
+	// Started is the number of the jobs with a known start time. The quantiles
+	// are of these jobs. TimeJobs are the jobs that it is a part of: Jobs without
+	// those that were canceled in the queue.
+	TimeJobs   *int     `json:"time_jobs,omitempty"`
+	Started    *int     `json:"started,omitempty"`
 	StartP50MS *int64   `json:"start_p50_ms,omitempty"`
 	StartP95MS *int64   `json:"start_p95_ms,omitempty"`
 	CostUSD    *float64 `json:"cost_usd,omitempty"` // an estimate

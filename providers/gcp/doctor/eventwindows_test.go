@@ -384,11 +384,11 @@ func (b *bigLogs) Post(ctx context.Context, _ string, _, out any) error {
 	}
 	b.mu.Lock()
 	b.left--
-	more := b.left > 0
+	left := b.left
 	b.mu.Unlock()
 	body := slices.Clone(b.page) // the answer in memory
-	if more {
-		body = append(body, `,"nextPageToken":"t"`...)
+	if left > 0 {
+		body = fmt.Appendf(body, `,"nextPageToken":"t%d"`, left)
 	}
 	err := json.Unmarshal(append(body, '}'), out)
 	var m runtime.MemStats

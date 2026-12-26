@@ -575,11 +575,11 @@ func TestDiscoverTFStateCredentialsAndGitLab(t *testing.T) {
 	// readTFState: lock file, missing state, invalid JSON, and typed/sensitive outputs.
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, ".terraform.tfstate.lock.info"), []byte("{}"), 0o600)
-	if _, locked, err := readTFState(dir); err == nil || !locked {
+	if _, locked, err := readTFState(filepath.Join(dir, "terraform.tfstate")); err == nil || !locked {
 		t.Fatalf("readTFState missing = %v, %v", locked, err)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte("{"), 0o600)
-	if _, locked, err := readTFState(dir); err == nil || !locked {
+	if _, locked, err := readTFState(filepath.Join(dir, "terraform.tfstate")); err == nil || !locked {
 		t.Fatalf("readTFState bad json = %v, %v", locked, err)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte(`{
@@ -590,7 +590,7 @@ func TestDiscoverTFStateCredentialsAndGitLab(t *testing.T) {
 			"setup_url": {"value": "secret-link", "sensitive": true}
 		}
 	}`), 0o600)
-	outs, locked, err := readTFState(dir)
+	outs, locked, err := readTFState(filepath.Join(dir, "terraform.tfstate"))
 	if err != nil || !locked || outs["url"] != "https://ctl.example" || outs["empty"] != "" || outs["list"] != `["a","b"]` {
 		t.Fatalf("readTFState() = %#v, %v, %v", outs, locked, err)
 	}

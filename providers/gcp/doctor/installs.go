@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/provider"
 )
@@ -40,8 +42,7 @@ func envName(v string) string {
 // listServices returns the Cloud Run services of a region.
 func listServices(ctx context.Context, api API, project, region string) ([]Service, error) {
 	var all []Service
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var out struct {
 			Services []Service `json:"services"`
 			Next     string    `json:"nextPageToken"`
@@ -51,12 +52,13 @@ func listServices(ctx context.Context, api API, project, region string) ([]Servi
 			u += "?pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
 		all = append(all, out.Services...)
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return all, nil
 }
@@ -132,6 +134,12 @@ type installScan struct {
 	// itself; empty when that service was not found.
 	selfEnv string
 	notes   []string
+	// silent are the zones that gave no answer: an install that has only
+	// VMs there is not in others.
+	silent []string
+	// short tells which list has more entries than the scan read; empty:
+	// none.
+	short string
 	// listed counts the lists that the scan could read (0 to 2).
 	listed int
 	// off counts the lists of an API that is off (0 to 2). With the API
@@ -179,7 +187,7 @@ func scanInstalls(ctx context.Context, api API, project, region, own, ownService
 		o.service = lastPart(s.Name)
 		o.env = envName(v)
 	}
-	insts, err := listInstances(ctx, api, project, `labels.jobvm:*`)
+	insts, silent, err := listInstances(ctx, api, project, `labels.jobvm:*`)
 	switch {
 	case soft(err) && apiOff(err):
 		sc.off++
@@ -190,6 +198,10 @@ func scanInstalls(ctx context.Context, api API, project, region, own, ownService
 		return nil, fmt.Errorf("list instances: %w", err)
 	default:
 		sc.listed++
+		if len(silent) > 0 {
+			sc.silent = silent
+			sc.notes = append(sc.notes, "VMs: "+noAnswer(silent))
+		}
 	}
 	for _, in := range insts {
 		id := provider.InstallOf(in.Labels)
@@ -210,6 +222,12 @@ func scanInstalls(ctx context.Context, api API, project, region, own, ownService
 // verdict compares the other installs with the env of this
 // install. sameFix is the fix when another install has the same env.
 func (sc *installScan) verdict(project, region, own, ownEnv, sameFix string) provider.Result {
+	if len(sc.others) == 0 && len(sc.silent) > 0 {
+		r := warn("run `jobvm doctor` again when the zones answer",
+			"no other JobVM install found in project %s, but %s (this install: %s, env %s)", project, noAnswer(sc.silent), own, ownEnv)
+		r.Details = sc.notes
+		return r
+	}
 	if len(sc.others) == 0 {
 		r := pass("no other JobVM install in project %s (this install: %s, env %s)", project, own, ownEnv)
 		r.Details = sc.notes
@@ -262,6 +280,9 @@ func (sc *installScan) verdict(project, region, own, ownEnv, sameFix string) pro
 			"%d other JobVM installs in project %s; each has its own env, but they share the quotas", len(ids), project)
 	}
 	r.Details = details
+	if len(sc.silent) > 0 {
+		r.ReadErrors.Line("VMs: " + noAnswer(sc.silent)) // the text output shows the line
+	}
 	return r
 }
 
@@ -273,7 +294,7 @@ func (c *Checker) installs(ctx context.Context) provider.Result {
 		return fail("grant roles/run.viewer and roles/compute.viewer to the account that runs the doctor; then run jobvm doctor --stage deployed", "%v", err)
 	}
 	return sc.verdict(c.F.Project, c.F.Region, own, ownEnv,
-		"give each install its own env (Terraform variable env), and use the label part env=NAME in the workflows of the other install; see README \"Several installs in one project\"")
+		"give each install its own env (Terraform variable env), and use the label part env=NAME in the workflows of the other install; see "+docsurl.URL("docs/several-installs.md"))
 }
 
 // installsPre is pre.gcp.installs: before terraform apply, it refuses a
@@ -302,7 +323,7 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 	}
 	unknown := sc.otherRegions(ctx, p.API, p.Project, own)
 	r := sc.verdict(p.Project, p.Region, own, ownEnv,
-		"give this install its own env: --env NAME of jobvm install or jobvm init (Terraform variable env), and use the label part env=NAME in its workflows; see README \"Several installs in one project\"")
+		"give this install its own env: --env NAME of jobvm install or jobvm init (Terraform variable env), and use the label part env=NAME in its workflows; see "+docsurl.URL("docs/several-installs.md"))
 	if sc.selfEnv != "" && sc.selfEnv != ownEnv && r.Status != provider.Fail {
 		w := warn("if this is a second install, use another --name with jobvm init; to change the env of this install, keep the Terraform variable env",
 			"install %s exists with env %q; the plan has env %q", own, sc.selfEnv, ownEnv)
@@ -313,6 +334,11 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 		w := warn("give jobvm install another --name that does not start with the name of the other install and \"-\", for example --name ci-test; do not change the name after the apply",
 			"the names %s and %s have a common start: by default, the IAM rule of the controller with the shorter name also matches the VMs of the other install", id, own)
 		w.Details = append(r.Details, r.Reason)
+		return w
+	}
+	if sc.short != "" && len(unknown) == 0 && r.Status == provider.Pass {
+		w := warn("make sure that no other JobVM install of the project has the env "+ownEnv, "no other JobVM install found in project %s, but not all service accounts are read", p.Project)
+		w.Details = append(r.Details, r.ReadErrors.Line(sc.short))
 		return w
 	}
 	if len(unknown) > 0 && r.Status != provider.Fail {
@@ -332,7 +358,11 @@ func (p *Preflight) installsPre(ctx context.Context) provider.Result {
 // found.
 func (sc *installScan) otherRegions(ctx context.Context, api API, project, own string) (unknown []string) {
 	ids, err := installAccounts(ctx, api, project)
-	if err != nil {
+	switch {
+	case errors.Is(err, pages.ErrIncomplete):
+		sc.short = "installs in other regions: not all service accounts of the project are read: " + err.Error()
+		sc.notes = append(sc.notes, sc.short)
+	case err != nil:
 		sc.notes = append(sc.notes, "installs in other regions: not checked, cannot list the service accounts (iam.serviceAccounts.list)")
 		return nil
 	}
@@ -368,11 +398,10 @@ func (sc *installScan) otherRegions(ctx context.Context, api API, project, own s
 
 // installAccounts returns the install IDs of the controller service
 // accounts of a project (terraform/main.tf: NAME-controller, "JobVM
-// controller").
+// controller"). With an error, it returns the IDs that it read.
 func installAccounts(ctx context.Context, api API, project string) ([]string, error) {
 	var ids []string
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var out struct {
 			Accounts []struct {
 				Email       string `json:"email"`
@@ -385,7 +414,7 @@ func installAccounts(ctx context.Context, api API, project string) ([]string, er
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, a := range out.Accounts {
 			account, _, _ := strings.Cut(a.Email, "@")
@@ -393,11 +422,9 @@ func installAccounts(ctx context.Context, api API, project string) ([]string, er
 				ids = append(ids, provider.InstallID(name))
 			}
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
-	}
-	return ids, nil
+		return out.Next, nil
+	})
+	return ids, err
 }
 
 // prefixOf returns another install whose name starts with own and "-", or
@@ -430,8 +457,7 @@ type ProjectService struct {
 // listJobs returns the Cloud Run jobs of a region as ProjectService.
 func listJobs(ctx context.Context, api API, project, region string) ([]ProjectService, error) {
 	var all []ProjectService
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var out struct {
 			Jobs []struct {
 				Name     string            `json:"name"`
@@ -449,23 +475,24 @@ func listJobs(ctx context.Context, api API, project, region string) ([]ProjectSe
 			u += "?pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, j := range out.Jobs {
 			ps := ProjectService{Region: region, Kind: "job"}
 			ps.Name, ps.Labels = j.Name, j.Labels
 			if c := j.Template.Template.Containers; len(c) > 0 && string(c) != "null" {
 				if err := json.Unmarshal(c, &ps.Template.Containers); err != nil {
-					return nil, fmt.Errorf("job %s: %w", lastPart(j.Name), err)
+					return "", fmt.Errorf("job %s: %w", lastPart(j.Name), err)
 				}
 			}
 			all = append(all, ps)
 		}
-		if tok = out.Next; tok == "" {
-			return all, nil
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("more than 20 pages of Cloud Run jobs")
+	return all, nil
 }
 
 // ListAllServices returns the Cloud Run services and jobs of all regions
@@ -477,8 +504,7 @@ func listJobs(ctx context.Context, api API, project, region string) ([]ProjectSe
 // an error of the result: a caller then does not know all users.
 func ListAllServices(ctx context.Context, api API, project string) (svcs []ProjectService, closed []string, err error) {
 	var regions []string
-	tok := ""
-	for range 20 {
+	err = pages.Each(20, func(tok string) (string, error) {
 		var out struct {
 			Locations []struct {
 				LocationID string `json:"locationId"`
@@ -490,19 +516,17 @@ func ListAllServices(ctx context.Context, api API, project string) (svcs []Proje
 			u += "?pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &out); err != nil {
-			return nil, nil, fmt.Errorf("list the Cloud Run regions: %w", err)
+			return "", err
 		}
 		for _, l := range out.Locations {
 			if l.LocationID != "" {
 				regions = append(regions, l.LocationID)
 			}
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
-	}
-	if tok != "" {
-		return nil, nil, fmt.Errorf("list the Cloud Run regions: more than 20 pages")
+		return out.Next, nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the Cloud Run regions: %w", err)
 	}
 	slices.Sort(regions)
 	res := make([][]ProjectService, len(regions))

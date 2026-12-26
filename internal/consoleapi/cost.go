@@ -4,6 +4,7 @@
 package consoleapi
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/jobvm/cli/internal/spend"
@@ -115,10 +116,13 @@ type CostReport struct {
 	// the rows) or "ledger" (the day sums of the spend ledger, when the lines
 	// of the period before are gone; Total.ChangeUSD then compares two sums of
 	// the ledger). "": there is no such sum.
-	BeforeFrom string      `json:"before_from,omitempty"`
-	Today      CostSum     `json:"today"`  // not complete
-	Causes     []CostGroup `json:"causes"` // the workflows with the largest change
-	Groups     []CostGroup `json:"groups"` // empty with by=day: see Daily
+	BeforeFrom string `json:"before_from,omitempty"`
+	// NoComparison tells why Total has no change. Nil: it has one, or there is
+	// no cost line.
+	NoComparison *NoComparison `json:"no_comparison,omitempty"`
+	Today        CostSum       `json:"today"`  // not complete
+	Causes       []CostGroup   `json:"causes"` // the workflows with the largest change
+	Groups       []CostGroup   `json:"groups"` // empty with by=day: see Daily
 	// GroupsTotal is the count of the groups. The API gives the first 500.
 	GroupsTotal int       `json:"groups_total"`
 	Daily       []CostDay `json:"daily"` // the oldest first, with today
@@ -132,9 +136,28 @@ type CostReport struct {
 	NotInEstimate []string     `json:"not_in_estimate"`
 }
 
+// NoComparison tells which data a comparison needs: the days of the period and
+// the same number of days before them.
+type NoComparison struct {
+	NeedDays int `json:"need_days"`
+	HaveDays int `json:"have_days"` // full UTC days with complete data
+	// Since is the longest shorter period that has a comparison, for example
+	// 7d. "": there is none.
+	Since string `json:"compare_with_since,omitempty"`
+}
+
+// Text is the reason in words.
+func (n NoComparison) Text() string {
+	return fmt.Sprintf("There is no comparison with the days before. It needs %d days of data, and JobVM has %d.", n.NeedDays, n.HaveDays)
+}
+
 // TrendStat has the numbers of one day or one period.
 type TrendStat struct {
 	Jobs int `json:"jobs"` // the jobs that ran on a VM
+	// TimeJobs are the jobs that Started and Ran are a part of: also those with no
+	// VM, and without the canary jobs and the jobs that were canceled in the queue. For a
+	// day with only cost lines, it is Jobs.
+	TimeJobs int `json:"time_jobs,omitempty"`
 	// Started and Ran count the jobs with a known start time and run time. The
 	// quantiles are rounded to about 3 %. With a count of 0 they are not known.
 	Started         int     `json:"started"`
@@ -169,4 +192,6 @@ type TrendReport struct {
 	Now    TrendStat  `json:"now"`
 	Before TrendStat  `json:"before"` // the period before; its No fields tell what is not known
 	Daily  []TrendDay `json:"daily"`  // the oldest first, with today
+	// Changes are the workflows that became slower or faster.
+	Changes *RunChanges `json:"run_time_changes,omitempty"`
 }

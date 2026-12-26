@@ -29,7 +29,7 @@ import (
 	"github.com/jobvm/cli/internal/textcut"
 )
 
-var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--repo owner/name] [--status S] [--all] [--small] [--ignore-markers all|ID,ID] [--json] [--console-url URL]
+var optimizeUsage = docsurl.Links(`usage: jobvm optimize [list] --project P [--name jobvm] [--repo owner/name] [--status S] [--sort usd] [--all] [--small] [--ignore-markers all|ID,ID] [--json] [--console-url URL]
        jobvm optimize show ID --project P [--ignore-markers all|ID,ID] [--json]
        jobvm optimize accept|dismiss|fixed|reopen ID --project P [--reason TEXT] [--no-marker]
        jobvm optimize pr ID --project P [--proposal PID] [--path .github/workflows/NAME.yml] [--no-marker] [--json]
@@ -139,6 +139,7 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	status := fs.String("status", "", "only this status: "+strings.Join(optimizewire.Statuses, ", "))
 	all := fs.Bool("all", false, "also the findings that the last run did not find (gone)")
 	small := fs.Bool("small", false, "also list the findings with a small saving (under 0.05 USD and under 10 minutes in 30 days)")
+	sortBy := fs.String("sort", "", "list: the first findings: usd (the largest saving of money first). Default: the saving of money and time together")
 	asJSON := fs.Bool("json", false, "print JSON")
 	reason := fs.String("reason", "", "the reason of a status change (stays in the findings store)")
 	proposalID := fs.String("proposal", "", "the stored proposal ID (p-...) to open as a draft PR")
@@ -161,6 +162,12 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	if *ignore != "" && !consoleapi.ValidMarkerIDs(*ignore) {
 		return 2, errors.New("--ignore-markers: want all, or marker IDs with commas between them (jobvm markers list)")
 	}
+	if *sortBy != "" && !slices.Contains(optimizewire.FindingSorts, *sortBy) {
+		return 2, fmt.Errorf("--sort: want %s", strings.Join(optimizewire.FindingSorts, ", "))
+	}
+	if *sortBy != "" && verb != "list" {
+		return 2, fmt.Errorf("optimize %s: --sort is only for the list of the findings; remove it", verb)
+	}
 	if *status != "" && !slices.Contains(optimizewire.Statuses, *status) {
 		return 2, fmt.Errorf("--status: want one of %s", strings.Join(optimizewire.Statuses, ", "))
 	}
@@ -176,7 +183,7 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	defer cancel()
 	a, err := optimizeTarget(ctx, c, *consoleURL)
 	if err != nil {
-		return 1, err
+		return targetCode(err), err
 	}
 	switch verb {
 	case "show":
@@ -246,6 +253,9 @@ func optimizeCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	}
 	list := func(repo string) (env json.RawMessage, l optimizewire.FindingList, cut bool, err error) {
 		in := withIgnore(map[string]any{"status": *status, "include_inactive": *all, "limit": optimizewire.MaxListFindings}, *ignore)
+		if *sortBy != "" {
+			in["sort"] = *sortBy
+		}
 		if repo != "" {
 			in["repo"] = repo
 		}
@@ -385,7 +395,7 @@ func printOptimize(out io.Writer, c common, rep optimizeReport, small bool) {
 		}
 	}
 	if rep.Truncated {
-		fmt.Fprintf(out, "Note: the API returns at most %d findings; %d match. Use --status.\n", optimizewire.MaxListFindings, rep.Total)
+		fmt.Fprintf(out, "Note: the API returns at most %d findings; %d match. To see others: --repo OWNER/REPO, or --sort usd.\n", optimizewire.MaxListFindings, rep.Total)
 	}
 	if len(rep.Findings) == 0 && len(rep.Repos) > 0 {
 		fmt.Fprintf(out, "No findings of %s.\n", c.repoNames())
@@ -446,7 +456,11 @@ func printOptimize(out io.Writer, c common, rep optimizeReport, small bool) {
 	if partly && !atLeast {
 		total += ". Some savings are only partly measured"
 	}
-	fmt.Fprintf(out, "%s: %s. %s prints the steps and the evidence.\n", plural.N(open, "open finding", "open findings"), total, c.cmd("\"jobvm optimize show ID\""))
+	what := plural.N(open, "open finding", "open findings")
+	if rep.Truncated {
+		what = fmt.Sprintf("%d open findings of the %d in this list (%d match)", open, len(rep.Findings), rep.Total)
+	}
+	fmt.Fprintf(out, "%s: %s. %s prints the steps and the evidence.\n", what, total, c.cmd("\"jobvm optimize show ID\""))
 }
 
 func printFinding(out io.Writer, c common, r *optimizewire.Record, ps []optimizewire.Proposal) {
@@ -727,7 +741,7 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	em := &events.Emitter{Log: slog.New(slog.NewJSONHandler(w, nil)), Install: c.name}
 	a, err := optimizeTarget(ctx, c, *consoleURL)
 	if err != nil {
-		return 1, err
+		return targetCode(err), err
 	}
 	caller := "cli"
 	if u := firstEnv("USER", "LOGNAME"); u != "" {

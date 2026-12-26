@@ -6,11 +6,16 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jobvm/cli/internal/pages"
 )
 
 func TestQueuedJobs(t *testing.T) {
@@ -152,5 +157,68 @@ func TestRunnerJob(t *testing.T) {
 	j, err = c.RunnerJob(context.Background(), tgt, 9, "jobvm-s5-99")
 	if err != nil || j != nil {
 		t.Errorf("unknown runner: %+v %v", j, err)
+	}
+}
+
+// TestRunnerJobTooMany: the job can be after the last page that RunnerJob
+// reads. That is an error, not "no job". A job on page 6 is found.
+func TestRunnerJobTooMany(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		jobs := make([]map[string]any, 100)
+		for i := range jobs {
+			jobs[i] = map[string]any{"id": i + 1, "runner_name": "other"}
+		}
+		if r.URL.Query().Get("page") == "6" {
+			jobs[7]["runner_name"] = "jobvm-page6"
+		}
+		json.NewEncoder(w).Encode(map[string]any{"total_count": 5000, "jobs": jobs})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: StaticToken("tok")}
+	tgt := Target{Owner: "acme", Repo: "web"}
+	if j, err := c.RunnerJob(context.Background(), tgt, 9, "jobvm-page6"); err != nil || j == nil {
+		t.Errorf("page 6: %+v %v", j, err)
+	}
+	calls = 0
+	if j, err := c.RunnerJob(context.Background(), tgt, 9, "jobvm-late"); !errors.Is(err, pages.ErrIncomplete) || j != nil || calls != runJobPages {
+		t.Errorf("after the limit: %+v %v in %d calls", j, err, calls)
+	}
+}
+
+// TestQueuedJobsExtraStart: a run with more job pages than one read gets.
+// The reads with other starts get all pages, with the same number of
+// calls, and each read tells how many pages it did not get.
+func TestQueuedJobsExtraStart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/jobs"):
+			id, _ := strconv.Atoi(q.Get("page"))
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 1000, "jobs": []map[string]any{{"id": id, "status": "queued"}}})
+		case q.Get("status") == "queued":
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{"id": 2}}})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "workflow_runs": []any{}})
+		}
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Tokens: StaticToken("tok")}
+	seen := map[int64]bool{}
+	for start := range 9 {
+		res, err := c.QueuedJobs(context.Background(), Target{Owner: "acme", Repo: "web"}, QueuedQuery{MaxRuns: 5, ExtraPages: 4, ExtraStart: start + 9000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Calls != 7 || res.ExtraLeft != 5 {
+			t.Errorf("start %d: %d calls, %d pages left; want 7 and 5", start, res.Calls, res.ExtraLeft)
+		}
+		for _, j := range res.Jobs {
+			seen[j.ID] = true
+		}
+	}
+	if len(seen) != 10 {
+		t.Errorf("pages %v; want all 10", seen)
 	}
 }

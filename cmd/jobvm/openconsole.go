@@ -122,7 +122,7 @@ func consoleCmd(ctx context.Context, args []string, out io.Writer) (int, error) 
 		}
 		a, err := optimizeTarget(ctx, c, base)
 		if err != nil {
-			return 1, err
+			return targetCode(err), err
 		}
 		r.Token = a.Token
 	}

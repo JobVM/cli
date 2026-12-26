@@ -6,6 +6,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -158,6 +159,51 @@ func TestFamilyUsageStates(t *testing.T) {
 	}
 	if !asked {
 		t.Errorf("the instance list does not ask for the scheduling: %v", f.calls)
+	}
+}
+
+// A zone that does not answer: the family usage of its region would be too low.
+// The view has no family line for that region, and it keeps the other regions.
+func TestFamilyUsageSilentZone(t *testing.T) {
+	vms := func(zone string) map[string]any {
+		return map[string]any{"instances": []any{map[string]any{"machineType": computeAPI + "projects/p1/zones/" + zone + "/machineTypes/c4a-standard-4", "status": "RUNNING"}}}
+	}
+	warn := func(code string) map[string]any { return map[string]any{"code": code} }
+	zoneA, zoneB := vms("us-central1-a"), vms("us-east1-b")
+	for _, c := range []struct {
+		name string
+		list map[string]any
+		want string
+	}{
+		{"zone warning", map[string]any{"items": map[string]any{"zones/us-central1-a": zoneA, "zones/us-central1-b": map[string]any{"warning": warn("UNREACHABLE")},
+			"zones/us-east1-b": zoneB, "zones/us-east1-c": map[string]any{"warning": warn("NO_RESULTS_ON_PAGE")}}}, "map[us-east1:4]"},
+		{"unreachables", map[string]any{"items": map[string]any{"zones/us-central1-a": zoneA, "zones/us-east1-b": zoneB},
+			"unreachables": []string{"projects/p1/zones/us-central1-b"}}, "map[us-east1:4]"},
+		{"a zone of another region", map[string]any{"items": map[string]any{"zones/us-central1-a": zoneA, "zones/us-east1-b": zoneB},
+			"unreachables": []string{"projects/p1/zones/europe-west1-b"}}, "map[us-central1:4 us-east1:4]"},
+		{"a list warning with no zone", map[string]any{"items": map[string]any{"zones/us-central1-a": zoneA, "zones/us-east1-b": zoneB},
+			"warning": warn("UNREACHABLE")}, "map[]"},
+	} {
+		f := quotaFake()
+		f.set("GET", computeAPI+"projects/p1/regions/us-east1", map[string]any{"quotas": []any{}})
+		f.set("GET", quotasAPI+"projects/p1/locations/global/services/compute.googleapis.com/quotaInfos/CPUS-PER-VM-FAMILY-per-project-region",
+			map[string]any{"quotaId": "CPUS-PER-VM-FAMILY-per-project-region", "dimensionsInfos": []any{
+				map[string]any{"dimensions": map[string]any{"vm_family": "C4A"}, "applicableLocations": []string{"us-central1", "us-east1"}, "details": map[string]any{"value": "64"}},
+			}})
+		f.set("GET", computeAPI+"projects/p1/aggregated/instances", c.list)
+		ls, err := (&RegionalSource{API: f, Project: proj, Regions: []string{"us-central1", "us-east1"}}).Limits(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, l := range ls {
+			if l.Metric == "C4A_CPUS" {
+				got[l.Region] = l.Usage
+			}
+		}
+		if fmt.Sprint(got) != c.want {
+			t.Errorf("%s: family usage %v; want %s", c.name, got, c.want)
+		}
 	}
 }
 
@@ -359,12 +405,12 @@ func TestRegionalSourceHyperdiskUnreadable(t *testing.T) {
 	}
 }
 
-// TestRegionalSourceListPageLimit: a disk or instance list with more than
-// maxListPages pages gives no partial sum. The view has no lines for the
+// TestRegionalSourceListNoEnd: a disk or instance list that does not end
+// gives no partial sum. The view has no lines for the
 // quotas of that list (it skips no option), the other lines stay, and the
 // source logs the error once. The fake gives the same page with a page
-// token each time, so the list does not end.
-func TestRegionalSourceListPageLimit(t *testing.T) {
+// token each time: the source stops at the second page.
+func TestRegionalSourceListNoEnd(t *testing.T) {
 	var logs strings.Builder
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	f := hdbFake()
@@ -403,8 +449,8 @@ func TestRegionalSourceListPageLimit(t *testing.T) {
 		}
 	}
 	for k, n := range lists {
-		if n != 2*maxListPages {
-			t.Errorf("%d reads of %s, want %d", n, k, 2*maxListPages)
+		if n != 2*2 {
+			t.Errorf("%d reads of %s, want 4", n, k)
 		}
 	}
 	for _, what := range []string{"the disk list", "the instance list"} {
@@ -412,8 +458,8 @@ func TestRegionalSourceListPageLimit(t *testing.T) {
 			t.Errorf("%d log lines for %s, want 1:\n%s", n, what, logs.String())
 		}
 	}
-	if !strings.Contains(logs.String(), "more than 50 pages") {
-		t.Errorf("the log does not name the page limit:\n%s", logs.String())
+	if !strings.Contains(logs.String(), "the list is not complete: the API gave the token of page 2 again") {
+		t.Errorf("the log does not name the repeated token:\n%s", logs.String())
 	}
 }
 

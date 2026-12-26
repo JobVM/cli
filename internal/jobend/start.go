@@ -65,6 +65,7 @@ var holdText = map[string]string{
 	"quota":              "a quota of the cloud project was full",
 	"image_wait":         "Google Cloud refused the access to the runner image",
 	"worker_pool":        "no worker pool of the label had a free place",
+	"zone_silent":        "the zone of the VM did not answer, and the job could use no other zone",
 	"no_capacity":        "the cloud had no free machine of this type",
 	"launch_error":       "a launch failed, and JobVM tried again",
 }

@@ -51,11 +51,13 @@ func (w quotaWaits) text(n int) string {
 	return s
 }
 
-// readQuotaWaits reads the jobs that waited for quota.
+// readQuotaWaits reads the jobs that waited for quota: JobVM did not try to start
+// a VM, or Google refused the start. Without the second one, the headline says
+// "No job waited" next to a gcp.provisioning that names a job with a full quota.
 func (c *Checker) readQuotaWaits(ctx context.Context) (quotaWaits, error) {
 	since := c.now().Add(-quotawire.SkipWindow)
-	filter := EventFilter(c.origin(ctx), c.F.Get("JOBVM_INSTALL", c.F.Name), since, string(events.LaunchSkip)) +
-		fmt.Sprintf(` AND jsonPayload.reason=(%q OR %q)`, events.QuotaWait, events.QuotaWaitDelayed)
+	filter := EventFilter(c.origin(ctx), c.F.Get("JOBVM_INSTALL", c.F.Name), since, string(events.LaunchSkip)+","+string(events.LaunchFail)) +
+		fmt.Sprintf(` AND jsonPayload.reason=(%q OR %q OR %q)`, events.QuotaWait, events.QuotaWaitDelayed, events.Quota)
 	es, err := ReadLogs(ctx, c.API, c.F.Project, filter, quotaWaitMaxLines)
 	if err != nil {
 		return quotaWaits{}, err
@@ -64,8 +66,8 @@ func (c *Checker) readQuotaWaits(ctx context.Context) (quotaWaits, error) {
 	all, seen := map[string]bool{}, map[string]bool{}
 	for _, e := range es {
 		r, ok := events.FromFields(e.Timestamp, e.JSONPayload)
-		if !ok || r.Time.Before(since) || r.Event != string(events.LaunchSkip) ||
-			r.Reason != string(events.QuotaWait) && r.Reason != string(events.QuotaWaitDelayed) {
+		skip := r.Event == string(events.LaunchSkip) && (r.Reason == string(events.QuotaWait) || r.Reason == string(events.QuotaWaitDelayed))
+		if !ok || r.Time.Before(since) || !skip && (r.Event != string(events.LaunchFail) || r.Reason != string(events.Quota)) {
 			continue
 		}
 		job := r.JobID
@@ -128,7 +130,7 @@ func (c *Checker) headroomShort(r *provider.Result, fc quotaforecast.Snapshot, h
 	switch {
 	case w.Jobs > 0:
 		r.Headline = upperText(w.text(w.Jobs)) + " waited for quota in the last 24 h"
-		r.Impact = "These jobs started later. The other jobs started as usual."
+		r.Impact = "Only these jobs started later."
 		if asks {
 			r.Steps = append(r.Steps, "Ask Google for more of the first quotas in the list. Each row has its command.")
 		}
@@ -136,7 +138,7 @@ func (c *Checker) headroomShort(r *provider.Result, fc quotaforecast.Snapshot, h
 	case near > 0:
 		r.Headline = quotas(near, "is", "are") + " nearly full"
 		if len(hs) > 0 && w.Known {
-			r.Headline = "No job waited, but " + r.Headline
+			r.Headline = "No job waited for quota in the last 24 h, but " + r.Headline
 		} else if len(hs) > 0 {
 			r.Headline = quotas(near, "is", "are") + " full at times or nearly full"
 		}
@@ -147,7 +149,7 @@ func (c *Checker) headroomShort(r *provider.Result, fc quotaforecast.Snapshot, h
 		}
 		r.Steps = append(r.Steps, lower)
 	default:
-		r.Headline = "No job waited. " + upperText(quotas(len(rows), "is", "are")) + " full at times"
+		r.Headline = "No job waited for quota in the last 24 h. " + upperText(quotas(len(rows), "is", "are")) + " full at times"
 		if len(hs) == 0 {
 			r.Headline = quotas(len(rows), "of one machine type is", "of single machine types are") + " nearly full"
 		}

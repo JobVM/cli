@@ -140,6 +140,17 @@ type StepContext struct {
 // reSecretVersions reads a detail line of the check gcp.secrets.
 var reSecretVersions = regexp.MustCompile(`^(JOBVM_GITHUB_APP|GITHUB_APP_PRIVATE_KEY|GITHUB_TOKEN): [^,]+, (\d+) versions`)
 
+// secretsRead tells if the run read the secrets of the install. With --only,
+// or with no right to read them, it is not known if a credential is there.
+func secretsRead(rs []Report) bool {
+	for _, r := range rs {
+		if r.ID == "gcp.secrets" {
+			return r.Status == provider.Pass || hasCredential(rs)
+		}
+	}
+	return false
+}
+
 // hasCredential tells if the controller has a GitHub credential. Terraform
 // makes the first version of the App secret with no App in it; the setup page
 // adds the second one.
@@ -208,6 +219,9 @@ func NextStep(stages []Stage, rs []Report, sc StepContext) string {
 		}
 		// The command has -chdir: doctor runs in any folder, and a plain
 		// "terraform output" there reads no state.
+		if sc.Provider == "gcp" && !secretsRead(rs) {
+			return bundleHint(rs) + "this run did not read the GitHub credential of the install; check the GitHub side: " + doctor + " --stage github --repo " + repo
+		}
 		if hasCredential(rs) {
 			return bundleHint(rs) + "check the GitHub side: " + doctor + " --stage github --repo " + repo
 		}

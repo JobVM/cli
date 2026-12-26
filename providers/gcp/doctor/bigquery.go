@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/insights"
+	"github.com/jobvm/cli/internal/pages"
 )
 
 const (
@@ -162,7 +163,7 @@ func (c *BigQueryClient) Query(ctx context.Context, project string, q insights.Q
 
 	var fields []string
 	var res insights.Result
-	polls, pages := 0, 0
+	polls, list := 0, pages.Guard{Most: maxPages}
 	for {
 		if len(resp.Errors) > 0 {
 			return insights.Result{}, fmt.Errorf("bigquery: %s: %s", resp.Errors[0].Reason, firstLine(resp.Errors[0].Message))
@@ -197,8 +198,8 @@ func (c *BigQueryClient) Query(ctx context.Context, project string, q insights.Q
 			if resp.PageToken == "" {
 				break
 			}
-			if pages++; pages >= maxPages {
-				return insights.Result{}, fmt.Errorf("bigquery: more than %d result pages", maxPages)
+			if err := list.Next(resp.PageToken); err != nil {
+				return insights.Result{}, fmt.Errorf("bigquery: results: %w", err)
 			}
 		} else {
 			if ref.JobID == "" {

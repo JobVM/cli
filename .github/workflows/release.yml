@@ -115,11 +115,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         # A pre-release tag (with "-", for example v0.1.0-rc.1) gets
         # --prerelease: GitHub then does not mark it as the latest release.
-        # The notes link the release notes at the tag and the page of all
-        # versions (decision A18).
+        # The text is in the tag. scripts/cli-release.sh of the JobVM source
+        # repository makes it from the release notes. A release that exists
+        # keeps its text: "gh release create" then fails.
         run: |
           pre=()
           if [[ "${TAG}" == *-* ]]; then pre=(--prerelease); fi
           gh release create "${TAG}" --verify-tag "${pre[@]}" --title "jobvm ${TAG}" \
-            --notes "Release notes: https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/cmd/jobvm/changelog.md. All versions: https://jobvm.dev/releases" \
+            --notes-file .github/release-page.md \
             dist/*

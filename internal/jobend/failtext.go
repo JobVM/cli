@@ -61,10 +61,25 @@ func WhyFailed(rs []events.Record) (w events.Why, ok bool) {
 		return events.Why{}, false
 	}
 	w = events.Why{Code: string(class), Reason: t[0], Next: t[1], Unchecked: rs[i].Unchecked}
+	if class == JobFault && t == failTexts[JobFault] {
+		if s := outputCommand(rs[i]); s != "" {
+			w.Next += ": `" + s + "`"
+		}
+	}
 	if s := events.KillFact(rs); s != "" {
 		w.Reason += ". " + s
 	}
 	return w, true
+}
+
+// outputCommand prints the output of the failed steps of a GitHub job. "": the
+// job is not of GitHub, or its repository is not known.
+func outputCommand(r events.Record) string {
+	id, err := strconv.ParseUint(r.JobID, 10, 64)
+	if forge, _ := r.Details["forge"].(string); err != nil || id == 0 || forge != "" && forge != "github" || !pageRepoRE.MatchString(r.Repo) {
+		return ""
+	}
+	return "gh run view --job " + strconv.FormatUint(id, 10) + " --repo " + r.Repo + " --log-failed"
 }
 
 var (

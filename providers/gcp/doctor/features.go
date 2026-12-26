@@ -15,7 +15,7 @@ import (
 	"github.com/jobvm/cli/provider"
 )
 
-// --- Feature switches (docs/cli.md, "Feature switches") ------------------
+// --- Feature switches (docs/doctor-checks.md, "Feature switches") ------------------
 
 // gceMetadataValueMax is the GCE limit of one metadata value (256 KiB,
 // from the Google docs; internal/agent.GCEMetadataValueMax). The CLI does
@@ -28,7 +28,7 @@ var (
 	// fixOBISmall: the default job shape (%d vCPU) is below
 	// labels.OBIMinCPU (%d).
 	fixOBISmall     = "the default job shape has %d vCPU: there OBI cut the requests per second of a test service by about 23 %% (e2-standard-2; 2 %% on an n2-standard-4). Set obi_default = false and use the label extras=obi with cpu=%d or more"
-	fixAgentDirect  = docsurl.Links("set agent_delivery = \"gzip\" (the default) and terraform apply: the controller ignores direct while startup.sh is larger than 256 KiB (docs/cli.md, Feature switches)")
+	fixAgentDirect  = docsurl.Links("set agent_delivery = \"gzip\" (the default) and terraform apply: the controller ignores direct while startup.sh is larger than 256 KiB (docs/doctor-checks.md#feature-switches-gcpfeatures)")
 	fixLegacyUpload = docsurl.Links("rebuild the runner images with the eBPF plugin of 2026-11-27 or newer, then set ebpf_profiles_legacy_upload = false and terraform apply (docs/ebpf.md)")
 )
 

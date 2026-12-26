@@ -70,6 +70,7 @@ type RealReport struct {
 	// Cutoff is LastExport minus the settle time. Jobs that ended later
 	// are pending.
 	Cutoff   time.Time `json:"cutoff,omitzero"`
+	DataFrom time.Time `json:"data_from,omitzero"` // Report.DataFrom: the estimates
 	Currency string    `json:"currency,omitempty"` // of the billing account
 	Notes    []string  `json:"notes,omitempty"`
 }
@@ -304,6 +305,10 @@ func (r RealReport) WriteText(w io.Writer) error {
 	} else {
 		fmt.Fprintf(w, "billing export: newest row exported %s (%s ago); jobs that ended after %s are pending (settle %s)\n",
 			r.LastExport.UTC().Format("2006-01-02 15:04"), r.Lag().Round(time.Minute), r.Cutoff.UTC().Format("2006-01-02 15:04"), r.Settle)
+	}
+	if !r.DataFrom.IsZero() {
+		fmt.Fprintf(w, "note: not complete. The period has too many cost lines, so the estimates start at %s. The real cost of older jobs is in \"billing only\". Use a shorter --since.\n",
+			r.DataFrom.UTC().Format("2006-01-02 15:04 MST"))
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintln(w, "note: "+n)

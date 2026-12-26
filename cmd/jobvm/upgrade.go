@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/plural"
 	"github.com/jobvm/cli/internal/release"
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
@@ -35,6 +37,7 @@ import (
 // file is up to date and has no internal words.
 //
 //go:generate bash ../../../scripts/release-notes.sh --no-draft --out changelog.md
+//go:generate bash ../../../scripts/release-dates.sh ../../internal/version/released.txt
 //go:embed changelog.md
 var changelog string
 
@@ -211,6 +214,7 @@ type upgradeOpts struct {
 	// this install. The command then asks before it changes the file.
 	DirFound       bool
 	AllowDowngrade bool
+	Notes          bool   // print all release notes, not only what a user must do or know
 	Changelog      string // CHANGELOG.md text
 }
 
@@ -236,6 +240,7 @@ func parseUpgrade(args []string, out io.Writer) (upgradeOpts, error) {
 	fs.StringVar(&o.ControllerImage, "controller-image", "", "the controller image of the target version (default: the current image path with the tag TO)")
 	fs.StringVar(&o.Dir, "dir", "", "the Terraform root with the main.tf of the install. Without --dry-run, the command updates main.tf (a local file only) and keeps a copy (default: ./jobvm-install when it has the main.tf of this install; then the command asks first)")
 	fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "allow a target version lower than the installed version (a rollback)")
+	fs.BoolVar(&o.Notes, "notes", false, "print all release notes of the upgrade, not only the upgrade notes and the known issues")
 	clPath := fs.String("changelog", "", "read the release notes of this file (CHANGELOG.md or docs/release-notes.md) instead of the copy in the binary")
 	if err := parseFlags(fs, args, out, upgradeUsage); err != nil {
 		return o, err
@@ -264,10 +269,13 @@ func parseUpgrade(args []string, out io.Writer) (upgradeOpts, error) {
 		}
 	}
 	if err := o.useMainTF(); err != nil {
-		if !o.DirFound {
+		if !o.DirFound || o.c.project == "" {
 			return o, err
 		}
 		o.Dir, o.DirFound = "", false // the folder is of another install
+	}
+	if o.c.project == "" {
+		return o, o.noInstall()
 	}
 	if err := o.c.check(); err != nil {
 		return o, err
@@ -285,6 +293,20 @@ func parseUpgrade(args []string, out io.Writer) (upgradeOpts, error) {
 
 // installDir is the default folder of jobvm install.
 const installDir = "jobvm-install"
+
+// noInstall is the error when no flag and no main.tf names the project.
+func (o *upgradeOpts) noInstall() error {
+	path, why := "./"+installDir+"/main.tf", "there is no such file in this folder"
+	if o.Dir != "" {
+		path, why = filepath.Join(o.Dir, "main.tf"), "there is no such file"
+	}
+	if _, ok := readMainTF(cmp.Or(o.Dir, installDir)); ok {
+		why = "it has no project_id"
+	}
+	return fmt.Errorf("the install is not known: jobvm upgrade reads it from %s, and %s. Do one of these:\n"+
+		"  - Give the folder that has the main.tf of the install: jobvm upgrade --dir DIR\n"+
+		"  - Print the plan only, with no folder: jobvm upgrade --dry-run --project PROJECT (and --region, --name when they are not the defaults)", path, why)
+}
 
 // useMainTF takes the project, the region and the name of the install from
 // the main.tf of --dir. The command changes that file, so a flag with
@@ -358,6 +380,7 @@ type upgradePlan struct {
 	CachePath string // the target cache bundle path, "" when the cache is off
 	OtelPath  string // the target collector bundle path, "" when not used
 	TFChanges []string
+	TFByHand  bool   // rewriteMainTF changed nothing and tells what a person must change
 	TFNew     string // the new main.tf, "" for no change
 	// Public is true when the install uses the public controller image:
 	// main.tf has no controller_image line, so the module version pins
@@ -374,6 +397,8 @@ type upgradePlan struct {
 	// for the bundle step. "" for a dev build: then the step gives the
 	// build scripts of the JobVM source.
 	Repo string
+	// Down is true for a target lower than the installed version.
+	Down bool
 }
 
 // The public release links (decision A18). The GitHub release of jobvm/cli
@@ -452,6 +477,7 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 	case ferr != nil:
 		p.add(upWarn, "the installed version is unknown (%q): an install before 0.1.0 or a dev build; the plan assumes all changes up to %s", p.From, o.To)
 	case jobvmversion.Compare(tv, fv) < 0:
+		p.Down = true
 		if o.AllowDowngrade {
 			p.add(upWarn, "%s is lower than the installed %s: this is a rollback (%s, Rollback)", o.To, p.From, docsurl.URL("docs/upgrade.md"))
 		} else {
@@ -606,7 +632,7 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 				img = "" // the module version pins the image: no line to set
 			}
 			nt, changes, notes := rewriteMainTF(tfText, o.To, img)
-			p.TFChanges = changes
+			p.TFChanges, p.TFByHand = changes, len(notes) > 0 && nt == tfText
 			for _, n := range notes {
 				p.add(upWarn, "%s: %s", path, n)
 			}
@@ -623,8 +649,8 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 	if o.Dir != "" && p.TFNew != "" && !o.DryRun {
 		path := filepath.Join(o.Dir, "main.tf")
 		if o.DirFound && !confirmMainTF(out, path) {
-			fmt.Fprintf(out, "\n%s did not change. To change it with no question: --dir %s\n", path, core.ShellQuote(o.Dir))
-			return 0, nil
+			fmt.Fprintf(out, "\n%s did not change, so the upgrade is not done (exit code %d). To change it with no question, add --dir %s to this command.\n", path, exitApproval, core.ShellQuote(o.Dir))
+			return exitApproval, nil
 		}
 		old, err := keepMainTF(path, p.From, tfText)
 		if err != nil {
@@ -634,6 +660,14 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 			return 2, err
 		}
 		fmt.Fprintf(out, "\nUpdated %s. The file of before is %s.\nRun step 3 now: %s init -upgrade, then plan, then apply. Or: jobvm apply --dir %s\n", path, old, defaultIaC(), core.ShellQuote(o.Dir))
+	}
+	if p.TFByHand && !o.DryRun {
+		fmt.Fprintf(out, "\n%s did not change, so the upgrade is not done (exit code %d). Change it yourself, as the WARN lines tell.\n", filepath.Join(o.Dir, "main.tf"), exitApproval)
+		return exitApproval, nil
+	}
+	if o.Dir == "" && !o.DryRun {
+		fmt.Fprintf(out, "\nNo main.tf changed, so the upgrade is not done (exit code %d). Do the steps, or give the folder of the install with --dir DIR. To read the plan only, add --dry-run.\n", exitApproval)
+		return exitApproval, nil
 	}
 	return 0, nil
 }
@@ -708,41 +742,13 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	w("jobvm upgrade: %s on %s/%s, %s -> %s", o.c.name, o.c.project, o.c.region, from, p.To)
 	w("%s", p.summary(from))
 	w("")
-	w("Installed parts:")
-	for _, part := range v.Parts() {
-		w("  %-17s %s", part[0], part[1])
-	}
-	if v.ControllerErr != "" {
-		w("  controller: %s", v.ControllerErr)
-	}
-	w("  image             %s", v.Image)
-	w("")
-	if len(p.Releases) > 0 {
-		w("Release notes:")
-		for _, r := range p.Releases {
-			if r.Notes != "" {
-				w("")
-				w("  %s upgrade notes:", r.Version)
-				for _, l := range strings.Split(r.Notes, "\n") {
-					w("    %s", l)
-				}
-			}
-		}
-		for _, r := range p.Releases {
-			w("")
-			w("  ## %s %s", r.Version, r.Date)
-			for _, l := range strings.Split(r.Body, "\n") {
-				w("    %s", l)
-			}
-		}
-		w("")
-		w("  The release of %s: %s", p.To, releaseNotesURL(p.To))
-		w("  All versions: %s", releasesPage)
-		w("")
-	}
 	w("Checks:")
-	for _, c := range p.Checks {
-		w("  %-5s %s", c.Status, c.Text)
+	for _, st := range []string{upBlock, upWarn, upOK} { // the problems first
+		for _, c := range p.Checks {
+			if c.Status == st {
+				w("  %-5s %s", c.Status, c.Text)
+			}
+		}
 	}
 	w("")
 	flags := "--project " + o.c.project + " --region " + o.c.region
@@ -828,6 +834,16 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	} else {
 		w("Rollback: apply the old Terraform root with the old image %s again. Keep the old bundle folders in the bucket.", v.Image)
 	}
+	w("")
+	w("Installed parts:")
+	for _, part := range v.Parts() {
+		w("  %-17s %s", part[0], part[1])
+	}
+	if v.ControllerErr != "" {
+		w("  controller: %s", v.ControllerErr)
+	}
+	w("  image             %s", v.Image)
+	writeNotes(w, p, o.Notes)
 	if p.blocked() {
 		w("")
 		w("BLOCKED: fix the BLOCK items first. Nothing was changed.")
@@ -835,6 +851,71 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		w("")
 		w("Dry run: nothing was changed.")
 	}
+}
+
+// writeNotes prints the release notes: with all, each section one time.
+// Without it, only what a user must do or know (the upgrade notes, and the
+// known issues of the target), and how to read the other items.
+func writeNotes(w func(string, ...any), p *upgradePlan, all bool) {
+	if len(p.Releases) == 0 {
+		return
+	}
+	text := func(s string) {
+		for _, l := range strings.Split(s, "\n") {
+			w("%s", strings.TrimRight("    "+l, " "))
+		}
+	}
+	w("")
+	if all {
+		w("Release notes:")
+		for _, r := range p.Releases {
+			w("")
+			w("  ## %s %s", r.Version, r.Date)
+			text(r.Body)
+		}
+	} else {
+		var parts [][2]string
+		more := 0
+		for _, r := range p.Releases {
+			more += countItems(r.Body) - countItems(r.Notes) - countItems(subsection(r.Body, "Highlights"))
+			if r.Notes != "" {
+				parts = append(parts, [2]string{r.Version + " upgrade notes:", r.Notes})
+			}
+			if k := subsection(r.Body, "Known issues"); k != "" && jobvmversion.Same(r.Version, p.To) {
+				more -= countItems(k)
+				parts = append(parts, [2]string{r.Version + " known issues:", k})
+			}
+		}
+		if len(parts) == 0 {
+			w("Release notes: the releases of this upgrade have no upgrade notes.")
+		} else if p.Down {
+			w("The rollback takes away these versions. Their notes:")
+		} else {
+			w("Read before the apply:")
+		}
+		for _, x := range parts {
+			w("")
+			w("  %s", x[0])
+			text(x[1])
+		}
+		if more > 0 {
+			w("")
+			w("  %s not shown. To read all, add --notes to this command.", plural.N(more, "other change is", "other changes are"))
+		}
+	}
+	w("")
+	w("  The release of %s: %s", p.To, releaseNotesURL(p.To))
+	w("  All versions: %s", releasesPage)
+}
+
+// countItems counts the items of a list, not their sub-items.
+func countItems(text string) (n int) {
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, "- ") {
+			n++
+		}
+	}
+	return n
 }
 
 // rollbackCommand gives the jobvm upgrade command that sets the install

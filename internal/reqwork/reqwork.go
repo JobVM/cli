@@ -96,12 +96,19 @@ func recoverWork() {
 func Catch(what string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			vendortel.ReportPanic(r)
-			kind := logPanic("a panic is an error of one read or run; the controller continues", r, "work", what)
-			err = fmt.Errorf("%s stopped: a fault in JobVM (panic: %s); an ERROR line in the log has the stack", what, kind)
+			err = Panic(what, r)
 		}
 	}()
 	return fn()
+}
+
+// Panic makes the error of the panic value r, as Catch does. A deferred
+// function that must also end the callers of its goroutine calls it with
+// the result of recover.
+func Panic(what string, r any) error {
+	vendortel.ReportPanic(r)
+	kind := logPanic("a panic is an error of one read or run; the controller continues", r, "work", what)
+	return fmt.Errorf("%s stopped: a fault in JobVM (panic: %s); an ERROR line in the log has the stack", what, kind)
 }
 
 // logPanic logs one ERROR line with the stack, and returns the text for

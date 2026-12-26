@@ -60,7 +60,7 @@ Save money and time:
   prices     the Google Cloud prices that the estimates use
 
 Change and limits:
-  control    pause, drain or continue all jobs (status, set-mode)
+  control    pause, drain or resume all jobs (status, set-mode)
   quota      the cloud quotas that you need, and requests for more
   usage      the jobs of each month
   license    the state of the license (status, extend, install)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/pages"
 	"net/url"
 	"slices"
 	"sort"
@@ -519,7 +520,7 @@ func quotaFix(rep *QuotaReport, failed, exceeded bool) string {
 	}
 	switch {
 	case len(denied) > 0:
-		do = append(do, "ask Google again for the quota that it refused (request "+strings.Join(denied, ", ")+")")
+		do = append(do, "add another region (overflow_regions). Do not send the denied request again ("+strings.Join(denied, ", ")+")")
 	case exceeded:
 		do = append(do, "ask for more of the quota in the QUOTA_EXCEEDED lines")
 	}
@@ -692,10 +693,12 @@ const runnerFields = "nextPageToken,unreachables,warning,items/*/warning/code," 
 	"items/*/instances(name,zone,status,creationTimestamp,machineType,labels,scheduling/provisioningModel,networkInterfaces/subnetwork)"
 
 // ListRunners returns the JobVM VMs (labels jobvm=runner or jobvm=pool) in the region.
-func ListRunners(ctx context.Context, api API, project, region string) ([]Runner, error) {
-	insts, err := listInstanceFields(ctx, api, project, `labels.jobvm:*`, runnerFields)
+// silent has the zones of the region that gave no answer: the VMs there are
+// not in the list, and nothing tells if they exist.
+func ListRunners(ctx context.Context, api API, project, region string) (vms []Runner, silent []string, err error) {
+	insts, silent, err := listInstanceFields(ctx, api, project, `labels.jobvm:*`, runnerFields)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []Runner
 	for _, in := range insts {
@@ -720,11 +723,16 @@ func ListRunners(ctx context.Context, api API, project, region string) ([]Runner
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return out, inRegion(silent, region), nil
+}
+
+// noAnswer is the text for zones that gave no answer.
+func noAnswer(silent []string) string {
+	return "the list of the VMs is not complete: no answer from " + strings.Join(silent, ", ")
 }
 
 func (c *Checker) vms(ctx context.Context) provider.Result {
-	all, err := ListRunners(ctx, c.API, c.F.Project, c.F.Region)
+	all, silent, err := ListRunners(ctx, c.API, c.F.Project, c.F.Region)
 	if err != nil {
 		return c.apiErr("list instances", err)
 	}
@@ -773,6 +781,15 @@ func (c *Checker) vms(ctx context.Context) provider.Result {
 		r.Status = provider.Warn
 		r.Reason = fmt.Sprintf("%d powered-off VMs stay (they cost disk)", off)
 		r.Fix = "check the janitor (gcp.janitor); it deletes them every 10m"
+	}
+	if len(silent) > 0 {
+		if r.Status == provider.Pass {
+			r.Status = provider.Warn
+			r.Reason = fmt.Sprintf("%d runner VMs in the other zones, none orphaned; %s", len(mine), noAnswer(silent))
+			r.Fix = "the VMs in these zones are not known; run `jobvm doctor` again when the zones answer"
+		} else {
+			r.Details = append(r.Details, r.ReadErrors.Line(noAnswer(silent)))
+		}
 	}
 	return r
 }
@@ -938,6 +955,10 @@ func ReadLogsEach(ctx context.Context, api API, project, filter string, limit, p
 	return readLogsOrder(ctx, api, project, filter, "timestamp desc", limit, pageSize, fn)
 }
 
+// maxLogPages is the most pages of one log read. The number of lines is
+// the usual limit; a page can be empty and have a next page.
+const maxLogPages = 2000
+
 // readLogsOrder is ReadLogsEach with an order: "timestamp desc" or
 // "timestamp asc".
 func readLogsOrder(ctx context.Context, api API, project, filter, order string, limit, pageSize int, fn func([]LogEntry) error) error {
@@ -946,6 +967,7 @@ func readLogsOrder(ctx context.Context, api API, project, filter, order string, 
 	pageSize = min(max(pageSize, 1), 1000)
 	tok := ""
 	var before map[logKey]bool // the entries of the page before
+	list := pages.Guard{Most: maxLogPages}
 	for n := 0; n < limit; {
 		size := min(pageSize, limit-n)
 		if tok != "" {
@@ -978,6 +1000,12 @@ func readLogsOrder(ctx context.Context, api API, project, filter, order string, 
 		lines.Add(len(out.Entries))
 		if err := fn(out.Entries); err != nil {
 			return err
+		}
+		if n >= limit {
+			break
+		}
+		if err := list.Next(out.Next); err != nil {
+			return fmt.Errorf("read the log: %w", err)
 		}
 		if tok = out.Next; tok == "" {
 			break
@@ -1028,6 +1056,25 @@ func errorsFilter(service string, since time.Time) string {
 		service, since.UTC().Format(time.RFC3339))
 }
 
+// cacheFault is the message of the controller for a failed cache request
+// (internal/cachesign). It is a WARNING for a temporary fault of the object store.
+const cacheFault = "cache sign: error"
+
+func isCacheFault(e LogEntry) bool { return e.JSONPayload["message"] == cacheFault }
+
+// lasting tells if 5 of 10 minutes in sequence have a fault. A quiet install does
+// not have a request each minute. Single faults with more time between them are not
+// one fault that lasts.
+func lasting(minutes []int64) bool {
+	slices.Sort(minutes)
+	for i := 4; i < len(minutes); i++ {
+		if minutes[i]-minutes[i-4] < 10 {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Checker) errors(ctx context.Context) provider.Result {
 	now := c.now()
 	filter := errorsFilter(c.F.ServiceName(), now.Add(-24*time.Hour))
@@ -1038,9 +1085,15 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 		// Many warnings must not hide an older error: read the errors alone.
 		least = "at least "
 		es = slices.DeleteFunc(es, func(e LogEntry) bool { return e.Severity != "WARNING" })
-		var errs []LogEntry
-		errs, err = ReadLogs(ctx, c.API, c.F.Project, strings.Replace(filter, "severity>=WARNING", "severity>=ERROR", 1), most)
-		es = append(errs, es...)
+		// Also the cache faults, which can be warnings.
+		es = slices.DeleteFunc(es, isCacheFault)
+		for _, sev := range []string{"severity>=ERROR", `severity=WARNING AND jsonPayload.message="` + cacheFault + `"`} {
+			var more []LogEntry
+			if more, err = ReadLogs(ctx, c.API, c.F.Project, strings.Replace(filter, "severity>=WARNING", sev, 1), most); err != nil {
+				break
+			}
+			es = append(more, es...)
+		}
 	}
 	if err != nil {
 		return c.apiErr("read logs", err)
@@ -1051,9 +1104,19 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 	}
 	by := map[string]*agg{}
 	errDay, errHour, warnDay := 0, 0, 0
+	// The minutes with a cache fault. A fault gives many lines in a minute, so a
+	// minute counts one time: as an error when it has an ERROR line, else as a fault.
+	faults, withError, hourFaults := map[int64]bool{}, map[int64]bool{}, []int64{}
 	for _, e := range es {
 		isErr := e.Severity == "ERROR" || e.Severity == "CRITICAL" || e.Severity == "ALERT" || e.Severity == "EMERGENCY"
 		inHour := now.Sub(e.Timestamp) <= time.Hour
+		if m := e.Timestamp.Unix() / 60; isCacheFault(e) {
+			if inHour && !slices.Contains(hourFaults, m) {
+				hourFaults = append(hourFaults, m)
+			}
+			faults[m] = true
+			withError[m] = withError[m] || isErr
+		}
 		if isErr {
 			errDay++
 			if inHour {
@@ -1074,6 +1137,16 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 			a.hour++
 		}
 	}
+	faultDay := 0
+	for m := range faults {
+		if !withError[m] {
+			faultDay++
+		}
+	}
+	text := ""
+	if faultDay > 0 {
+		text = fmt.Sprintf("temporary cache faults in %d min of 24h, ", faultDay)
+	}
 	keys := make([]string, 0, len(by))
 	for k := range by {
 		keys = append(keys, k)
@@ -1088,14 +1161,14 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 		r.Details = append(r.Details, fmt.Sprintf("%dx (1h: %d) %s", by[k].n, by[k].hour, k))
 	}
 	switch {
-	case errHour >= 5:
+	case errHour >= 5 || lasting(hourFaults):
 		r.Status = provider.Fail
-		r.Reason = fmt.Sprintf("%d errors in 1h, %d in 24h, %s%d warnings", errHour, errDay, least, warnDay)
-		r.Fix = "read the messages below, and the Cloud Run service " + c.F.ServiceName() + " in Cloud Logging. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
-	case errDay > 0:
+		r.Reason = fmt.Sprintf("%d errors in 1h, %d in 24h, %s%s%d warnings", errHour, errDay, text, least, warnDay)
+		r.Fix = "read the messages of this check (jobvm doctor -v), and the Cloud Run service " + c.F.ServiceName() + " in Cloud Logging. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
+	case errDay > 0 || faultDay > 0:
 		r.Status = provider.Warn
-		r.Reason = fmt.Sprintf("%d errors in 24h (%d in 1h), %s%d warnings", errDay, errHour, least, warnDay)
-		r.Fix = "read the messages below. For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
+		r.Reason = fmt.Sprintf("%d errors in 24h (%d in 1h), %s%s%d warnings", errDay, errHour, text, least, warnDay)
+		r.Fix = "read the messages of this check (jobvm doctor -v). For one job: jobvm logs --project " + c.F.Project + " JOB_ID"
 	}
 	return r
 }
@@ -1104,9 +1177,9 @@ func (c *Checker) errors(ctx context.Context) provider.Result {
 
 func (c *Checker) terraform(ctx context.Context) provider.Result {
 	f := c.F
-	if f.TFRemote {
+	if f.TFRemote != "" {
 		// The doctor does not run terraform: it reads only a local state.
-		r := skip("remote state (backend gcs): the doctor reads only local state")
+		r := skip("remote state (backend %s): the doctor reads only local state", f.TFRemote)
 		r.Fix = "to see the outputs, run: terraform -chdir=" + core.ShellQuote(f.TFDir) + " output (or tofu)"
 		return r
 	}
@@ -1171,9 +1244,10 @@ func IsNotReady(err error) bool {
 	return errors.As(err, &he) && he.Code == 400 && strings.Contains(he.Msg, "is not ready")
 }
 
-// FindVM returns the zone of a VM in the region, or "" when it is gone.
+// FindVM returns the zone of a VM in the region, or "" when it is gone. A
+// VM that can be in a zone with no answer is an error.
 func FindVM(ctx context.Context, api API, project, region, name string) (string, error) {
-	insts, err := listInstances(ctx, api, project, fmt.Sprintf("name = %q", name))
+	insts, silent, err := listInstances(ctx, api, project, fmt.Sprintf("name = %q", name))
 	if err != nil {
 		return "", err
 	}
@@ -1181,6 +1255,9 @@ func FindVM(ctx context.Context, api API, project, region, name string) (string,
 		if in.Name == name && (region == "" || strings.HasPrefix(lastPart(in.Zone), region+"-")) {
 			return lastPart(in.Zone), nil
 		}
+	}
+	if silent = inRegion(silent, region); len(silent) > 0 {
+		return "", &provider.SilentZonesError{Zones: silent}
 	}
 	return "", nil
 }

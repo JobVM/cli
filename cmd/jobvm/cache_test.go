@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,9 +22,12 @@ func TestCacheReportCmd(t *testing.T) {
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	old := eventSource
 	t.Cleanup(func() { eventSource = old })
+	var mu sync.Mutex // the reads run at the same time
 	var asked []string
 	eventSource = func(_ context.Context, c common, since time.Time, event string, max int, _ ...string) ([]events.Record, error) {
+		mu.Lock()
 		asked = append(asked, event)
+		mu.Unlock()
 		if d := time.Since(since); d < 13*24*time.Hour || d > 15*24*time.Hour {
 			t.Errorf("since %v", since)
 		}
@@ -56,6 +61,7 @@ func TestCacheReportCmd(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, s)
 		}
 	}
+	slices.Sort(asked)
 	if strings.Join(asked, ",") != "cache.op,job.timeline" {
 		t.Errorf("events read %v", asked)
 	}

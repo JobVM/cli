@@ -20,11 +20,12 @@ import (
 )
 
 var reposUsage = docsurl.Links(`usage: jobvm repos --project P [--canary hide|show] [--json]
-       jobvm repos show OWNER/NAME --project P [--canary hide|show] [--json]
+       jobvm repos show OWNER/NAME --project P [--canary hide|show]
+                  [--ignore-markers all|ID,...] [--json]
 
   The repositories with a job in the last 7 days: the jobs, the failed jobs,
-  the run time and the cost. "show" gives the causes, the frequent errors and
-  the workflows of one repository. It is the same data as the page
+  the run time and the cost. "show" gives the causes, the frequent errors, the
+  workflows of one repository, and which of them became slower or faster. It is the same data as the page
   Repositories of the console. The data comes from the console of the
   controller (enable_console = true). The canary jobs that JobVM starts to
   test the install are hidden, but a failed one is not. --canary show adds
@@ -141,6 +142,7 @@ func printRepo(out io.Writer, _ common, r consoleapi.Repo) {
 	if r.WorkflowsLeft > 0 {
 		fmt.Fprintf(out, "%d more workflows are not in the list.\n", r.WorkflowsLeft)
 	}
+	printRunChanges(out, r.Changes, false)
 	if r.URL != "" {
 		fmt.Fprintf(out, "\n%s\n", textcut.Printable(r.URL))
 	}

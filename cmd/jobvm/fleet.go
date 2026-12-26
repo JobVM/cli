@@ -67,6 +67,9 @@ func printFleet(out io.Writer, c common, r consoleapi.Fleet) {
 	if r.Held != "" {
 		fmt.Fprintf(out, "This install is %s: new jobs wait.\n", textcut.Printable(r.Held))
 	}
+	if r.QuotaFirst() {
+		fmt.Fprintf(out, "%s %s See: jobvm quota plan\n", r.Quota.Text(), textcut.Printable(r.Quota.Why()))
+	}
 	if l := r.Install; l == nil {
 		fmt.Fprintf(out, "Places in use of install %s: not known\n", c.name)
 	} else {
@@ -75,8 +78,8 @@ func printFleet(out io.Writer, c common, r consoleapi.Fleet) {
 	fmt.Fprintf(out, "Jobs that wait for a place: %s\n", waitText(r.Waiting))
 	if w := r.Oldest; w != nil {
 		fmt.Fprintf(out, "The longest wait: %s", ageOf(r.ReadAt, w.Since))
-		if w.Job != 0 {
-			fmt.Fprintf(out, " (job %d)", w.Job)
+		if s := w.Text(); s != "" {
+			fmt.Fprintf(out, " (%s)", textcut.Printable(s))
 		}
 		fmt.Fprintln(out)
 	}
@@ -117,8 +120,8 @@ func printFleet(out io.Writer, c common, r consoleapi.Fleet) {
 	if r.Install != nil && r.VMsTotal == 0 {
 		fmt.Fprintln(out, "\nNo VM of a job matches.")
 	}
-	if last := r.Offset + len(r.VMs); last < r.VMsTotal {
-		fmt.Fprintf(out, "%d of %d VMs. The next ones: --offset %d.\n", len(r.VMs), r.VMsTotal, last)
+	if s := r.NextPart(); s != "" {
+		fmt.Fprintln(out, s)
 	}
 	table("Warm pools", "POOL\tREADY\tIN PREPARATION\tSIZE NOW\tMODE\tLABEL", len(r.Pools), func(w io.Writer, i int) {
 		p := r.Pools[i]

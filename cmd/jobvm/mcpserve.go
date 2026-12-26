@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	core "github.com/jobvm/cli/internal/doctor"
 )
 
 const (
@@ -227,6 +229,11 @@ func (s *mcpServer) stream(r mcpRequest, m rpcMsg) (func(context.Context) (map[s
 	return nil, false
 }
 
+// toolWait is the time in which a tool call can wait for the read quota of
+// Cloud Logging. Many clients stop a call after 60 seconds with an error that
+// has no cause. The call ends sooner with the text of core.ErrReadQuota.
+const toolWait = 45 * time.Second
+
 // handle answers one request of any form. The caller adds or removes the
 // fields of the form.
 func (s *mcpServer) handle(ctx context.Context, r mcpRequest, m rpcMsg) (map[string]any, *rpcErr) {
@@ -259,9 +266,10 @@ func (s *mcpServer) handle(ctx context.Context, r mcpRequest, m rpcMsg) (map[str
 		}
 		run := func(c context.Context) (map[string]any, *rpcErr) { return s.callTool(c, r, p.Name, p.Arguments) }
 		if s.Ext != nil && r.Modern && r.has(extTasks) && s.readOnly(r, p.Name) {
-			return s.runOrTask(ctx, run)
+			// The client gets a task after taskGrace, so the tool can wait longer.
+			return s.runOrTask(ctx, func(c context.Context) (map[string]any, *rpcErr) { return run(withQuotaNote(c)) })
 		}
-		return run(ctx)
+		return run(core.WithWaitEnd(withQuotaNote(ctx), toolWait))
 	}
 	if s.Ext != nil {
 		if res, rerr, ok := s.handleExt(ctx, r, m); ok {

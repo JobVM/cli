@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -25,6 +26,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jobvm/cli/internal/pages"
+	"github.com/jobvm/cli/internal/reqwork"
 )
 
 // Health is the state of a credential or of one installation.
@@ -90,7 +94,8 @@ type credState struct {
 	primary     bool
 	installs    map[string]int64 // lower-case owner login -> installation ID
 	checked     time.Time        // last installation list
-	refreshing  chan struct{}    // closed when an in-flight Installations call finishes
+	older       map[string]bool  // the owners of installs that the last list, a part, did not have
+	refreshing  *installRead     // nil: no read of the list runs
 	listErr     string
 	inst        map[int64]*instState // 0: the App JWT, or the token
 	brokenUntil time.Time
@@ -459,7 +464,13 @@ func (cs *credState) installFor(owner string, inst int64) int64 {
 		return 0
 	}
 	if owner != "" {
-		if id, ok := cs.installs[strings.ToLower(owner)]; ok {
+		o := strings.ToLower(owner)
+		if id, ok := cs.installs[o]; ok {
+			// The last list was not complete and did not have this owner: the
+			// App can have a new installation there. The webhook names it.
+			if st := cs.inst[inst]; inst != 0 && cs.primary && cs.older[o] && (st == nil || !st.gone) {
+				return inst
+			}
 			return id
 		}
 	}
@@ -521,13 +532,31 @@ func (st *instState) buckets() []Bucket {
 	return out
 }
 
-// refresh reads the installations of the Apps. Without force, it reads
-// them only when the pool has two or more Apps and the list is old: with
-// one App the installation ID of the webhook is enough.
+// refreshLimit is the time limit of one read of an installation list: at most
+// maxInstallPages calls. It is not the limit of the caller: a caller with 5
+// seconds must not stop the read of a long list, because the next caller then
+// starts again at page 1, and the list is never known.
+const refreshLimit = time.Minute
+
+// installRead is a read of the installation list of one App. err is ready when
+// done is closed.
+type installRead struct {
+	done chan struct{}
+	err  error
+}
+
+// errInstallsRead tells that a caller did not wait for the end of a read.
+var errInstallsRead = errors.New("github: the read of the installation list goes on")
+
 // refresh reads the installation lists. force reads all lists now. A
 // minAge above 0 reads each list that is older than minAge, also with one
 // App. Else it reads the lists older than InstallTTL when there are 2 or
-// more Apps.
+// more Apps: with one App the installation ID of the webhook is enough.
+//
+// Each App has at most one read at a time, with its own time limit. The caller
+// does not wait for a new read of a list that it knows, only with force or
+// minAge. Without force, it waits for at most half of the time that it has: it
+// then still has time for its call with what the pool knows.
 func (p *Pool) refresh(ctx context.Context, force bool, minAge time.Duration) error {
 	ttl := p.InstallTTL
 	if ttl == 0 {
@@ -541,13 +570,7 @@ func (p *Pool) refresh(ctx context.Context, force bool, minAge time.Duration) er
 			apps++
 		}
 	}
-	type refreshItem struct {
-		cs   *credState
-		app  *App
-		done chan struct{}
-	}
-	var todo []refreshItem
-	var wait []chan struct{}
+	var wait []*installRead
 	for _, cs := range p.creds {
 		if cs.App == nil {
 			continue
@@ -556,58 +579,90 @@ func (p *Pool) refresh(ctx context.Context, force bool, minAge time.Duration) er
 		if !need {
 			continue
 		}
-		if cs.refreshing != nil {
-			if cs.checked.IsZero() || force || minAge > 0 {
-				wait = append(wait, cs.refreshing)
+		if cs.refreshing == nil {
+			r, app := &installRead{done: make(chan struct{})}, cs.App
+			cs.refreshing = r
+			work := func(ctx context.Context) { p.readInstalls(ctx, cs, app, r) }
+			// A task handler waits for the read before its answer (reqwork):
+			// the instance then has CPU time for it.
+			if !reqwork.Go(ctx, work) {
+				go work(context.WithoutCancel(ctx))
 			}
-			continue
 		}
-		done := make(chan struct{})
-		cs.refreshing = done
-		todo = append(todo, refreshItem{cs: cs, app: cs.App, done: done})
+		if cs.checked.IsZero() || force || minAge > 0 {
+			wait = append(wait, cs.refreshing)
+		}
 	}
 	p.mu.Unlock()
-	var errs []error
-	for _, item := range todo {
-		cs := item.cs
-		list, err := item.app.Installations(ctx)
-		p.mu.Lock()
-		if err != nil {
-			if ctx.Err() == nil {
-				cs.checked = p.now()
-				cs.listErr = err.Error()
-			}
-			errs = append(errs, fmt.Errorf("%s: %w", cs.Name, err))
-		} else {
-			cs.checked = p.now()
-			cs.listErr = ""
-			cs.installs = map[string]int64{}
-			for _, in := range list {
-				if in.SuspendedAt != nil || in.Account.Login == "" {
-					continue
-				}
-				cs.installs[strings.ToLower(in.Account.Login)] = in.ID
-				st := cs.state(in.ID)
-				st.owner = in.Account.Login
-				st.gone = false
-			}
-		}
-		if cs.refreshing == item.done {
-			cs.refreshing = nil
-		}
-		close(item.done)
-		p.mu.Unlock()
-		p.emitHealth(cs)
+	var half <-chan time.Time
+	if end, ok := ctx.Deadline(); ok && !force && len(wait) > 0 {
+		t := time.NewTimer(time.Until(end) / 2)
+		defer t.Stop()
+		half = t.C
 	}
-	for _, ch := range wait {
+	var errs []error
+	for _, r := range wait {
 		select {
-		case <-ch:
+		case <-r.done:
+			errs = append(errs, r.err)
+		case <-half:
+			return errors.Join(append(errs, errInstallsRead)...)
 		case <-ctx.Done():
-			errs = append(errs, ctx.Err())
-			return errors.Join(errs...)
+			return errors.Join(append(errs, ctx.Err())...)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// readInstalls reads the installation list of cs for r.
+func (p *Pool) readInstalls(ctx context.Context, cs *credState, app *App, r *installRead) {
+	ctx, cancel := context.WithTimeout(ctx, refreshLimit)
+	defer cancel()
+	var list []Installation
+	err := reqwork.Catch("the read of the installation list", func() (err error) {
+		list, err = app.Installations(ctx)
+		return err
+	})
+	p.mu.Lock()
+	name := cs.Name
+	cs.checked = p.now()
+	cs.listErr = ""
+	if err != nil {
+		// An owner that is not in the list is unknown, not removed
+		// (TokenUsable, the console).
+		cs.listErr = err.Error()
+	}
+	if err == nil {
+		cs.installs, cs.older = map[string]int64{}, nil
+	} else if len(list) > 0 {
+		cs.older = map[string]bool{}
+		for o := range cs.installs {
+			cs.older[o] = true
+		}
+	}
+	for _, in := range list {
+		o := strings.ToLower(in.Account.Login)
+		delete(cs.older, o)
+		if in.SuspendedAt != nil || o == "" {
+			delete(cs.installs, o)
+			continue
+		}
+		cs.installs[o] = in.ID
+		st := cs.state(in.ID)
+		st.owner = in.Account.Login
+		st.gone = false
+	}
+	if err != nil && !errors.Is(err, pages.ErrIncomplete) { // a part of the list is no error of the refresh
+		r.err = fmt.Errorf("%s: %w", name, err)
+	}
+	cs.refreshing = nil
+	close(r.done)
+	p.mu.Unlock()
+	if err != nil && len(list) > 0 {
+		slog.Warn("github: the installation list of the App is not complete; the pool keeps the owners that it knows",
+			"credential", name, "installations", len(list), "err", err)
+	}
+	p.emitHealth(cs)
 }
 
 // Refresh reads the installation list of each App now.

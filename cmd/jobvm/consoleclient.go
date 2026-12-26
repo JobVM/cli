@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,6 +100,17 @@ func specFlags(fs *flag.FlagSet, s consoleapi.Spec, fixed map[string]string) map
 	return in
 }
 
+// flagForWord names the flag for a value without its flag: "jobs failed" is
+// "jobs --view failed". "": no flag has such a value.
+func flagForWord(s consoleapi.Spec, word string) string {
+	for _, p := range s.Params {
+		if slices.Contains(p.Enum, word) {
+			return fmt.Sprintf(". Did you mean --%s %s?", strings.ReplaceAll(p.Name, "_", "-"), word)
+		}
+	}
+	return ""
+}
+
 // featureCmd runs one command. name is the command for the help. fixed has
 // the parameters that are not flags, for example the ID. With --json, it
 // prints the data of the API. The exit code is 1 when a read of the
@@ -114,7 +126,7 @@ func featureCmd[T consoleapi.Result](ctx context.Context, name, usage string, s 
 		return 2, err
 	}
 	if fs.NArg() > 0 {
-		return 2, fmt.Errorf("%s: unexpected argument %q", name, fs.Arg(0))
+		return 2, fmt.Errorf("%s: unexpected argument %q%s", name, fs.Arg(0), flagForWord(s, fs.Arg(0)))
 	}
 	q, err := s.Parse(in)
 	if err != nil {
@@ -129,7 +141,7 @@ func featureCmd[T consoleapi.Result](ctx context.Context, name, usage string, s 
 	defer cancel()
 	a, err := optimizeTarget(ctx, c, *consoleURL)
 	if err != nil {
-		return 1, err
+		return targetCode(err), err
 	}
 	env, err := a.feature(ctx, s, q, "cli")
 	if err != nil {
@@ -150,6 +162,9 @@ func featureCmd[T consoleapi.Result](ctx context.Context, name, usage string, s 
 			return 1, err
 		}
 		fmt.Fprintln(out, b.String())
+		if p, ok := any(v).(interface{ NextPart() string }); ok && p.NextPart() != "" {
+			fmt.Fprintln(stderr, "Note: the JSON data has only a part of the list: "+p.NextPart())
+		}
 		return code, nil
 	}
 	for _, e := range r.Errors {
@@ -173,9 +188,9 @@ func featureCmd[T consoleapi.Result](ctx context.Context, name, usage string, s 
 	if r.Note != "" {
 		fmt.Fprintf(out, "Note: %s\n", textcut.Printable(r.Note))
 	}
-	print(out, c, v)
 	if r.Refreshing {
-		fmt.Fprintf(out, "Data from %s UTC. JobVM is updating it: run the command again in one minute.\n", r.ReadAt.UTC().Format("2006-01-02 15:04"))
+		fmt.Fprintf(out, "Note: the data is from %s UTC. JobVM is updating it: run the command again in one minute.\n", r.ReadAt.UTC().Format("2006-01-02 15:04"))
 	}
+	print(out, c, v)
 	return code, nil
 }

@@ -81,6 +81,13 @@ func TestLogsForOneJob(t *testing.T) {
 			t.Errorf("no %q in:\n%s", w, s)
 		}
 	}
+	// The VM can be in a zone that does not answer: "gone" is not known.
+	list := f.get["https://compute.googleapis.com/compute/v1/projects/test-proj/aggregated/instances"]
+	f.get["https://compute.googleapis.com/compute/v1/projects/test-proj/aggregated/instances"] = map[string]any{"unreachables": []any{"zones/us-central1-b"}}
+	if s, err = logs(jobURL); err != nil || !strings.Contains(s, "jobvm-99: no answer from us-central1-b, so the VM can still be there") || strings.Contains(s, "no VM with this name") {
+		t.Errorf("silent zone: %v\n%s", err, s)
+	}
+	f.get["https://compute.googleapis.com/compute/v1/projects/test-proj/aggregated/instances"] = list
 	f.logs[`jsonPayload.job=99`] = []map[string]any{{"timestamp": "2026-12-05T09:55:00Z", "severity": "WARNING",
 		"jsonPayload": map[string]any{"message": "webhook: job refused", "reason": "public repository not allowed"}}}
 	s, err = logs(jobURL)

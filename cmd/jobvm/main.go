@@ -83,6 +83,7 @@ import (
 	"github.com/jobvm/cli/internal/cost"
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/labels"
 	"github.com/jobvm/cli/internal/progress"
 	scrubpkg "github.com/jobvm/cli/internal/scrub"
 	"github.com/jobvm/cli/internal/textcut"
@@ -120,7 +121,6 @@ func main() {
 	line := startProgress(os.Args[1:], os.Stdout, os.Stderr)
 	stderr = line.Writer(os.Stderr)
 	ctx = progress.With(ctx, line)
-	ctx = core.WithQuotaWait(ctx, noteQuotaWait)
 	texttable.Columns, _ = progress.Width(os.Stdout)
 	code, err := run(ctx, os.Args[1:], line.Writer(os.Stdout))
 	line.Stop()
@@ -133,10 +133,63 @@ func main() {
 	os.Exit(code)
 }
 
+type hintKey struct{}
+
+// withQuotaNote gives a command its own limit for the waits of the read
+// quota, with a note for each wait, and its own hint. ctx can have the limit of
+// a command around it: "jobvm mcp" calls withQuotaNote for each tool call and
+// for each read of its event streams.
+func withQuotaNote(ctx context.Context) context.Context {
+	h := &hint{}
+	return core.NewQuotaWait(context.WithValue(ctx, hintKey{}, h), h.noteQuotaWait)
+}
+
+// setFaster names a fast command for a command that reads many log lines.
+// The first wait for the read quota prints it, or the error does. It has an
+// effect only on the command of ctx: "jobvm mcp" and the tests run more than
+// one in a process.
+func setFaster(ctx context.Context, s string) {
+	if h, ok := ctx.Value(hintKey{}).(*hint); ok {
+		h.swap(s)
+	}
+}
+
 // noteQuotaWait tells why a command stands still: after an HTTP 429, or
 // before a read that is over the read quota.
-func noteQuotaWait(wait time.Duration) {
+func (h *hint) noteQuotaWait(wait time.Duration) {
 	fmt.Fprintf(stderr, "Cloud Logging: too many reads in this minute. The command continues in %.0f seconds.\n", math.Ceil(wait.Seconds()))
+	if s := h.swap(""); s != "" { // one time
+		fmt.Fprintf(stderr, "%s\n", s)
+	}
+}
+
+// hint is a text that some reads at the same time can use.
+type hint struct {
+	mu   sync.Mutex
+	text string
+}
+
+// swap sets the text and returns the text before.
+func (h *hint) swap(s string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, h.text = h.text, s
+	return s
+}
+
+// quotaHint adds the hint of the command to an error of the read quota.
+func quotaHint(ctx context.Context, err error) error {
+	if !errors.Is(err, core.ErrReadQuota) {
+		return err
+	}
+	h, ok := ctx.Value(hintKey{}).(*hint)
+	if !ok {
+		return err
+	}
+	if s := h.swap(""); s != "" {
+		return fmt.Errorf("%w. %s", err, s)
+	}
+	return err
 }
 
 // reNoRepoFlag is the error of a command that has no --repo.
@@ -145,7 +198,7 @@ var reNoRepoFlag = regexp.MustCompile(`flag provided but not defined: -repo(\.|$
 // run runs one command. A -h or --help flag gives exit code 0 for each
 // command: the flag set writes the help, and it is not an error.
 func run(ctx context.Context, args []string, out io.Writer) (int, error) {
-	code, err := dispatch(ctx, args, termWriter{out})
+	code, err := dispatch(withQuotaNote(ctx), args, termWriter{out})
 	if errors.Is(err, flag.ErrHelp) {
 		return 0, nil
 	}
@@ -292,8 +345,10 @@ func versionString() string {
 type common struct {
 	provider, project, region, name string
 	repos                           multi
-	andNoRepo                       bool          // with repos: also read the events that have no repository
-	fs                              *flag.FlagSet // tells which flags the user gave; nil in some tests
+	andNoRepo                       bool                               // with repos: also read the events that have no repository
+	partOK                          bool                               // a read that the quota stops gives the newest events
+	client                          func() (*gcpdoctor.HTTPAPI, error) // of readTwo; nil: each read makes one
+	fs                              *flag.FlagSet                      // tells which flags the user gave; nil in some tests
 }
 
 // cmd puts the flags of the install into the jobvm commands of a text
@@ -384,6 +439,21 @@ func firstEnv(keys ...string) string {
 	return ""
 }
 
+// flagError is the text of a wrong flag. For a name that is not a flag, it
+// gives the flag with a near name.
+func flagError(fs *flag.FlagSet, err error) string {
+	name, ok := strings.CutPrefix(err.Error(), "flag provided but not defined: -")
+	if !ok {
+		return err.Error()
+	}
+	var names []string
+	fs.VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
+	if n := labels.Nearest(name, names); n != "" {
+		return err.Error() + " (did you mean --" + n + "?)"
+	}
+	return err.Error()
+}
+
 // parseFlags parses the flags of a command. -h prints the usage text and
 // the flag list to out. A wrong flag gives one short error that names
 // -h, not the full flag list.
@@ -398,7 +468,7 @@ func parseFlags(fs *flag.FlagSet, args []string, out io.Writer, usage string) er
 	}
 	fs.SetOutput(out)
 	if err != nil {
-		return fmt.Errorf("%v. For the flags, run: jobvm %s -h", err, fs.Name())
+		return fmt.Errorf("%s. For the flags, run: jobvm %s -h", flagError(fs, err), fs.Name())
 	}
 	return nil
 }
@@ -493,7 +563,7 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 			"families": *families, "max-hours": strconv.Itoa(*maxHours),
 			"controller-image": *ctlImage, "egress": *egress, "env": *planEnv,
 			"image-x64": *imageX64, "image-arm64": *imageARM64, "jobvm-version": version,
-			"env-file": *envFile, "controller-url": *ctlURL,
+			"env-file": *envFile, "controller-url": *ctlURL, "no-secret-access": strconv.FormatBool(*noSecrets),
 		},
 	}
 	var install *provider.Install
@@ -744,11 +814,12 @@ func printStatus(ctx context.Context, api gcpdoctor.API, gh *core.GH, token stri
 // an error of the VM list, it returns the other parts too.
 func statusOf(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string, c common, out io.Writer, now time.Time) (*statusReport, error) {
 	var all []gcpdoctor.Runner
+	var silent []string
 	var vmErr error
 	vmsDone := make(chan struct{})
 	go func() {
 		defer close(vmsDone)
-		all, vmErr = gcpdoctor.ListRunners(ctx, api, c.project, c.region)
+		all, silent, vmErr = gcpdoctor.ListRunners(ctx, api, c.project, c.region)
 	}()
 	facts := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
 	if noInstall(facts) {
@@ -798,6 +869,10 @@ func statusOf(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string,
 	} else {
 		fmt.Fprintf(out, "VMs: %d\n", len(vms))
 	}
+	if len(silent) > 0 {
+		rep.VMsSilentZones = silent
+		fmt.Fprintf(out, "  The list is not complete: no answer from %s.\n  A VM there can exist and run its job. Run jobvm status again later.\n", strings.Join(silent, ", "))
+	}
 	for _, v := range vms {
 		model := "on-demand"
 		if v.Spot {
@@ -812,13 +887,16 @@ func statusOf(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string,
 		fmt.Fprintf(out, "  %s %s\n", repo, v.Workflow)
 		fmt.Fprintf(out, "  %s %s %s %s\n", v.MachineType, model, core.Short(now.Sub(v.Created)), v.Zone)
 	}
-	read, count := 0, 0
+	read, count, least := 0, 0, ""
 	for i, q := range queues {
 		if taskErrs[i] != nil {
 			text := fmt.Sprintf("%s: %v", q[strings.LastIndex(q, "/")+1:], taskErrs[i])
 			rep.TasksError = strings.TrimPrefix(rep.TasksError+"; "+text, "; ")
 			fmt.Fprintf(out, "tasks: %s\n", text)
-			continue
+			if len(tasks[i]) == 0 {
+				continue
+			}
+			least = "at least "
 		}
 		read++
 		count += len(tasks[i])
@@ -828,7 +906,7 @@ func statusOf(ctx context.Context, api gcpdoctor.API, gh *core.GH, token string,
 		if read < len(queues) {
 			other = "other "
 		}
-		fmt.Fprintf(out, "Tasks in the %s%d task queues of %s: %d\n", other, read, c.name, count)
+		fmt.Fprintf(out, "Tasks in the %s%d task queues of %s: %s%d\n", other, read, c.name, least, count)
 	}
 	for _, ts := range tasks {
 		for _, t := range ts {
@@ -986,9 +1064,16 @@ const repeatWhyAfter = 40
 // false when JobVM has no line and no VM of it.
 func jobLogs(ctx context.Context, api gcpdoctor.API, c common, arg string, all bool, since time.Duration, out io.Writer, now time.Time, readJob jobReader) (found bool, err error) {
 	var body, why bytes.Buffer
+	// The reason can need the settings of the install: they are read at the same
+	// time.
+	facts := newLater(ctx, func(ctx context.Context) (*gcpdoctor.Facts, error) {
+		return gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region}), nil
+	})
+	facts.run()
+	defer facts.end()
 	in, err := logLines(ctx, api, c, arg, all, since, &body, now)
 	if err == nil && in.why {
-		in.readJob = readJob
+		in.readJob, in.facts = readJob, func() *gcpdoctor.Facts { f, _ := facts.get(); return f }
 		printWhy(ctx, api, c, in.whyInput, &why)
 	}
 	if why.Len() > 0 {
@@ -1034,51 +1119,76 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 	res.arg = arg
 	name, jobID := vmName(c.name, arg)
 	isJob := arg == jobID
-	ts := now.Add(-since).UTC().Format(time.RFC3339)
+	old := logWindow{from: now.Add(-since)} // the full search
 	// Only the lines of this install: another install in the project can
 	// have lines of the same job, and its reason is not the reason here.
 	// The events have job_id (a cache.op event of the job can name the VM
 	// of another job after a swap). A GitHub credential also has a name, for
 	// example jobvm-1.
-	jobFilter := fmt.Sprintf(`resource.type="cloud_run_revision" AND ((jsonPayload.name=%q AND NOT jsonPayload.message="github: credential") OR jsonPayload.job=%s%s%s) AND timestamp>=%q`,
-		name, quoteNum(jobID), jobIDClause(jobID), scaleSetClause(runID), ts)
+	jobFilter := fmt.Sprintf(`resource.type="cloud_run_revision" AND ((jsonPayload.name=%q AND NOT jsonPayload.message="github: credential") OR jsonPayload.job=%s%s%s)`,
+		name, quoteNum(jobID), jobIDClause(jobID), scaleSetClause(runID))
 	services := gcpdoctor.ServiceClause(c.name)
-	readVMLog := func(ctx context.Context, name string) ([]gcpdoctor.LogEntry, error) {
-		return gcpdoctor.ReadLogs(ctx, api, c.project, fmt.Sprintf(`resource.type="gce_instance" AND labels.instance_name=%q AND timestamp>=%q`, name, ts), 2000)
+	vms := &vmReads{ctx: ctx, api: api, c: c, zones: map[string]*later[string]{}, early: map[string]*vmLog{}}
+	defer vms.end()
+	startedOn := func(since time.Time) *later[*events.Record] {
+		vm := name // a copy: name changes below when another VM ran the job
+		l := newLater(ctx, func(rctx context.Context) (*events.Record, error) {
+			// readOrigin keeps its result, so it has the context of the command.
+			r, ok, err := gcpdoctor.StartedOn(rctx, api, readOrigin(ctx, api, c), c.project, c.name, since, vm)
+			if !ok {
+				return nil, err
+			}
+			return &r, err
+		})
+		vms.ends = append(vms.ends, l.end)
+		return l
 	}
 
 	var ces []gcpdoctor.LogEntry
-	var cerr, zerr, serr error
+	var cerr, zerr error
 	var zone, started string
-	var startedOn events.Record
-	var hasStart bool
-	// The log of the VM is read at once. A VM that is still there gives its
-	// serial console: then nobody waits for this read.
-	type vmLog struct {
-		es  []gcpdoctor.LogEntry
-		err error
-	}
-	vmctx, stop := context.WithCancel(ctx)
-	vmlog := make(chan vmLog, 1)
-	defer func() { stop(); <-vmlog }()
-	go func(vm string) { // a copy: name changes below when another VM ran the job
-		defer close(vmlog)
-		es, err := readVMLog(vmctx, vm)
-		vmlog <- vmLog{es, err}
-	}(name)
-	readAll(func() {
-		ces, cerr = gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND "+services, 200)
-	}, func() {
-		zone, zerr = gcpdoctor.FindVM(ctx, api, c.project, c.region, name)
-		if zone != "" {
-			stop()
-		}
-	}, func() {
+	// The slow reads of the full time start when the short searches do not find
+	// the job. A VM that is still there gives its serial console: then nobody
+	// waits for its log.
+	vmlog, onVM := vms.log(name, old), startedOn(old.from)
+	find := jobSearch{since: old.from, now: now, read: func(ctx context.Context, w logWindow) ([]gcpdoctor.LogEntry, error) {
+		return gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND "+services+w.clause(), 200)
+	}, span: func(es []gcpdoctor.LogEntry) (start, end time.Time) {
+		return jobSpan(readOrigin(ctx, api, c), es, jobID)
+	}, whole: func(es []gcpdoctor.LogEntry, from time.Time) bool {
+		return jobWhole(readOrigin(ctx, api, c), es, jobID, from)
+	}, slow: func() {
+		vmlog.run()
 		if isJob {
-			startedOn, hasStart, serr = gcpdoctor.StartedOn(ctx, api, readOrigin(ctx, api, c), c.project, c.name, now.Add(-since), name)
+			onVM.run()
 		}
-	})
+	}}
+	recent := now.Add(-jobRecent)
+	// A VM can run another job than the job of its name, and also later. So the
+	// times of the job are not the times of the VM: a VM name gets the full search.
+	if isJob && jobIDClause(jobID) != "" && recent.After(old.from) {
+		vms.ahead(name, vmWindow(recent, time.Time{}, old.from, now))
+		find.times = func(ctx context.Context) (logWindow, bool) {
+			w, vm, ok := consoleJobTimes(ctx, api, c, jobID)
+			if ok && vm != "" && w.from.Before(recent) {
+				vms.zone(vm).run()
+				vms.ahead(vm, logWindow{vmWindow(w.from, time.Time{}, old.from, now).from, w.to})
+			}
+			return w, ok
+		}
+	}
+	readAll(func() {
+		ces, cerr = find.find(ctx)
+	}, func() {
+		if zone, zerr = vms.zone(name).get(); zone != "" {
+			vmlog.stop()
+		}
+	}, func() { readOrigin(ctx, api, c) })
 	res.ctl = ces
+	var start, end time.Time
+	if cerr == nil {
+		start, end = find.span(ces)
+	}
 
 	// After a swap, the VM with the name of this job runs another job. Then
 	// its console and its log are not of this job. The job can also have a
@@ -1097,18 +1207,35 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 		}
 		fmt.Fprintf(out, "the job %s started on %s%s\n", jobID, started, of)
 		name = started
-		zone, zerr = gcpdoctor.FindVM(ctx, api, c.project, c.region, name)
+		vmlog = vms.logOf(name, start, end, old.from, now)
+		vmlog.run()
+		zone, zerr = vms.zone(name).get()
+	} else if started != "" { // this VM ran the job, and only this job
+		vmlog = vms.logOf(name, start, end, old.from, now)
 	}
-	if zerr != nil {
+	silent := provider.SilentZones(zerr)
+	if zerr != nil && len(silent) == 0 {
 		return res, zerr
 	}
 	if isJob && started == "" {
+		// No VM with the name of the job is older than the job. So a job of the last
+		// hours needs no read of the full time. The VM can run another job, so its
+		// log has no end.
+		if made := madeAt(find.whole, ces, start); made.After(recent) && made.After(old.from) {
+			onVM = startedOn(made)
+			vmlog = vms.logOf(name, start, time.Time{}, old.from, now)
+		}
+		onVM.run()
+		if zone == "" {
+			vmlog.run() // at the same time
+		}
+		on, serr := onVM.get()
 		if serr != nil {
 			fmt.Fprintf(out, "cannot read which job the VM %s runs: %s\n", name, core.Trunc(textcut.Printable(serr.Error()), 200))
 		}
-		if swapped = hasStart && startedOn.JobID != "" && startedOn.JobID != jobID; swapped {
+		if swapped = on != nil && on.JobID != "" && on.JobID != jobID; swapped {
 			fmt.Fprintf(out, "%s ran the job %s, not the job %s (GitHub gives a free runner to any job with the same labels). JobVM has no start of the job %s in its log yet\n",
-				name, textcut.Printable(startedOn.JobID), jobID, jobID)
+				name, textcut.Printable(on.JobID), jobID, jobID)
 		}
 	}
 	if zone != "" && !swapped {
@@ -1139,20 +1266,19 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 	if !swapped {
 		// JobVM makes no VM for a job that it refuses or holds: "gone" is
 		// false for such a job.
-		fmt.Fprintf(out, "%s: no VM with this name now (deleted, or never made); reading Cloud Logging (last %s)\n", name, core.Short(since))
-		var v vmLog
-		if other {
-			v.es, v.err = readVMLog(ctx, name)
-		} else {
-			v = <-vmlog
+		where := "no VM with this name now (deleted, or never made)"
+		if len(silent) > 0 {
+			where = "no answer from " + strings.Join(silent, ", ") + ", so the VM can still be there"
 		}
-		if v.err != nil {
-			return res, v.err
+		fmt.Fprintf(out, "%s: %s; reading Cloud Logging (%s)\n", name, where, vmlog.window.text(old.from, since))
+		vs, err := vmlog.get()
+		if err != nil {
+			return res, err
 		}
 		var lines []string
-		for i := len(v.es) - 1; i >= 0; i-- {
-			t := v.es[i].Text()
-			if all || strings.Contains(t, "jobvm-agent") || strings.Contains(v.es[i].LogName, "startupscript") {
+		for i := len(vs) - 1; i >= 0; i-- {
+			t := vs[i].Text()
+			if all || strings.Contains(t, "jobvm-agent") || strings.Contains(vs[i].LogName, "startupscript") {
 				lines = append(lines, agentLines(t, all)...)
 			}
 		}
@@ -1172,7 +1298,7 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 	}
 	if len(ces) == 0 {
 		// Only a hint: after an error, the reason still comes.
-		others, err := gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND NOT "+services, 50)
+		others, err := gcpdoctor.ReadLogs(ctx, api, c.project, jobFilter+" AND NOT "+services+old.clause(), 50)
 		if err != nil {
 			fmt.Fprintf(out, "cannot look for lines of another install: %s\n", core.Trunc(textcut.Printable(err.Error()), 200))
 		}

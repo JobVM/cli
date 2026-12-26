@@ -131,7 +131,7 @@ func TestQuotaHeadroomHeadline(t *testing.T) {
 	}
 	setHeadroom(f, []quotaforecast.Line{{Region: reg, Metric: "INSTANCES", Limit: 100, Peak: 100, Forecast: 100, Warn: true}}, skips)
 	r := runCheck(t, c, "gcp.quota-headroom")
-	if want := "No job waited, but 1 quota is nearly full"; r.Headline != want || len(r.Items) != 6 || r.Items[0].Name != "Number of VMs" {
+	if want := "No job waited for quota in the last 24 h, but 1 quota is nearly full"; r.Headline != want || len(r.Items) != 6 || r.Items[0].Name != "Number of VMs" {
 		t.Errorf("headline %q, want %q; items %+v", r.Headline, want, r.Items)
 	}
 	if !strings.Contains(r.Reason, "N2 quota in us-central1") {

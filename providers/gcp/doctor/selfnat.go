@@ -176,7 +176,7 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 	if !c.hasNATVMs() {
 		return skip("egress is %s, not self_nat, and no private_egress", c.egressMode())
 	}
-	all, err := listInstances(ctx, c.API, c.F.Project, "labels.jobvm=nat")
+	all, silent, err := listInstances(ctx, c.API, c.F.Project, "labels.jobvm=nat")
 	if err != nil {
 		return c.apiErr("list NAT VMs", err)
 	}
@@ -192,8 +192,15 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 		r.Details = append(r.Details, string(st)+" "+line)
 	}
 	total := 0
+	noAnswers := 0 // the regions with a silent zone
 	for _, region := range names {
 		prefix := c.natPrefix(region)
+		if s := inRegion(silent, region); len(s) > 0 {
+			// Without the VMs of a zone, the number of the NAT VMs is not known.
+			worse(provider.Warn, region+": "+noAnswer(s))
+			noAnswers++
+			continue
+		}
 		var vms []natVM
 		for _, in := range all {
 			if !strings.HasPrefix(in.Name, prefix+"-") {
@@ -283,6 +290,9 @@ func (c *Checker) egressNAT(ctx context.Context) provider.Result {
 	default:
 		r.Reason = strings.Join(bad, "; ")
 		r.Fix = "wait for autohealing (up to 5 min), or read the serial port of the NAT VM; set the NAT VMs to standard VMs in 2 zones (self_nat_zones)"
+		if noAnswers == len(bad) {
+			r.Fix = "run `jobvm doctor` again when the zones answer"
+		}
 	}
 	return r
 }

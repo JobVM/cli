@@ -457,7 +457,10 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 	var cacheLines, collectorLines []string
 	for _, name := range names {
 		zone, err := gcpdoctor.FindVM(ctx, d.API, c.project, "", name)
-		if err != nil {
+		silent := provider.SilentZones(err)
+		if len(silent) > 0 {
+			silent = gcpdoctor.Discover(ctx, d.API, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region}).OwnZones(silent)
+		} else if err != nil {
 			a.note("%s: find VM: %v", name, err)
 		}
 		dir := "vm/" + name + "/"
@@ -482,6 +485,8 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 				a.put(dir+"serial.log", []byte(text))
 				vmLines = append(vmLines, strings.Split(text, "\n")...)
 			}
+		} else if len(silent) > 0 {
+			a.note("%s: no answer from %s, so the VM can still be there; no instance description, metadata or serial console. Run the command again later", name, strings.Join(silent, ", "))
 		} else {
 			a.note("%s: the VM is gone; no instance description, metadata or serial console", name)
 		}

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jobvm/cli/internal/spend"
@@ -74,7 +76,7 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	l := &spend.Ledger{Store: st, Env: env, TTL: -1}
+	l := &spend.Ledger{Store: st, Env: env, TTL: -1, Parallel: 40} // all keys of a month: a person waits
 	now := time.Now()
 	if sub == "resume" {
 		who := *by
@@ -94,12 +96,13 @@ func spendCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		fmt.Fprintln(out, "The spend limits stay. To allow more spend, change spend_limit_* in Terraform.")
 		return 0, nil
 	}
+	var stop spend.Stop
+	var stopErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { stop, stopErr = l.GetStop(ctx, now) })
 	tot, err := l.Totals(ctx, now)
-	if err != nil {
-		return 1, err
-	}
-	stop, err := l.GetStop(ctx, now)
-	if err != nil {
+	wg.Wait()
+	if err := cmp.Or(err, stopErr); err != nil {
 		return 1, err
 	}
 	s := spend.BuildStatus(set.Limits, tot, stop, set.MaxVMs, set.MaxVCPUs, now)

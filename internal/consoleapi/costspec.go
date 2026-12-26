@@ -16,7 +16,7 @@ var daysParam = Param{Name: "days", Type: String, Enum: []string{"7", "14", "30"
 var CostSpec = Spec{Name: "cost", Scope: ScopeRead, Out: CostReport{},
 	Description: "What the jobs cost in the last full UTC days (an estimate from list prices), why it changed against the period before, and how near a spend limit or the budget stop is.",
 	Params: []Param{
-		{Name: "since", Type: String, Enum: PeriodNames(CostPeriods), Description: "the period in full UTC days, default 7d; covers is the length of shorter data"},
+		{Name: "since", Type: String, Enum: PeriodNames(CostPeriods), Description: "full UTC days, default 7d"},
 		daysParam,
 		{Name: "by", Type: String, Enum: CostGroups, Default: CostByRepo, Description: "the groups; the rows of by=day are in daily"},
 		{Name: "repo", Type: String, Description: "only this repository, owner/name"},
@@ -27,6 +27,7 @@ var CostSpec = Spec{Name: "cost", Scope: ScopeRead, Out: CostReport{},
 var TrendsSpec = Spec{Name: "trends", Scope: ScopeRead, Out: TrendReport{},
 	Description: "If the jobs got slower or less stable: the start time, the run time, the failed jobs and the preemptions of each day, and of the period before.",
 	Params: []Param{
-		{Name: "since", Type: String, Enum: PeriodNames(TrendPeriods), Description: "the period in full UTC days, default 7d; covers is the length of shorter data"},
+		{Name: "since", Type: String, Enum: PeriodNames(TrendPeriods), Description: "the period in full UTC days, default 7d"},
 		daysParam,
+		ignoreMarkers,
 	}}

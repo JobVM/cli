@@ -93,7 +93,7 @@ func cacheCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if con.on() {
 		v, err := readConsoleReport[consoleapi.Cache](ctx, c, con, consoleapi.CacheSpec)
 		if err != nil {
-			return 1, err
+			return targetCode(err), err
 		}
 		rep := cacheReport{Install: c.name, Repos: c.repos, Since: v.ReadAt.AddDate(0, 0, -v.Days), Truncated: v.Part != "", MarkerUse: v.MarkerUse, Errors: v.Errors, Report: v.Report}
 		if *asJSON {
@@ -106,14 +106,15 @@ func cacheCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	}
 	win := span30.Last(time.Now(), d)
 	from := win.Since
-	ops, cutOps, err := readEvents(ctx, c, from, string(events.CacheOp), *max)
+	if c.provider == "gcp" {
+		setFaster(ctx, c.cmd("Faster, for the last 14 days and with the console on: jobvm cache report --console"))
+	}
+	reads, err := readTwo(ctx, c, from, *max,
+		readSpec{events.CacheOp, cachehealth.OpDetails}, readSpec{events.JobTimeline, cachehealth.JobDetails})
 	if err != nil {
 		return 1, err
 	}
-	jobs, cutJobs, err := readEvents(ctx, c, from, string(events.JobTimeline), *max, cachehealth.JobDetails...)
-	if err != nil {
-		return 1, err
-	}
+	ops, cutOps, jobs, cutJobs := reads[0].rs, reads[0].cut, reads[1].rs, reads[1].cut
 	rep := cacheReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second),
 		Truncated: cutOps || cutJobs, Report: cachehealth.Analyze(append(ops, jobs...), cutWindow(win, ops, cutOps))}
 	if *asJSON {

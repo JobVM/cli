@@ -12,13 +12,11 @@ import (
 	"github.com/jobvm/cli/internal/texttable"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/jobend"
-	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/textcut"
 )
 
@@ -70,30 +68,13 @@ func timelineCmd(ctx context.Context, args []string, out io.Writer) (int, error)
 	defer cancel()
 	from := time.Now().Add(-d)
 	rep := timelineReport{Install: c.name, Repos: c.repos, Since: from.UTC().Truncate(time.Second)}
-	// The two reads run at the same time, with one progress line.
-	ctx, _ = progress.Reading(ctx, "reads job events")
-	names := []events.Name{events.JobTimeline, events.JobFailure}
-	reads := make([]struct {
-		rs  []events.Record
-		cut bool
-		err error
-	}, len(names))
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Go(func() {
-			r := &reads[i]
-			r.rs, r.cut, r.err = readEvents(ctx, c, from, string(name), *max, jobend.ReportDetails...)
-		})
+	reads, err := readTwo(ctx, c, from, *max,
+		readSpec{events.JobTimeline, jobend.ReportDetails}, readSpec{events.JobFailure, jobend.ReportDetails})
+	if err != nil {
+		return 1, err
 	}
-	wg.Wait()
-	var all []events.Record
-	for _, r := range reads {
-		if r.err != nil {
-			return 1, r.err
-		}
-		rep.Truncated = rep.Truncated || r.cut
-		all = append(all, r.rs...)
-	}
+	rep.Truncated = reads[0].cut || reads[1].cut
+	all := append(reads[0].rs, reads[1].rs...)
 	rep.Report = jobend.Summarize(all)
 	if *asJSON {
 		enc := json.NewEncoder(out)

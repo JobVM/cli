@@ -14,6 +14,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/pages"
 	jobvmversion "github.com/jobvm/cli/internal/version"
 	"github.com/jobvm/cli/provider"
 )
@@ -221,8 +222,7 @@ func (p *Preflight) enabledAPIs(ctx context.Context) (map[string]bool, error) {
 		return p.enabled, p.apiErr
 	}
 	on := map[string]bool{}
-	tok := ""
-	for range 10 {
+	err := pages.Each(10, func(tok string) (string, error) {
 		var out struct {
 			Services []struct {
 				Config struct {
@@ -236,15 +236,16 @@ func (p *Preflight) enabledAPIs(ctx context.Context) (map[string]bool, error) {
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := p.API.Get(ctx, u, &out); err != nil {
-			p.apiErr = err
-			return nil, err
+			return "", err
 		}
 		for _, s := range out.Services {
 			on[s.Config.Name] = true
 		}
-		if tok = out.Next; tok == "" {
-			break
-		}
+		return out.Next, nil
+	})
+	if err != nil {
+		p.apiErr = err
+		return nil, err
 	}
 	p.enabled = on
 	return on, nil

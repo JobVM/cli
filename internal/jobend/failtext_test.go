@@ -57,3 +57,18 @@ func TestJobPage(t *testing.T) {
 		}
 	}
 }
+
+// TestReadTheOutput: the next step of a failed step is a command, with the
+// repository. A GitLab job has none.
+func TestReadTheOutput(t *testing.T) {
+	r := events.Record{Event: "job.failure", Reason: "job", JobID: "99", Repo: "acme/web"}
+	if w, _ := WhyFailed([]events.Record{r}); w.Next != "read the output of the failed step: `gh run view --job 99 --repo acme/web --log-failed`" {
+		t.Errorf("%q", w.Next)
+	}
+	for _, x := range []events.Record{{Repo: "acme/web; rm", JobID: "99"}, {Repo: "acme/web"}, {Repo: "acme/web", JobID: "99", Details: map[string]any{"forge": "gitlab"}}} {
+		x.Event, x.Reason = r.Event, r.Reason
+		if w, _ := WhyFailed([]events.Record{x}); strings.Contains(w.Next, "gh ") || w.Next == "" {
+			t.Errorf("%+v: %q", x, w.Next)
+		}
+	}
+}

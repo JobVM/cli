@@ -27,6 +27,7 @@
 package spend
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/internal/statelane"
 	"github.com/jobvm/cli/provider"
 )
@@ -185,9 +187,10 @@ type shardDoc struct {
 
 // Ledger reads and writes the spend state of one environment.
 type Ledger struct {
-	Store provider.StateStore
-	Env   string        // the controller environment (JOBVM_ENV)
-	TTL   time.Duration // memory cache; 0: DefaultCacheTTL; negative: no cache
+	Parallel int // the reads at the same time; 0: readParallel
+	Store    provider.StateStore
+	Env      string        // the controller environment (JOBVM_ENV)
+	TTL      time.Duration // memory cache; 0: DefaultCacheTTL; negative: no cache
 	// Lane is the lane that this instance tries first (statelane.Lane.Want);
 	// 0: a random lane. Tests set it.
 	Lane int
@@ -330,12 +333,29 @@ const addWriteTimeout = 20 * time.Second
 // writeAdds writes the adds of q to key until q is empty. Each add gets
 // the result of the write that holds it.
 func (l *Ledger) writeAdds(ctx context.Context, key string, q *addQueue) {
+	var batch []pendingAdd
+	defer func() {
+		if r := recover(); r != nil {
+			err := reqwork.Panic("the write of the spend", r)
+			l.qmu.Lock()
+			ops := append(batch, q.adds...)
+			q.adds, q.writing = nil, false
+			delete(l.queues, key)
+			l.qmu.Unlock()
+			for _, o := range ops {
+				select {
+				case o.done <- err:
+				default: // it has its answer
+				}
+			}
+		}
+	}()
 	for {
 		if provider.HasItemKeys(l.Store) { // GCS: one write a second on one object
 			l.gaps.Wait(ctx, key, AddWriteGap)
 		}
 		l.qmu.Lock()
-		batch := q.adds
+		batch = q.adds
 		q.adds = nil
 		if len(batch) == 0 {
 			q.writing = false
@@ -431,7 +451,7 @@ func (l *Ledger) Totals(ctx context.Context, now time.Time) (Totals, error) {
 	t := Totals{Date: date, Month: month}
 	day := now.Format("02")
 	keys := l.monthKeys(month)
-	vals, errs := provider.GetMany(ctx, l.Store, keys, readParallel)
+	vals, errs := provider.GetMany(ctx, l.Store, keys, cmp.Or(l.Parallel, readParallel))
 	for i := range keys {
 		if errs[i] != nil {
 			return Totals{}, errs[i]
@@ -487,7 +507,7 @@ func (l *Ledger) DaySums(ctx context.Context, now time.Time, n int) (map[string]
 		l.dmu.Unlock()
 		if !ok || now.Sub(md.at) >= DaysTTL {
 			keys := l.monthKeys(m)
-			vals, errs := provider.GetMany(ctx, l.Store, keys, readParallel)
+			vals, errs := provider.GetMany(ctx, l.Store, keys, cmp.Or(l.Parallel, readParallel))
 			md = monthDays{days: map[string]float64{}, at: now}
 			for i := range keys {
 				if errs[i] != nil {

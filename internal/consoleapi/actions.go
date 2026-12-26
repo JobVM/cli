@@ -145,6 +145,7 @@ var AuditSpec = Spec{Name: "audit", Scope: ScopeRead, Out: Audit{},
 	Description: "Who changed something in the last 14 days: the mode, re-runs, findings, logins, tool calls and settings, the newest first.",
 	Params: []Param{
 		{Name: "kind", Type: String, Enum: AuditKinds, Description: "only these changes"},
+		{Name: "since", Type: String, Enum: PeriodNames(AuditPeriods), Default: "14d", Description: "the period"},
 		{Name: "q", Type: String, Description: "a part of the action, the person, the detail or the repository"},
 		{Name: "limit", Type: Integer, Min: 1, Max: 200, Default: "50", Description: "at most this number of rows"},
 		{Name: "offset", Type: Integer, Max: 5000, Default: "0", Description: "leave out this number of rows first"},
@@ -155,11 +156,20 @@ var AuditSpec = Spec{Name: "audit", Scope: ScopeRead, Out: Audit{},
 type Audit struct {
 	Read
 	Days   int        `json:"days"`
-	Total  int        `json:"total"` // the rows that match, before limit and offset
+	Since  string     `json:"since,omitempty"` // the period: 24h, 7d or 14d
+	Total  int        `json:"total"`           // the rows that match, before limit and offset
 	Offset int        `json:"offset"`
 	Rows   []AuditRow `json:"rows"`
 	// Notes tell which part of the period the rows cover.
 	Notes []string `json:"notes,omitempty"`
+	// DeployCommand shows who made a deployment: the event of a changed setting
+	// does not have the person. "": the provider has no such command.
+	DeployCommand string `json:"deploy_command,omitempty"`
+}
+
+// Hours is the length of the period.
+func (a Audit) Hours() int {
+	return int(PeriodOf(AuditPeriods, a.Since, 0, AuditPeriods[len(AuditPeriods)-1]))
 }
 
 // AuditRow is one change.
@@ -180,4 +190,31 @@ type AuditRow struct {
 	FirstAt time.Time `json:"first_at,omitzero"`
 	// Unchecked: a VM of the project can write this event.
 	Unchecked bool `json:"unchecked,omitempty"`
+	// Settings are the changed settings of a deployment. SettingsLeft more are
+	// not in the list.
+	Settings     []AuditSetting `json:"settings,omitempty"`
+	SettingsLeft int            `json:"settings_left,omitempty"`
+}
+
+// AuditSetting is a changed setting. Old and New are empty for a secret, an
+// address and a value that JobVM cannot show: then only the change is known.
+type AuditSetting struct {
+	Name string `json:"name"`           // of the Terraform variable; else of the variable of the controller
+	Text string `json:"text,omitempty"` // for a person
+	Old  string `json:"old,omitempty"`
+	New  string `json:"new,omitempty"`
+	// OneOf: JobVM knows only that one or more of the settings with this mark
+	// changed.
+	OneOf bool `json:"one_of,omitempty"`
+}
+
+// Change is the change for a person, without the name.
+func (s AuditSetting) Change() string {
+	switch {
+	case s.Old != "" && s.New != "":
+		return s.Old + " to " + s.New
+	case s.OneOf:
+		return "possibly changed (value not shown)"
+	}
+	return "changed (value not shown)"
 }

@@ -83,7 +83,7 @@ type Facts struct {
 	TFLocked              bool                 // .terraform.tfstate.lock.info exists
 	TFErr                 error
 	TFDir                 string // the --tf folder
-	TFRemote              bool   // main.tf has a gcs backend: no local state
+	TFRemote              string // the type of a remote backend: no local state
 	Params                map[string]string
 	origin                *originCache // Origin(); nil: no value
 }
@@ -95,6 +95,9 @@ func (f *Facts) Get(k, def string) string {
 	}
 	return def
 }
+
+// noSecrets tells that the user gave --no-secret-access.
+func (f *Facts) noSecrets() bool { return f.Params["no-secret-access"] == "true" }
 
 // Labels returns the label settings of the controller. Nil: the service is
 // not known.
@@ -218,31 +221,84 @@ func Discover(ctx context.Context, api API, o provider.DoctorOptions) *Facts {
 	}
 	if o.TerraformDir != "" {
 		f.TFDir = o.TerraformDir
-		if remoteState(o.TerraformDir) {
-			f.TFRemote = true
-		} else {
-			f.TFOutputs, f.TFLocked, f.TFErr = readTFState(o.TerraformDir)
+		var path string
+		if path, f.TFRemote = stateFile(o.TerraformDir); f.TFRemote == "" {
+			f.TFOutputs, f.TFLocked, f.TFErr = readTFState(path)
 		}
 	}
 	return f
 }
 
-// reGCSBackend finds a backend "gcs" block that is not a comment.
-var reGCSBackend = regexp.MustCompile(`(?m)^\s*backend\s+"gcs"\s*\{`)
+// reBackend finds a backend block or a cloud block that is not a comment:
+// the type and the arguments.
+var reBackend = regexp.MustCompile(`(?m)^[ \t]*(?:backend\s+"(\w+)"|(cloud))\s*\{([^{}]*)`)
 
-// remoteState reports whether dir/main.tf keeps the state in a GCS
-// bucket (jobvm init --state-bucket). Then dir has no local state.
-func remoteState(dir string) bool {
-	b, err := os.ReadFile(filepath.Join(dir, "main.tf"))
-	return err == nil && reGCSBackend.Match(b)
+// reBackendPath finds the path of a backend "local" when it is plain text.
+var reBackendPath = regexp.MustCompile(`(?m)^\s*path\s*=\s*"([^"$%\\]+)"`)
+
+// stateFile gives the place of the Terraform state of the folder dir: the
+// path of a local state, or the type of a remote backend. After an init, it
+// is in the data folder of Terraform, also with -backend-config. Before
+// that, it comes from the .tf files. From the data folder it reads only the
+// type and the path: the other values can be secret.
+func stateFile(dir string) (path, remote string) {
+	local := func(p string) string {
+		if p == "" {
+			p = "terraform.tfstate"
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		return p
+	}
+	data := os.Getenv("TF_DATA_DIR")
+	if data == "" {
+		data = ".terraform"
+	}
+	if !filepath.IsAbs(data) {
+		data = filepath.Join(dir, data)
+	}
+	var st struct {
+		Backend struct {
+			Type   string `json:"type"`
+			Config struct {
+				Path any `json:"path"`
+			} `json:"config"`
+		} `json:"backend"`
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "terraform.tfstate")); err == nil && json.Unmarshal(b, &st) == nil && st.Backend.Type != "" {
+		if st.Backend.Type != "local" {
+			return "", st.Backend.Type
+		}
+		p, _ := st.Backend.Config.Path.(string)
+		return local(p), ""
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		m := reBackend.FindSubmatch(b)
+		if m == nil {
+			continue
+		}
+		if t := string(m[1]) + string(m[2]); t != "local" {
+			return "", t
+		}
+		if p := reBackendPath.FindSubmatch(m[3]); p != nil {
+			return local(string(p[1])), ""
+		}
+	}
+	return local(""), ""
 }
 
 // readTFState reads the non-sensitive outputs of a local state file. It
 // skips sensitive outputs, so it never sees the setup token.
-func readTFState(dir string) (map[string]string, bool, error) {
-	_, lerr := os.Stat(filepath.Join(dir, ".terraform.tfstate.lock.info"))
+func readTFState(path string) (map[string]string, bool, error) {
+	_, lerr := os.Stat(filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock.info"))
 	locked := lerr == nil
-	b, err := os.ReadFile(filepath.Join(dir, "terraform.tfstate"))
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, locked, err
 	}
@@ -387,7 +443,7 @@ func (f *Facts) GitLab(api API) *provider.GitLabInstall {
 	g := &provider.GitLabInstall{URL: c.URL, Projects: c.Projects, Groups: c.Groups, Unprotected: c.Unprotected,
 		Launch: c.Launch, RotateDays: c.RotateDays, SpotRetry: c.SpotRetry, Install: c.Install, InstallID: c.InstallID, TokenSecretPrefix: c.Prefix, Env: f.Get("JOBVM_ENV", "production")}
 	_, g.WebhookSecret = f.Secrets["JOBVM_GITLAB_WEBHOOK_SECRET"]
-	if ref, ok := f.Secrets["JOBVM_GITLAB_TOKEN"]; ok {
+	if ref, ok := f.Secrets["JOBVM_GITLAB_TOKEN"]; ok && !f.noSecrets() {
 		g.Token = func(ctx context.Context) (string, error) {
 			return accessSecret(ctx, api, f.secretPath(ref), ref.Version)
 		}

@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,6 +38,10 @@ var (
 	// adapter). It is not "no capacity": the launcher records no spot
 	// stockout and does not try the next zone; the launch task retries.
 	ErrTransient = errors.New("provider: transient cloud API error")
+	// ErrRateLimit tells that a call quota of the cloud API is full (HTTP
+	// 429). It comes with ErrTransient. It is no sign of an outage: one user
+	// of the quota can cause it.
+	ErrRateLimit = errors.New("provider: a call quota of the cloud API is full")
 	// ErrInsertCanceled tells that the cloud cancelled the insert because
 	// a delete of the VM came before the insert ended. Usually the VM ran
 	// its job already, and the cleanup of the job deleted it (soak test
@@ -48,10 +53,15 @@ var (
 	ErrFingerprint = errors.New("launcher: vm changed by another caller")
 )
 
-// SilentZonesError tells that a lookup by name found no machine, and that
-// zones of the install did not answer: the machine can be there. It wraps
-// ErrTransient. A caller that must not wait for these zones uses
-// SilentZones or launcher.FindAnswered.
+// SilentZonesError tells that zones of the install did not answer: a lookup
+// by name found no machine, or a list is not complete. A machine can be
+// there. It wraps ErrTransient. A lookup that must not wait for these zones
+// uses SilentZones or launcher.FindAnswered.
+//
+// A list gives this error together with the machines of the zones that did
+// answer. A caller that knows nothing about silent zones stops at the error.
+// Another caller uses the list, and it must not take a machine that is only
+// missing in a silent zone as gone (InSilentZone).
 type SilentZonesError struct{ Zones []string }
 
 func (e *SilentZonesError) Error() string {
@@ -67,6 +77,18 @@ func SilentZones(err error) []string {
 		return e.Zones
 	}
 	return nil
+}
+
+// UnknownZone is the name of a silent zone that the provider does not name.
+const UnknownZone = "an unknown zone"
+
+// InSilentZone tells if a machine of zone can be missing in a list with these
+// silent zones. zone "": the zone of the machine is not known. A silent name
+// can be a region.
+func InSilentZone(zone string, silent []string) bool {
+	return slices.ContainsFunc(silent, func(s string) bool {
+		return zone == "" || s == zone || s == UnknownZone || strings.HasPrefix(zone, s+"-")
+	})
 }
 
 // QuotaScope tells which other requests a quota error also stops.

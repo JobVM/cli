@@ -205,6 +205,10 @@ func WriteText(w io.Writer, header string, rs []Report, verbose bool) {
 	fmt.Fprintf(w, "%d pass, %d warn, %d fail, %d skip\n", c[provider.Pass], c[provider.Warn], c[provider.Fail], c[provider.Skip])
 }
 
+// MoreRows is the end of the line in place of the rows that the short output
+// does not have.
+const MoreRows = ": add -v"
+
 // maxTextItems limits the item lines of one check in the short text output.
 const maxTextItems = 8
 
@@ -226,7 +230,7 @@ func itemLines(r provider.Result) (out []string) {
 		out = append(out, l)
 	}
 	if n := len(out) - maxTextItems; n > 0 {
-		out = append(out[:maxTextItems], fmt.Sprintf("%d more rows: add -v", n))
+		out = append(out[:maxTextItems], fmt.Sprintf("%d more rows", n)+MoreRows)
 	}
 	if len(r.Items) == 0 && r.Headline != "" && r.Headline != r.Reason {
 		return []string{r.Reason}

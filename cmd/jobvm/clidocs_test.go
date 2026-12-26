@@ -3,8 +3,8 @@
 
 package main
 
-// TestCLIDocsMatchFlags fails when docs/cli.md names a command or a
-// flag that the CLI does not have. It reads the help text of each
+// TestCLIDocsMatchFlags fails when docs/cli.md or docs/doctor-checks.md
+// names a command or a flag that the CLI does not have. It reads the help text of each
 // command ("-h"), so a flag that the code defines is always known.
 
 import (
@@ -159,6 +159,21 @@ func TestCLIDocsMatchFlags(t *testing.T) {
 			name := strings.TrimPrefix(m[1], "--")
 			if !allowed[name] {
 				t.Errorf("cli.md:%d: the CLI has no flag --%s here", n, name)
+			}
+		}
+	}
+	// docs/doctor-checks.md names only flags that exist, too.
+	raw, err = os.ReadFile("../../../docs/doctor-checks.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "gcloud ") {
+			continue
+		}
+		for _, m := range docFlagWord.FindAllStringSubmatch(line, -1) {
+			if !all[strings.TrimPrefix(m[1], "--")] {
+				t.Errorf("doctor-checks.md:%d: the CLI has no flag %s", i+1, m[1])
 			}
 		}
 	}

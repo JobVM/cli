@@ -4,6 +4,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,11 @@ import (
 const (
 	logCallsMinute = 60
 	logCallsBulk   = 45
+	// cliCallsBulk is logCallsBulk for the CLI: one command has few other calls.
+	// 30 days of a busy install need a little more than 50 calls for the cost lines; with
+	// 45 the command waited for the next minute (2026-12-25). The other 5 are for
+	// the controller and other commands; after an HTTP 429 each of them tries again.
+	cliCallsBulk = 55
 )
 
 // logRetryWaits are the times that postLogs waits after an HTTP 429 of
@@ -89,6 +95,7 @@ type eventPageKey struct{}
 // pageSlots limits the calls that get one page of events. The zero value is
 // ready.
 type pageSlots struct {
+	n    int // 0: maxEventPages
 	once sync.Once
 	c    chan struct{}
 }
@@ -99,7 +106,7 @@ func (s *pageSlots) take(ctx context.Context) (free func(), err error) {
 	if ctx.Value(eventPageKey{}) == nil {
 		return func() {}, nil
 	}
-	s.once.Do(func() { s.c = make(chan struct{}, maxEventPages) })
+	s.once.Do(func() { s.c = make(chan struct{}, cmp.Or(s.n, maxEventPages)) })
 	select {
 	case s.c <- struct{}{}:
 		return func() { <-s.c }, nil
@@ -111,6 +118,7 @@ func (s *pageSlots) take(ctx context.Context) (free func(), err error) {
 // logPace has the times of the log calls of the last minute. The zero
 // value is ready.
 type logPace struct {
+	bulk  int // the limit of bulkLogs; 0: logCallsBulk
 	mu    sync.Mutex
 	calls []time.Time // the oldest first
 }
@@ -119,12 +127,15 @@ type logPace struct {
 func (p *logPace) take(ctx context.Context) error {
 	limit := logCallsMinute
 	if ctx.Value(bulkKey{}) != nil {
-		limit = logCallsBulk
+		limit = cmp.Or(p.bulk, logCallsBulk)
 	}
 	for {
 		d := p.try(limit)
 		if d <= 0 {
 			return nil
+		}
+		if !core.PauseFits(ctx, d) {
+			return core.ErrReadQuota
 		}
 		if waitFor(ctx, d, func() { core.NotePause(ctx, d) }) != nil {
 			if ctx.Err() != nil {

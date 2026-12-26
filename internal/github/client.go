@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -174,7 +175,9 @@ const MaxRunnerPages = 100
 
 // ListRunners returns all runner registrations of the target (a
 // repository, or an organization when t.Repo is empty), 100 on one page.
-// It stops after MaxRunnerPages pages. One call for each page: the
+// It stops after MaxRunnerPages pages. When the target has more runners,
+// it returns the known part and an error that wraps pages.ErrIncomplete.
+// One call for each page: the
 // janitor uses it in place of one FindRunner call for each VM
 // (server/runnerlookup.go).
 func (c *Client) ListRunners(ctx context.Context, t Target) ([]Runner, error) {
@@ -193,7 +196,7 @@ func (c *Client) ListRunners(ctx context.Context, t Target) ([]Runner, error) {
 			return all, nil
 		}
 	}
-	return all, nil
+	return all, fmt.Errorf("%w: more than %d runners of %s/%s", pages.ErrIncomplete, len(all), t.Owner, t.Repo)
 }
 
 // DeleteRunner removes a runner registration. A missing runner is not an error.

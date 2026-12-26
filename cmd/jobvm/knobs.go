@@ -178,8 +178,6 @@ func renderKnobsDoc(knobs []Knob) string {
 	b.WriteString("`terraform apply`. Or run `jobvm apply`: it does the three steps and asks\n")
 	b.WriteString("before the apply ([cli.md](cli.md#jobvm-apply)). The source of each description is the variable block\n")
 	b.WriteString("in the `*.tf` files of the module.\n\n")
-	b.WriteString("OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in\n")
-	b.WriteString("place of `terraform` in the commands of this page.\n\n")
 	b.WriteString(renderStartHere(knobs))
 	b.WriteString("## All variables\n\n")
 	fmt.Fprintf(&b, "%d variables. \"required\" means that the variable has no default.\n\n", len(knobs))

@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jobvm/cli/provider"
@@ -52,6 +55,42 @@ func (f *Facts) ConsoleSecret() string {
 // caller must never print the token. jobvm optimize and jobvm mcp use it
 // for the optimizer tool API (docs/optimize.md).
 func ConsoleAccess(ctx context.Context, api API, o provider.DoctorOptions) (baseURL, token string, err error) {
+	return ConsoleAccessAt(ctx, api, o, "")
+}
+
+// ErrOtherConsole tells that an address is not an address of the controller.
+var ErrOtherConsole = errors.New("the address is not an address of the controller of this install")
+
+var consoleHostRE = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]+)?$`)
+
+// httpsAddress is https://HOST of an address in one form: small letters and no
+// port 443. "": it is not https, or it has a user, a path or a query.
+func httpsAddress(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.User != nil || !consoleHostRE.MatchString(u.Host) || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+}
+
+// ConsoleAccessAt is ConsoleAccess for the address want; "": the usual one. The
+// token goes only to an address that the Cloud Run service itself gives, or to a
+// host that the service names in JOBVM_CONSOLE_HOSTS (a custom domain). Another
+// address is ErrOtherConsole.
+func ConsoleAccessAt(ctx context.Context, api API, o provider.DoctorOptions, want string) (baseURL, token string, err error) {
+	// The service and the secret of the module are read at the same time. The
+	// token counts only when the service names this secret.
+	usual := SecretRef{Secret: o.Name + "-console-token", Version: "latest"}
+	usualPath := (&Facts{Project: o.Project}).secretPath(usual)
+	var early string
+	var earlyErr error
+	done := make(chan struct{})
+	ectx, stop := context.WithCancel(ctx)
+	defer func() { stop(); <-done }()
+	go func() {
+		defer close(done)
+		early, earlyErr = accessSecret(ectx, api, usualPath, usual.Version)
+	}()
 	f := Discover(ctx, api, o)
 	if f.Service == nil {
 		return "", "", fmt.Errorf("controller service %s in %s: %w", f.ServiceName(), f.Region, f.ServiceErr)
@@ -59,6 +98,20 @@ func ConsoleAccess(ctx context.Context, api API, o provider.DoctorOptions) (base
 	baseURL = strings.TrimRight(f.Service.URI, "/")
 	if baseURL == "" {
 		return "", "", fmt.Errorf("controller service %s has no URL yet", f.ServiceName())
+	}
+	if want != "" {
+		own := f.URLs()
+		for _, h := range strings.Split(f.Env["JOBVM_CONSOLE_HOSTS"], ",") {
+			// Only a host name: no scheme, path, user or wildcard.
+			if h = strings.TrimSpace(h); consoleHostRE.MatchString(h) {
+				own = append(own, "https://"+h)
+			}
+		}
+		addr := httpsAddress(want)
+		if addr == "" || !slices.ContainsFunc(own, func(u string) bool { return httpsAddress(u) == addr }) {
+			return "", "", ErrOtherConsole
+		}
+		baseURL = addr
 	}
 	ref, ok := f.Secrets["JOBVM_CONSOLE_TOKEN"]
 	if !ok {
@@ -70,9 +123,14 @@ func ConsoleAccess(ctx context.Context, api API, o provider.DoctorOptions) (base
 		}
 		// A plain env value (not the module): read the secret of the
 		// module name anyway, never the env value of the service.
-		ref = SecretRef{Secret: f.Name + "-console-token", Version: "latest"}
+		ref = usual
 	}
-	token, err = accessSecret(ctx, api, f.secretPath(ref), ref.Version)
+	if f.secretPath(ref) == usualPath && (ref.Version == "" || ref.Version == usual.Version) {
+		<-done
+		token, err = early, earlyErr
+	} else {
+		token, err = accessSecret(ctx, api, f.secretPath(ref), ref.Version)
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("console token (secret %s): %w", ref.Secret, err)
 	}

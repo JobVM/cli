@@ -6,6 +6,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,25 @@ func TestInstallsNone(t *testing.T) {
 	srv := statusServer(t, 200)
 	r := runCheck(t, checker(t, healthy(srv.URL), srv, nil), "gcp.installs")
 	want(t, r, provider.Pass, "no other JobVM install")
+}
+
+// A zone that does not answer can have the VMs of another install: no PASS.
+func TestInstallsSilentZone(t *testing.T) {
+	srv := statusServer(t, 200)
+	f := healthy(srv.URL)
+	f.set("GET", computeAPI+"projects/p1/aggregated/instances", map[string]any{"unreachables": []any{"zones/us-central1-b"}})
+	r := runCheck(t, checker(t, f, srv, nil), "gcp.installs")
+	want(t, r, provider.Warn, "no other JobVM install found in project p1, but the list of the VMs is not complete: no answer from us-central1-b")
+	p := &Preflight{Name: "jobvm", Project: "p1", Region: "us-central1", API: f, Params: map[string]string{}}
+	want(t, p.installsPre(context.Background()), provider.Warn, "no answer from us-central1-b")
+
+	// A FAIL keeps its reason, and the text output shows the zone.
+	f.set("GET", servicesURL, map[string]any{"services": []any{ownSvc(), svc("team-controller", nil, "")}})
+	r = runCheck(t, checker(t, f, srv, nil), "gcp.installs")
+	want(t, r, provider.Fail, "install team has the same env")
+	if len(r.ReadErrors) != 1 || !slices.Contains(r.Details, r.ReadErrors[0]) {
+		t.Errorf("read errors %q, details %q", r.ReadErrors, r.Details)
+	}
 }
 
 // Two installs with the same (default) env take the same jobs: FAIL.

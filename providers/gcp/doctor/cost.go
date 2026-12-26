@@ -9,6 +9,7 @@ package doctor
 // reads the table).
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -41,12 +43,22 @@ const MaxCostLines = 100000
 // CostSource implements provider.CostSource and provider.BillingSource.
 type CostSource struct {
 	API API
+	// Origin, when it is not nil, gives the origin of the lines in place of
+	// CostQuery.EventOrigin. It can still run: the read does not wait for it.
+	Origin func() Origin
+
+	max  int       // 0: MaxCostLines
+	from time.Time // see DataFrom
 }
+
+// DataFrom implements provider.PartCostSource.
+func (c *CostSource) DataFrom() time.Time { return c.from }
 
 var (
 	_ provider.CostSource     = (*CostSource)(nil)
 	_ provider.BillingSource  = (*CostSource)(nil)
 	_ provider.RealCostSource = (*CostSource)(nil)
+	_ provider.PartCostSource = (*CostSource)(nil)
 )
 
 // CostFilter is the Cloud Logging filter for the cost lines of an install.
@@ -74,7 +86,7 @@ func (c *CostSource) Estimates(ctx context.Context, q provider.CostQuery) ([]pro
 	// A busy install has 2,000 lines in one day: the calls of one period
 	// run at the same time.
 	var out []provider.CostRecord
-	err := readTogether(ctx, c.API, q.Project, CostFilter(q), q.Since, MaxCostLines, nil, "reads cost lines", func(at time.Time, f map[string]any) func() error {
+	parse := func(at time.Time, f map[string]any) func() error {
 		rec, ok := cost.FromFields(at, f)
 		if !ok {
 			return nil
@@ -83,9 +95,23 @@ func (c *CostSource) Estimates(ctx context.Context, q provider.CostQuery) ([]pro
 			out = append(out, rec)
 			return nil
 		}
-	})
+	}
+	var err error
+	cut, most := false, cmp.Or(c.max, MaxCostLines)
+	if c.Origin == nil {
+		err = readTogether(ctx, c.API, q.Project, CostFilter(q), q.Since, most, nil, "reads cost lines", parse)
+		cut = len(out) >= most
+	} else {
+		cut, err = readShared(ctx, c.API, q.Project, func(o Origin) string {
+			q.EventOrigin = o.Clause()
+			return CostFilter(q)
+		}, c.Origin, q.Since, most, "reads cost lines", parse)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read cost lines from Cloud Logging: %w", err)
+	}
+	if c.from = (time.Time{}); cut && len(out) > 0 {
+		c.from = out[len(out)-1].Time
 	}
 	return out, nil
 }
@@ -318,7 +344,9 @@ func (c *CostSource) query(ctx context.Context, project, sql string, since time.
 		return nil, err
 	}
 	var out [][]any
-	for page := 0; ; page++ {
+	polls := 0
+	list := pages.Guard{Most: 200}
+	for {
 		if resp.JobComplete {
 			for _, r := range resp.Rows {
 				cells := make([]any, len(r.F))
@@ -327,12 +355,14 @@ func (c *CostSource) query(ctx context.Context, project, sql string, since time.
 				}
 				out = append(out, cells)
 			}
+			if err := list.Next(resp.PageToken); err != nil {
+				return nil, fmt.Errorf("results: %w", err)
+			}
 			if resp.PageToken == "" {
 				break
 			}
-		}
-		if page > 200 {
-			return nil, errors.New("too many result pages")
+		} else if polls++; polls > 200 {
+			return nil, errors.New("results: the query does not end")
 		}
 		if !resp.JobComplete {
 			select {

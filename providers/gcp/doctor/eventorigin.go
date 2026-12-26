@@ -26,6 +26,8 @@ import (
 	"github.com/jobvm/cli/internal/cost"
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/pages"
+	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -208,10 +210,14 @@ func (f *Facts) Origin(ctx context.Context, api API) (Origin, error) {
 	}
 	earlier, err := readOriginSettings(ctx, api, f)
 	if err != nil {
-		return c.o, fmt.Errorf("list the revisions of the Cloud Run service %s: %w", f.ServiceName(), err)
+		return c.o, revisionsErr(f, err)
 	}
 	c.o.earlier, c.read = earlier, true
 	return c.o, nil
+}
+
+func revisionsErr(f *Facts, err error) error {
+	return fmt.Errorf("list the revisions of the Cloud Run service %s: %w", f.ServiceName(), err)
 }
 
 // originCache keeps the origin of an install. Copies of the facts share it.
@@ -229,13 +235,18 @@ var originStart = time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 // 20000 characters, and one setting adds at most about 200.
 const originMaxSettings = 60
 
+// originMaxPages limits the read: Cloud Run keeps up to 1000 revisions, and a
+// page has 100.
+const originMaxPages = 20
+
 // readOriginSettings reads the origin env of the revisions, oldest first.
 // Terraform destroys the value in a rollback to 1.1.0 and the start time
 // with each new value. Cloud Run keeps the env of up to 1000 revisions.
 func readOriginSettings(ctx context.Context, api API, f *Facts) ([]originSetting, error) {
 	var all []originSetting
-	base := fmt.Sprintf("%sprojects/%s/locations/%s/services/%s/revisions?pageSize=100", runAPI, f.Project, f.Region, f.ServiceName())
-	for tok := ""; ; {
+	base := fmt.Sprintf("%sprojects/%s/locations/%s/services/%s/revisions?pageSize=100&fields=nextPageToken,revisions(createTime,containers(env(name,value)))",
+		runAPI, f.Project, f.Region, f.ServiceName())
+	err := pages.Each(originMaxPages, func(tok string) (string, error) {
 		u := base
 		if tok != "" {
 			u += "&pageToken=" + url.QueryEscape(tok)
@@ -250,7 +261,7 @@ func readOriginSettings(ctx context.Context, api API, f *Facts) ([]originSetting
 			Next string `json:"nextPageToken"`
 		}
 		if err := api.Get(ctx, u, &page); err != nil {
-			return nil, err
+			return "", err
 		}
 		old := false
 		for _, r := range page.Revisions {
@@ -269,9 +280,13 @@ func readOriginSettings(ctx context.Context, api API, f *Facts) ([]originSetting
 			all = append(all, originSetting{token: o.Token, since: o.Since, from: r.CreateTime})
 			old = r.CreateTime.Before(originStart) // the list is newest first
 		}
-		if tok = page.Next; tok == "" || old {
-			break
+		if old {
+			return "", nil // the older revisions have no origin
 		}
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(all, func(a, b originSetting) int { return a.from.Compare(b.from) })
 	all = slices.CompactFunc(all, func(a, b originSetting) bool { return a.token == b.token && a.since.Equal(b.since) })
@@ -289,11 +304,33 @@ func (c *Checker) origin(ctx context.Context) Origin {
 // (run.services.get) and its revisions (run.revisions.list). With an error
 // of the revisions, the origin has the present value only.
 func ReadOrigin(ctx context.Context, api API, project, region, name string) (Origin, error) {
-	f := Discover(ctx, api, provider.DoctorOptions{Project: project, Region: region, Name: name})
+	// The two reads run at the same time: a person waits for them.
+	o := provider.DoctorOptions{Project: project, Region: region, Name: name}
+	var earlier []originSetting
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = reqwork.Catch("the read of the revisions", func() (e error) {
+			earlier, e = readOriginSettings(ctx, api, &Facts{Project: project, Region: region, Name: name})
+			return e
+		})
+	}()
+	f := Discover(ctx, api, o)
+	<-done
 	if f.ServiceErr != nil {
 		return Origin{}, f.ServiceErr
 	}
-	return f.Origin(ctx, api)
+	switch {
+	case f.origin == nil:
+		return Origin{}, nil
+	case f.origin.o.Token == "": // no value now: the earlier ones do not count
+	case err != nil:
+		return f.origin.o, revisionsErr(f, err)
+	default:
+		f.origin.o.earlier, f.origin.read = earlier, true
+	}
+	return f.origin.o, nil
 }
 
 const (

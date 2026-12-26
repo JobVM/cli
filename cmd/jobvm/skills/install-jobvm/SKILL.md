@@ -17,9 +17,6 @@ project or home lab. This skill installs it and checks each step with
   after each step. Use it for the home lab, for token mode, and when the
   user wants to run each command.
 
-OpenTofu works the same: with OpenTofu 1.9 or later, use `tofu` in
-place of `terraform` in the commands of this page.
-
 ## Before you start
 
 1. Read `docs/ai/README.md` of the `jobvm/cli` repository

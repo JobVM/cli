@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/jobvm/cli/internal/pages"
 )
 
 // InstallationFor returns the App installation ID for an organization or
@@ -51,8 +53,13 @@ type Installation struct {
 	SuspendedAt *time.Time `json:"suspended_at"`
 }
 
+// maxInstallPages limits the pages of Installations (100 each).
+const maxInstallPages = 100
+
 // Installations lists the installations of the App (GET /app/installations,
-// JWT auth). It reads at most 10 pages of 100.
+// JWT auth). With an error, it returns the part that it read. It reads at most
+// maxInstallPages pages of 100: for a longer list, the error wraps
+// pages.ErrIncomplete.
 func (a *App) Installations(ctx context.Context) ([]Installation, error) {
 	jwt, err := a.JWT()
 	if err != nil {
@@ -60,15 +67,15 @@ func (a *App) Installations(ctx context.Context) ([]Installation, error) {
 	}
 	c := a.jwtClient(jwt)
 	var all []Installation
-	for page := 1; page <= 10; page++ {
+	for page := 1; page <= maxInstallPages; page++ {
 		var batch []Installation
 		if err := c.do(ctx, 0, http.MethodGet, "/app/installations?per_page=100&page="+strconv.Itoa(page), nil, &batch); err != nil {
-			return nil, err
+			return all, err
 		}
 		all = append(all, batch...)
 		if len(batch) < 100 {
-			break
+			return all, nil
 		}
 	}
-	return all, nil
+	return all, fmt.Errorf("%w: more than %d installations of the App", pages.ErrIncomplete, len(all))
 }

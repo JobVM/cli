@@ -90,6 +90,9 @@ func dropNew(t *testing.T, line string, now, titles bool) string {
 			if in, ok := tool["inputSchema"].(map[string]any); ok { // a new parameter that is not required
 				if p, ok := in["properties"].(map[string]any); ok {
 					delete(p, "ignore_markers")
+					if tool["name"] == "list_findings" {
+						delete(p, "sort")
+					}
 				}
 			}
 		}

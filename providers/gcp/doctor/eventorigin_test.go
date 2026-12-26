@@ -292,7 +292,7 @@ func TestOriginRenewed(t *testing.T) {
 			f := newFake()
 			// Two pages.
 			f.set("GET", revisionsURL, map[string]any{"revisions": c.revs[:1], "nextPageToken": "n 2"})
-			f.set("GET", revisionsURL+"?pageSize=100&pageToken=n+2", map[string]any{"revisions": c.revs[1:]})
+			f.set("GET", revisionsURL+"?pageSize=100&fields=nextPageToken,revisions(createTime,containers(env(name,value)))&pageToken=n+2", map[string]any{"revisions": c.revs[1:]})
 			o, err := InsideFacts(originEnv(c.token, c.since), nil).Origin(t.Context(), f)
 			if err != nil {
 				t.Fatal(err)

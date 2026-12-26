@@ -44,6 +44,45 @@ func withFakeCost(t *testing.T, f *fakeCost) {
 	t.Cleanup(func() { newCostSource, costOrigin = old, oldOrigin })
 }
 
+// partCost has more lines than the command reads.
+type partCost struct {
+	*fakeCost
+	from time.Time
+}
+
+func (p partCost) DataFrom() time.Time { return p.from }
+
+// TestCostPart: a report that does not have the full period tells it.
+func TestCostPart(t *testing.T) {
+	f := &fakeCost{}
+	withFakeCost(t, f)
+	from := time.Now().Add(-time.Hour)
+	for _, args := range [][]string{nil, {"--real", "--billing-view", "p.d.v"}} {
+		for _, part := range []bool{true, false} {
+			newCostSource = func(context.Context, string, string) (provider.CostSource, error) {
+				if part {
+					return partCost{f, from}, nil
+				}
+				return f, nil
+			}
+			for _, format := range []string{"", "--json"} {
+				var out bytes.Buffer
+				a := append([]string{"cost", "--project", "proj-p1"}, args...)
+				want := "not complete"
+				if format != "" {
+					a, want = append(a, format), `"data_from"`
+				}
+				if code, err := run(t.Context(), a, &out); err != nil || code != 0 {
+					t.Fatalf("code %d err %v", code, err)
+				}
+				if strings.Contains(out.String(), want) != part || part && format == "" && !strings.Contains(out.String(), from.UTC().Format("2006-01-02 15:04")) {
+					t.Errorf("%v, part %v:\n%s", a, part, out.String())
+				}
+			}
+		}
+	}
+}
+
 func TestCostNoData(t *testing.T) {
 	f := &fakeCost{}
 	withFakeCost(t, f)

@@ -45,7 +45,7 @@ var reasonWords = map[Reason]string{
 	QuotaFullSkip: "no check: a quota is full", CapFullSkip: "no check: the limit is reached", WebhookTrust: "no check: the webhook is new",
 	RuntimeVM: "on a VM", RuntimePool: "from a warm pool", RuntimeServerless: "serverless", RuntimeWorker: "on a worker", JobGone: "the job ended",
 	SpendLimit: "a spend limit is reached", CapWait: "the limit of the install is reached", LicenseCountWait: "count for the license runs",
-	MaxParallel: "max-parallel of the workflow is reached", JobEndedAfterInsert: "the job ended during the VM start", CountedElsewhere: "another runner is free",
+	MaxParallel: "max-parallel of the workflow is reached", JobEndedAfterInsert: "the job ended during the VM start", CountedElsewhere: "another runner is free", ParallelLaunch: "another try starts the VM", ZoneSilent: "the zone does not answer",
 	SwapSpared: "another runner is free", OptionalSkipped: "an optional step did not run", SpareTaken: "the free runner has a job", SpareGone: "the free runner is gone",
 	BusyWait: "the runner is busy", Exists: "exists already", NoCapacity: "Google has no free VM", NotOffered: "the zone does not have this machine", Quota: "a quota is full",
 	OtherZone: "in another zone", OnDemand: "standard VM, not spot", OtherRegion: "in another region", OlderImage: "with an older image", ImageWait: "waits for the image",

@@ -21,7 +21,7 @@ var ReposSpec = Spec{Name: "repos", Scope: ScopeRead, Out: Repos{},
 // RepoSpec is one repository.
 var RepoSpec = Spec{Name: "repo", Scope: ScopeRead, Out: Repo{},
 	Description: "One repository in the last 7 days: the failures for each cause, the frequent errors, the cost and the workflows.",
-	Params:      []Param{{Name: "repo", Type: String, Required: true, Pattern: repoNameRE, Description: "the full name, owner/name"}, CanaryParam}}
+	Params:      []Param{{Name: "repo", Type: String, Required: true, Pattern: repoNameRE, Description: "the full name, owner/name"}, CanaryParam, ignoreMarkers}}
 
 // JobTotals are the jobs of one repository or of one workflow.
 type JobTotals struct {
@@ -75,6 +75,8 @@ type Repo struct {
 	URL           string      `json:"url,omitempty"` // the repository on GitHub or GitLab
 	// HiddenCanary are the canary jobs that no number has (CanaryParam).
 	HiddenCanary int `json:"hidden_canary,omitempty"`
+	// Changes are the workflows that became slower or faster, in full days.
+	Changes *RunChanges `json:"run_time_changes,omitempty"`
 }
 
 // RepoError is an error of a repository, from the error signature of its

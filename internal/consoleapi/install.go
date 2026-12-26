@@ -4,6 +4,7 @@
 package consoleapi
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -20,18 +21,40 @@ var OverviewSpec = Spec{Name: "overview", Scope: ScopeRead, Out: Overview{},
 // Overview is the result of the feature overview.
 type Overview struct {
 	Read
-	Install    `json:"install"`
-	Mode       string          `json:"mode"` // active, draining, paused, "not known" or "" (no shared state)
-	ModeText   string          `json:"mode_text,omitempty"`
-	ModeSet    string          `json:"mode_set,omitempty"` // who set it, when and why
-	Checks     map[string]int  `json:"checks"`             // PASS, WARN, FAIL, SKIP
-	ChecksAt   time.Time       `json:"checks_at,omitzero"`
-	Problems   []doctor.Report `json:"problems"` // the checks with FAIL and WARN, at most 5
-	More       int             `json:"more_problems,omitempty"`
-	Components []Component     `json:"components"`
-	JobsNow    *JobsNow        `json:"jobs_now,omitempty"`  // nil: the provider has no events
-	JobsNote   string          `json:"jobs_note,omitempty"` // why the days have no job data
-	Days       []Day           `json:"days"`                // the oldest first
+	Install  `json:"install"`
+	Mode     string         `json:"mode"` // active, draining, paused, "not known" or "" (no shared state)
+	ModeText string         `json:"mode_text,omitempty"`
+	ModeSet  string         `json:"mode_set,omitempty"` // who set it, when and why
+	Checks   map[string]int `json:"checks"`             // PASS, WARN, FAIL, SKIP
+	ChecksAt time.Time      `json:"checks_at,omitzero"`
+	// Problems are the checks with FAIL and WARN in the order of Todo, at most 5.
+	Problems []doctor.Report `json:"problems"`
+	More     int             `json:"more_problems,omitempty"`
+	// Todo is the list "What to do now": what stops jobs, then what costs time or
+	// money, then advice. The checks of one subject are one line. Problems
+	// has the steps of each check.
+	Todo []TodoLine `json:"todo"`
+	// Saving is the open finding with the largest saving. Nil: none, or not known.
+	Saving     *WeekSaving `json:"largest_saving,omitempty"`
+	Components []Component `json:"components"`
+	JobsNow    *JobsNow    `json:"jobs_now,omitempty"`  // nil: the provider has no events
+	JobsNote   string      `json:"jobs_note,omitempty"` // why the days have no job data
+	Days       []Day       `json:"days"`                // the oldest first
+}
+
+// TodoLine is one line of the list "What to do now".
+type TodoLine struct {
+	Kind string `json:"kind"` // stops_jobs, costs or advice
+	TodoCheck
+	Impact string      `json:"impact,omitempty"`
+	Same   []TodoCheck `json:"same_subject,omitempty"`
+}
+
+// TodoCheck names a check with a problem.
+type TodoCheck struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Text   string `json:"text"`
 }
 
 // JobsNow are the jobs that wait and run now, and that failed in 24 hours.
@@ -77,11 +100,31 @@ type Install struct {
 	Provider string `json:"provider"`
 	Version  string `json:"version"`
 	License  string `json:"license"`
+	// Released is the release date of Version (YYYY-MM-DD), and ReleaseDays its
+	// age in days. The data is from the build: JobVM asks nobody for a newer
+	// version. Empty: this build has no date for the version.
+	Released    string `json:"released,omitempty"`
+	ReleaseDays *int   `json:"release_days,omitempty"`
+}
+
+// ReleaseText is the release date and the age for a person, or "".
+func (i Install) ReleaseText() string {
+	if i.Released == "" || i.ReleaseDays == nil {
+		return ""
+	}
+	switch n := *i.ReleaseDays; n {
+	case 0:
+		return i.Released + " (today)"
+	case 1:
+		return i.Released + " (1 day ago)"
+	default:
+		return fmt.Sprintf("%s (%d days ago)", i.Released, n)
+	}
 }
 
 // InstallSpec is the page Version and license.
 var InstallSpec = Spec{Name: "install", Scope: ScopeRead, Out: InstallInfo{},
-	Description: "The version of the controller and the state of the license."}
+	Description: "The version of the controller, its release date and the license."}
 
 // InstallInfo is the result of the feature install.
 type InstallInfo struct {
@@ -196,6 +239,26 @@ type QuotaView struct {
 	// Bursts are the quotas that were full in the last 24 h, or nearly full in
 	// the last 7 days: the rows of the check gcp.quota-headroom.
 	Bursts []QuotaBurst `json:"bursts,omitempty"`
+	// Fits is the number of jobs that the quotas hold. Nil: not known.
+	Fits *QuotaFit `json:"fits,omitempty"`
+	// Denied are the quotas that are too small and whose request Google denied.
+	Denied []QuotaDenied `json:"denied,omitempty"`
+}
+
+// QuotaFit is the number of jobs of the default size that the quotas hold at the
+// same time.
+type QuotaFit struct {
+	Jobs  int    `json:"default_jobs"`
+	Limit string `json:"first_limit"` // the quota that is full first
+}
+
+// QuotaDenied is a denied request and what to do instead.
+type QuotaDenied struct {
+	ID      string   `json:"id"`
+	Quota   string   `json:"quota"`
+	Name    string   `json:"name,omitempty"`
+	Text    string   `json:"text"`
+	Instead []string `json:"instead"`
 }
 
 // QuotaBurst is one burst hint and the command of its quota request, or

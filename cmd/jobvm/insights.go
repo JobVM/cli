@@ -204,7 +204,7 @@ func runInsightsFindings(ctx context.Context, c common, consoleURL string, days,
 	defer cancel()
 	a, err := optimizeTarget(ctx, c, consoleURL)
 	if err != nil {
-		return 1, err
+		return targetCode(err), err
 	}
 	rep, err := a.GetInsightsFindings(ctx, days, limit, rule, repo)
 	if err != nil {

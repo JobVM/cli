@@ -33,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -240,7 +241,9 @@ func (s *stateLease) renewLoop() {
 		case <-s.stop:
 			return
 		case <-t.C:
-			if !s.renew(every) {
+			held := true // after a panic: try again at the next renewal
+			_ = reqwork.Catch("the renewal of a runner lock", func() error { held = s.renew(every); return nil })
+			if !held {
 				return
 			}
 		}

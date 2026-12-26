@@ -203,8 +203,8 @@ func TestUninstallUnreachable(t *testing.T) {
 	}
 	f.get[c+"global/snapshots"] = map[string]any{"items": []any{}, "nextPageToken": "more"}
 	s = dryRun(t, "--name", "jobvm")
-	if !strings.Contains(s, "not read: snapshots: more than 20 pages") {
-		t.Errorf("page cap:\n%s", s)
+	if !strings.Contains(s, "not read: snapshots: the list is not complete: the API gave the token of page 2 again") {
+		t.Errorf("no end:\n%s", s)
 	}
 }
 

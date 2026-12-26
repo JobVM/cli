@@ -95,12 +95,18 @@ func printRerun(out io.Writer, _ common, r consoleapi.RerunResult) {
 	fmt.Fprintf(out, "GitHub: %s\n", textcut.Printable(r.URL))
 }
 
-var auditUsage = docsurl.Links(`usage: jobvm audit --project P [--kind mode|rerun|finding|login|tool|config|marker] [--q TEXT] [--limit N] [--offset N] [--json]
+var auditUsage = docsurl.Links(`usage: jobvm audit --project P [--kind mode|rerun|finding|login|tool|config|marker] [--since 24h|7d|14d] [--q TEXT] [--limit N] [--offset N] [--json]
 
   Who changed something in the install in the last 14 days: the same rows
   as the Audit page of the console. The console token is shared: for a
   session with the token or a passkey, no name is known. The data comes
   from the console of the controller (enable_console = true).
+
+  Google Cloud knows the person of a deployment. The command that shows the
+  person is below the table.
+
+  Example:
+    jobvm audit --project my-project --kind config --since 7d
 `)
 
 // auditCmd is "jobvm audit".
@@ -114,11 +120,11 @@ func printAudit(out io.Writer, c common, a consoleapi.Audit) {
 	}
 	if len(a.Rows) == 0 {
 		if len(a.Errors) == 0 {
-			fmt.Fprintf(out, "No change matches in the last %d days.\n", a.Days)
+			fmt.Fprintf(out, "No change matches in the last %s.\n", consoleapi.Period(a.Hours()).Text())
 		}
 		return
 	}
-	fmt.Fprintf(out, "Changes of install %s, last %d d: %d rows\n\n", c.name, a.Days, a.Total)
+	fmt.Fprintf(out, "Changes of install %s, last %s: %d rows\n\n", c.name, consoleapi.Period(a.Hours()).Text(), a.Total)
 	tw := texttable.New(out, 0)
 	fmt.Fprintln(tw, "TIME (UTC)\tWHAT\tWHO\tREPOSITORY\tDETAIL")
 	for _, r := range a.Rows {
@@ -134,9 +140,18 @@ func printAudit(out io.Writer, c common, a consoleapi.Audit) {
 			what += " (not checked)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.At.UTC().Format("2006-01-02 15:04"), dash(what), dash(r.Who), dash(r.Repo), dash(detail))
+		for _, s := range r.Settings {
+			fmt.Fprintf(tw, "\t\t\t\t%s: %s\n", dash(s.Name), dash(s.Change()))
+		}
+		if r.SettingsLeft > 0 {
+			fmt.Fprintf(tw, "\t\t\t\tand %d more settings\n", r.SettingsLeft)
+		}
 	}
 	tw.Flush()
-	if last := a.Offset + len(a.Rows); last < a.Total {
-		fmt.Fprintf(out, "\n%d of %d rows. The next ones: --offset %d.\n", len(a.Rows), a.Total, last)
+	if s := a.NextPart(); s != "" {
+		fmt.Fprintln(out, "\n"+s)
+	}
+	if a.DeployCommand != "" && slices.ContainsFunc(a.Rows, func(r consoleapi.AuditRow) bool { return r.Kind == "config" }) {
+		fmt.Fprintf(out, "\nWho made a deployment? Run this command with your own account:\n  %s\n", textcut.Printable(a.DeployCommand))
 	}
 }

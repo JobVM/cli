@@ -40,7 +40,7 @@ func mcpToolList(scope string, full bool) []mcpTool {
 		if t.Name == "get_operations" && !consoleapi.Allows(scope, consoleapi.ScopeOperate) {
 			text += " This session only reads: a person uses `jobvm control set-mode` or `jobvm jobs rerun JOB_ID` (only a failed job)."
 		}
-		out = append(out, mcpTool{Name: t.Name, Title: toolTitle(t.Name), Description: text, Input: shortInput(consoleapi.InputSchema(t.Params())), Output: consoleapi.EnvelopeSchema(data),
+		out = append(out, mcpTool{Name: t.Name, Title: toolTitle(t.Name), Description: text, Input: shortInput(t.Name, consoleapi.InputSchema(t.Params())), Output: consoleapi.EnvelopeSchema(data),
 			ReadOnly: t.ReadOnly(), Destructive: !t.ReadOnly()})
 	}
 	return out
@@ -48,13 +48,17 @@ func mcpToolList(scope string, full bool) []mcpTool {
 
 // shortInput makes the texts of the parameters shorter that many tools have:
 // the list of the tools has them in each session. It removes the older form of
-// a parameter; the call still takes it.
-func shortInput(in map[string]any) map[string]any {
+// a parameter; the call still takes it. It also removes ignore_markers from
+// the tools where only a small part of the answer uses it: that part tells it
+// (consoleapi.RunChangeRule).
+func shortInput(tool string, in map[string]any) map[string]any {
 	props, _ := in["properties"].(map[string]any)
 	for name, v := range props {
 		p, _ := v.(map[string]any)
 		switch {
 		case name == "days" && props["since"] != nil:
+			delete(props, name)
+		case name == "ignore_markers" && (tool == "get_cost" || tool == "get_repos"):
 			delete(props, name)
 		case name == "limit" || name == "offset":
 			text := map[string]string{"limit": "the most rows", "offset": "skip these rows"}[name]

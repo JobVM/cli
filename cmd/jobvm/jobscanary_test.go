@@ -15,7 +15,7 @@ import (
 // TestJobsDaysAndCanary: the command and the MCP view tell the days and the
 // hidden canary jobs.
 func TestJobsDaysAndCanary(t *testing.T) {
-	x := consoleapi.Jobs{View: "all", From: "2026-12-10", To: "2026-12-16", HiddenCanary: 3, Counts: consoleapi.JobCounts{All: 2}, Total: 2}
+	x := consoleapi.Jobs{View: "all", From: "2026-12-10", To: "2026-12-16", HiddenCanary: 3, NoEnd: 4, Counts: consoleapi.JobCounts{All: 2}, Total: 2}
 	for covers, want := range map[string][]string{
 		"":                         {"2026-12-10 to 2026-12-16 (UTC)", "anary"},
 		"2026-12-12 to 2026-12-16": {"2026-12-12 to 2026-12-16 (UTC)", "does not have the jobs of all days from 2026-12-10 to 2026-12-16"},
@@ -34,7 +34,8 @@ func TestJobsDaysAndCanary(t *testing.T) {
 				t.Errorf("no %q in\n%s\nor\n%s", w, out.String(), view)
 			}
 		}
-		if strings.Contains(out.String(), "last ") || strings.Contains(view, "last ") || !strings.Contains(out.String(), "Hidden canary jobs: 3.") || !strings.Contains(view, "3 canary jobs hidden") {
+		if strings.Contains(out.String(), "last ") || strings.Contains(view, "last ") || !strings.Contains(out.String(), "Hidden canary jobs: 3.") || !strings.Contains(view, "3 canary jobs hidden") ||
+			!strings.Contains(out.String(), "not in this list: 4.") || !strings.Contains(view, "4 jobs not in this list") {
 			t.Errorf("text:\n%s\n%s", out.String(), view)
 		}
 	}

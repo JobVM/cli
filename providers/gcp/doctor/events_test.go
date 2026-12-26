@@ -126,7 +126,8 @@ func TestCostLinesRepeat(t *testing.T) {
 // of the filter.
 type jobLogs struct {
 	mu      sync.Mutex
-	lines   map[time.Duration]string // age: reason
+	lines   map[time.Duration]string        // age: reason
+	made    map[time.Duration]time.Duration // age: the age of the job in details.since_queued_ms; nil: each "queued" has it
 	filters []string
 	bad     time.Duration // an error for the part with this age; it never waits
 }
@@ -134,6 +135,8 @@ type jobLogs struct {
 func (l *jobLogs) Get(context.Context, string, any) error { return errors.New("no GET") }
 
 var partRE = regexp.MustCompile(`timestamp(>=|<)"([^"]*)"`)
+
+var eventRE = regexp.MustCompile(`jsonPayload\.event=(\([^)]*\)|"[^"]*")`)
 
 func (l *jobLogs) Post(_ context.Context, _ string, in, out any) error {
 	f := in.(map[string]any)["filter"].(string)
@@ -156,11 +159,22 @@ func (l *jobLogs) Post(_ context.Context, _ string, in, out any) error {
 	for _, age := range slices.Sorted(maps.Keys(l.lines)) {
 		if in1(age) {
 			reason, event := l.lines[age], "webhook.received"
-			if reason != "queued" {
+			if reason == "disk_limit" {
+				event = "job.project_records"
+			} else if strings.HasPrefix(reason, "rerun") {
+				event = "console.rerun"
+			} else if reason != "queued" {
 				event = "job.timeline"
 			}
-			es = append(es, map[string]any{"timestamp": time.Now().Add(-age).Format(time.RFC3339Nano), "insertId": age.String(),
-				"jsonPayload": map[string]any{"jobvm_event": 1, "event": event, "reason": reason, "job_id": "4242", "jobvm_origin": testOrigin}})
+			if want := eventRE.FindString(f); want != "" && !strings.Contains(want, `"`+event+`"`) {
+				continue
+			}
+			p := map[string]any{"jobvm_event": 1, "event": event, "reason": reason, "job_id": "4242", "jobvm_origin": testOrigin}
+			if made, ok := l.made[age]; ok || l.made == nil && reason == "queued" {
+				made = max(made, age)
+				p["details"] = map[string]any{"since_queued_ms": (made - age).Milliseconds()}
+			}
+			es = append(es, map[string]any{"timestamp": time.Now().Add(-age).Format(time.RFC3339Nano), "insertId": age.String(), "jsonPayload": p})
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"entries": es})
@@ -186,7 +200,7 @@ func TestReadJobEvents(t *testing.T) {
 		{"the start is in the first part", with(20 * h), o, 0, 200, "a queued b"},
 		{"the start is in a later part", with(26 * h), o, 0, 200, "a b c queued"},
 		// Events before the start can be in the next part.
-		{"the start is at the border", with(24*h - time.Minute), o, 0, 200, "a b queued c d e f"},
+		{"the start is at the border", with(24*h - time.Minute), o, 0, 200, "a b queued c"},
 		// A runner VM could write such a line.
 		{"the start is not proved", with(20 * h), Origin{}, 0, 200, "a queued b c d e f"},
 		{"an error of an older part", with(20 * h), o, 5 * day, 200, "a queued b"},
@@ -220,6 +234,117 @@ func TestReadJobEvents(t *testing.T) {
 	}
 }
 
+// GitHub can send an old webhook again. The new "queued" line does not hide the
+// older run of the job.
+func TestReadJobQueuedAgain(t *testing.T) {
+	const h, m = time.Hour, time.Minute
+	o := Origin{Token: testOrigin}
+	type made = map[time.Duration]time.Duration
+	for _, c := range []struct {
+		name  string
+		lines map[time.Duration]string
+		made  made
+		want  string
+		whole bool // the read of the last 6 hours is the answer
+	}{
+		{"again, with no age", map[time.Duration]string{h: "queued", 50 * h: "end", 51 * h: "queued"}, made{}, "queued end queued", false},
+		{"again, with the age", map[time.Duration]string{h: "queued", 50 * h: "end", 51 * h: "queued"}, made{h: 51 * h}, "queued end queued", false},
+		{"again after the end", map[time.Duration]string{h: "queued", 2 * h: "end", 51 * h: "queued"}, made{}, "queued end queued", false},
+		{"again, and a new VM", map[time.Duration]string{h - m: "vm", h: "queued", 50 * h: "end", 51 * h: "queued"}, made{h - m: 51 * h}, "vm queued end queued", false},
+		{"a job that waits", map[time.Duration]string{h: "queued", 51 * h: "x"}, made{h: h + m}, "queued", true},
+		{"a job that runs, of an older controller", map[time.Duration]string{h - m: "vm", h: "queued", 51 * h: "x"}, made{h - m: h + m}, "vm queued", true},
+		{"a job that ended, with no age", map[time.Duration]string{h: "end", 2 * h: "queued", 51 * h: "x"}, made{}, "end queued x", false},
+		{"a job that ended", map[time.Duration]string{h: "end", 2 * h: "queued", 51 * h: "x"}, made{2 * h: 2 * h}, "end queued", true},
+	} {
+		names := func(rs []events.Record) string {
+			var got []string
+			for _, r := range rs {
+				got = append(got, r.Reason)
+			}
+			return strings.Join(got, " ")
+		}
+		rs, err := ReadJobEvents(t.Context(), &jobLogs{lines: c.lines, made: c.made}, o, proj, "jobvm", time.Now().Add(-14*24*h), "4242", 200)
+		if got := names(rs); err != nil || got != c.want {
+			t.Errorf("%s: %q, %v, want %q", c.name, got, err, c.want)
+		}
+		if _, whole, err := ReadJobSpan(t.Context(), &jobLogs{lines: c.lines, made: c.made}, o, proj, "jobvm", time.Now().Add(-5*h), time.Time{}, "4242", 200); err != nil || whole != c.whole {
+			t.Errorf("%s: whole %v, %v", c.name, whole, err)
+		}
+	}
+}
+
+// With the time of the job, the read has the same events as the read of all
+// logs, or it tells that it is not whole.
+func TestReadJobSpan(t *testing.T) {
+	const h, m = time.Hour, time.Minute
+	// The job of 30 h ago ran for 1 h.
+	job := map[time.Duration]string{30*h + m: "a", 30 * h: "queued", 29*h + 30*m: "b", 29 * h: "c", 28*h + 40*m: "d", 25 * h: "rerun_job", 24 * h: "disk_limit"}
+	with := func(age time.Duration, reason string) map[time.Duration]string {
+		x := maps.Clone(job)
+		x[age] = reason
+		return x
+	}
+	noStart := maps.Clone(job)
+	delete(noStart, 30*h)
+	o := Origin{Token: testOrigin}
+	for _, c := range []struct {
+		name       string
+		lines      map[time.Duration]string
+		origin     Origin
+		start, end time.Duration // the ages
+		max        int
+		whole      bool
+		calls      int
+	}{
+		{"the job", job, o, 30 * h, 29 * h, 200, true, 2},
+		{"a start that is some minutes late", job, o, 30*h - 4*m, 29 * h, 200, true, 2},
+		{"a job that runs", job, o, 30 * h, 0, 200, true, 1},
+		{"a wrong start", job, o, 29*h + 30*m, 29 * h, 200, false, 2},
+		{"no start in the logs", noStart, o, 30 * h, 29 * h, 200, false, 2},
+		{"a start with no proof", job, Origin{}, 30 * h, 29 * h, 200, false, 2},
+		{"the limit", job, o, 30 * h, 29 * h, 3, false, 2},
+		{"a job that ended now", with(m, "e"), o, 30 * h, m, 200, true, 1},
+	} {
+		now := time.Now()
+		at := func(age time.Duration) time.Time {
+			if age == 0 {
+				return time.Time{}
+			}
+			return now.Add(-age)
+		}
+		l := &jobLogs{lines: c.lines}
+		rs, whole, err := ReadJobSpan(t.Context(), l, c.origin, proj, "jobvm", at(c.start), at(c.end), "4242", c.max)
+		if err != nil || whole != c.whole || len(l.filters) != c.calls {
+			t.Errorf("%s: whole %v, %d calls, %v", c.name, whole, len(l.filters), err)
+		}
+		for _, f := range l.filters {
+			if !strings.Contains(f, `jsonPayload.job_id="4242"`) || !strings.Contains(f, `jsonPayload.install="jobvm"`) {
+				t.Errorf("%s: filter %s", c.name, f)
+			}
+		}
+		all, err := ReadJobEvents(t.Context(), &jobLogs{lines: c.lines}, c.origin, proj, "jobvm", now.Add(-14*24*h), "4242", c.max)
+		names := func(rs []events.Record) (s string) {
+			for _, r := range rs {
+				s += r.Reason + " "
+			}
+			return s
+		}
+		if err != nil || whole && names(rs) != names(all) {
+			t.Errorf("%s: %q, want %q, %v", c.name, names(rs), names(all), err)
+		}
+	}
+	// The limit of the late part: the job page tells it (console.jobLateHours).
+	rs, whole, err := ReadJobSpan(t.Context(), &jobLogs{lines: with(21*h, "rerun_failed")}, o, proj, "jobvm", time.Now().Add(-30*h), time.Now().Add(-29*h), "4242", 200)
+	if err != nil || !whole || len(rs) != len(job) || slices.ContainsFunc(rs, func(r events.Record) bool { return r.Reason == "rerun_failed" }) {
+		t.Errorf("an action 8 h after the end: %d events, whole %v, %v", len(rs), whole, err)
+	}
+	for _, bad := range []time.Duration{30 * h, 24 * h} {
+		if _, _, err := ReadJobSpan(t.Context(), &jobLogs{lines: job, bad: bad}, o, proj, "jobvm", time.Now().Add(-30*h), time.Now().Add(-29*h), "4242", 200); err == nil {
+			t.Errorf("no error of the part with the age %s", bad)
+		}
+	}
+}
+
 // The repositories are in the filter, so the limit counts only their events.
 func TestReadRepoEvents(t *testing.T) {
 	p := &pagedLogs{n: 3}
@@ -228,6 +353,13 @@ func TestReadRepoEvents(t *testing.T) {
 	}
 	if f := p.filters[0]; !strings.HasSuffix(f, ` AND jsonPayload.repo=("acme/web" OR "a\" OR \"b")`) {
 		t.Errorf("filter %s", f)
+	}
+	p = &pagedLogs{n: 3}
+	if err := ReadRepoEventsEach(t.Context(), p, Origin{}, proj, "jobvm", now, now.Add(time.Hour), "job.steps", "acme/web", 200, 1000, func(events.Record) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if f := p.filters[0]; !strings.HasSuffix(f, ` AND jsonPayload.repo=("acme/web")`) || !strings.Contains(f, "timestamp<=") {
+		t.Errorf("one repository until a time: %s", f)
 	}
 	if s := RepoClause([]string{"a/b"}, true); s != ` AND (jsonPayload.repo=("a/b") OR NOT jsonPayload.repo:*)` {
 		t.Errorf("with the events of no repository: %s", s)

@@ -98,7 +98,7 @@ func optimizerTools() []mcpTool {
 		if props, _ := t.InputSchema["properties"].(map[string]any); t.Name == "query_jobs" && props != nil {
 			props["limit"] = map[string]any{"type": "integer", "minimum": 1, "maximum": optimizewire.MaxQueryJobs, "default": factRows}
 		}
-		out = append(out, mcpTool{Name: t.Name, Title: toolTitle(t.Name), Description: cmp.Or(optimizerText[t.Name], t.Description), Input: shortInput(t.InputSchema),
+		out = append(out, mcpTool{Name: t.Name, Title: toolTitle(t.Name), Description: cmp.Or(optimizerText[t.Name], t.Description), Input: shortInput(t.Name, t.InputSchema),
 			ReadOnly: t.ReadOnly})
 	}
 	return out

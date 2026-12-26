@@ -48,6 +48,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/internal/statelane"
 	"github.com/jobvm/cli/provider"
 )
@@ -275,12 +276,29 @@ type countOp struct {
 
 // writeCounts writes the queued counts of key until the queue is empty.
 func (c *Counter) writeCounts(ctx context.Context, key, month string, q *countQueue) {
+	var batch []*countOp
+	defer func() {
+		if r := recover(); r != nil {
+			err := reqwork.Panic("the write of the job count", r)
+			c.qmu.Lock()
+			ops := append(batch, q.ops...)
+			q.ops, q.writing = nil, false
+			delete(c.queues, key)
+			c.qmu.Unlock()
+			for _, o := range ops {
+				select {
+				case o.done <- err:
+				default: // it has its answer
+				}
+			}
+		}
+	}()
 	for {
 		if provider.HasItemKeys(c.Store) { // GCS: one write a second on one object
 			c.gaps.Wait(ctx, key, CountWriteGap)
 		}
 		c.qmu.Lock()
-		batch := q.ops
+		batch = q.ops
 		q.ops = nil
 		if len(batch) == 0 {
 			q.writing = false

@@ -50,6 +50,9 @@ type Report struct {
 	// NoEquivalent counts the jobs without a GitHub-hosted equivalent
 	// (for example more than 96 vCPUs); their GitHub price is 0.
 	NoEquivalent int `json:"no_github_equivalent"`
+	// DataFrom is there when the period has more lines than the command reads:
+	// the numbers are then only for the time from DataFrom to Until.
+	DataFrom time.Time `json:"data_from,omitzero"`
 	// UnusedVMs counts the records of VMs that ran no job (an idle
 	// runner, the other VM of a hedge pair; provider.CostRecord.Unused).
 	// Their VM cost is in
@@ -224,6 +227,10 @@ func (r Report) WriteText(w io.Writer) error {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "The period ends now. \"jobvm cost report\" counts full UTC days without today, so its total is different.")
+	if !r.DataFrom.IsZero() {
+		fmt.Fprintf(w, "note: not complete. The period has too many cost lines, so the numbers are only for the time from %s. Use a shorter --since, or --repo OWNER/NAME.\n",
+			r.DataFrom.UTC().Format("2006-01-02 15:04 MST"))
+	}
 	if r.Note != "" {
 		fmt.Fprintln(w, "note: "+r.Note)
 	}

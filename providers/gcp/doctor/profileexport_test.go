@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jobvm/cli/internal/scrub"
 	"github.com/jobvm/cli/provider"
 )
 
@@ -66,8 +67,12 @@ func TestProfileExport(t *testing.T) {
 	f.set("GET", secretsAPI+exportSecret+"/versions", &HTTPError{Code: 404})
 	r = run(f)
 	want(t, r, provider.Fail, "does not exist")
-	if !strings.Contains(r.Fix, "gcloud secrets create pyro-headers") {
+	if !strings.Contains(r.Fix, "gcloud secrets create --data-file=- pyro-headers") {
 		t.Errorf("fix %q", r.Fix)
+	}
+	// The scrub of the output removes the text after a word such as "token".
+	if fix := strings.ReplaceAll(r.Fix, "pyro-headers", "pyro-token"); scrub.Text(fix) != fix {
+		t.Errorf("the scrub changes the command: %q", scrub.Text(fix))
 	}
 }
 

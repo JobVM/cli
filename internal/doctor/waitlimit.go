@@ -26,6 +26,8 @@ type waitLimit struct {
 	since   time.Time // the start of the wait, with waiting > 0
 	note    func(time.Duration)
 	paused  time.Time // the end of the wait that NotePause told last
+	short   bool      // WithShortWait: a pause of NotePause counts too
+	until   time.Time // WithWaitEnd: no wait ends later; zero: no such time
 }
 
 // ErrReadQuota is the error of a read that stops because the quota of
@@ -42,7 +44,50 @@ func WithQuotaWait(ctx context.Context, note func(wait time.Duration)) context.C
 	if _, ok := ctx.Value(waitLimitKey{}).(*waitLimit); ok {
 		return ctx
 	}
+	return NewQuotaWait(ctx, note)
+}
+
+// NewQuotaWait is WithQuotaWait with a new limit, also when ctx has one. It is
+// for each command or call of a process that does more than one, for example
+// "jobvm mcp": a call must not use the limit of the next one.
+func NewQuotaWait(ctx context.Context, note func(wait time.Duration)) context.Context {
 	return context.WithValue(ctx, waitLimitKey{}, &waitLimit{left: MaxQuotaWait, note: note})
+}
+
+// WithShortWait gives ctx the limit d for the waits of all its reads, in place
+// of the limit that ctx has. A pause before a call counts too (PauseFits). It
+// is for a command that can use a part of the data.
+func WithShortWait(ctx context.Context, d time.Duration) context.Context {
+	l := &waitLimit{left: d, short: true}
+	if old, ok := ctx.Value(waitLimitKey{}).(*waitLimit); ok {
+		l.note = old.note
+	}
+	return context.WithValue(ctx, waitLimitKey{}, l)
+}
+
+// WithWaitEnd is WithShortWait for a caller that has d in all: also the time
+// of the reads before a wait counts. Only a wait that would end later gives an
+// error. A read that needs no wait can take longer.
+func WithWaitEnd(ctx context.Context, d time.Duration) context.Context {
+	ctx = WithShortWait(ctx, d)
+	ctx.Value(waitLimitKey{}).(*waitLimit).until = time.Now().Add(d)
+	return ctx
+}
+
+// PauseFits tells if a read can wait d before its call.
+func PauseFits(ctx context.Context, d time.Duration) bool {
+	l, _ := ctx.Value(waitLimitKey{}).(*waitLimit)
+	if l == nil || !l.short {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return d <= l.left && !l.late(d)
+}
+
+// late tells if a wait of d ends after the time of WithWaitEnd.
+func (l *waitLimit) late(d time.Duration) bool {
+	return !l.until.IsZero() && time.Now().Add(d).After(l.until)
 }
 
 // QuotaWait waits d and tells if the caller can try again. It is false at
@@ -97,7 +142,7 @@ func (l *waitLimit) start(d time.Duration) bool {
 	if l.waiting > 0 {
 		left -= now.Sub(l.since)
 	}
-	if d > left {
+	if d > left || l.late(d) {
 		return false
 	}
 	if l.waiting == 0 {

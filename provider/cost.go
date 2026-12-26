@@ -139,6 +139,13 @@ type CostSource interface {
 	Estimates(ctx context.Context, q CostQuery) ([]CostRecord, error)
 }
 
+// PartCostSource is the optional port of a source with a limit of lines.
+type PartCostSource interface {
+	// DataFrom is the time from which the last call of Estimates has all lines.
+	// Zero: it has the full period.
+	DataFrom() time.Time
+}
+
 // BillingSource is the optional port for the real cost from a billing export.
 type BillingSource interface {
 	Billing(ctx context.Context, q CostQuery) ([]BillingRow, error)

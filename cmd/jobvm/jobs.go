@@ -17,6 +17,7 @@ import (
 
 	"github.com/jobvm/cli/internal/consoleapi"
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/plural"
 	"github.com/jobvm/cli/internal/textcut"
 )
 
@@ -35,8 +36,16 @@ var jobsUsage = docsurl.Links(`usage: jobvm jobs --project P [--view waiting|run
   the jobs that ended on these days. The canary jobs that JobVM starts to test
   the install are hidden, but a failed one is not. --canary show adds them.
 
-  Example:
+  --since today and --since yesterday are one UTC day: --from and --to with
+  this day. "--since 24h" counts back from now.
+
+  --json has at most --limit jobs. The number of all jobs that match is in
+  "total", not the length of the list.
+
+  Examples:
     jobvm jobs --project my-project --view failed --since 7d
+    jobvm jobs --project my-project --view failed --since today
+    jobvm jobs --project my-project --view failed --json | jq .total
 `)
 
 const jobsShowUsage = `usage: jobvm jobs show ID --project P [--attempt N] [--json]
@@ -112,7 +121,47 @@ func jobsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		}
 		return featureCmd(ctx, "jobs show", jobsShowUsage, consoleapi.JobSpec, map[string]string{"id": id}, args, out, printJob)
 	}
-	return featureCmd(ctx, "jobs", jobsUsage, consoleapi.JobsSpec, nil, args, out, printJobs)
+	return featureCmd(ctx, "jobs", jobsUsage, consoleapi.JobsSpec, nil, sinceDay(args, time.Now()), out, func(out io.Writer, c common, r consoleapi.Jobs) {
+		printJobs(out, c, r)
+		if len(r.Jobs) == 0 && len(r.Errors) == 0 && slices.ContainsFunc(args, func(a string) bool { return flagName(a) == "repo" }) {
+			fmt.Fprintf(out, "Is the name of the repository correct? %s lists the names.\n", c.cmd("\"jobvm repos\""))
+		}
+	})
+}
+
+// flagName is the name of a flag of the command line: --since=7d is since.
+func flagName(arg string) string {
+	if !strings.HasPrefix(arg, "-") {
+		return ""
+	}
+	s, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+	return s
+}
+
+// sinceDay changes "--since today" and "--since yesterday" to the UTC day in
+// --from and --to.
+func sinceDay(args []string, now time.Time) []string {
+	for i, a := range args {
+		if flagName(a) != "since" {
+			continue
+		}
+		_, v, one := strings.Cut(a, "=")
+		rest := args[i+1:]
+		if !one && len(rest) > 0 {
+			v, rest = rest[0], rest[1:]
+		}
+		day := now.UTC()
+		switch v {
+		case "today":
+		case "yesterday":
+			day = day.AddDate(0, 0, -1)
+		default:
+			return args
+		}
+		d := day.Format(time.DateOnly)
+		return slices.Concat(args[:i], []string{"--from", d, "--to", d}, rest)
+	}
+	return args
 }
 
 func jobTime(ms int64) string {
@@ -122,7 +171,20 @@ func jobTime(ms int64) string {
 	return (time.Duration(ms) * time.Millisecond).Round(time.Second).String()
 }
 
+// printHold tells first that no new job starts, and how to change it.
+func printHold(out io.Writer, h *consoleapi.Hold) {
+	if h == nil {
+		return
+	}
+	fmt.Fprintln(out, h.Text())
+	if s := h.SetText(); s != "" {
+		fmt.Fprintf(out, "%s Reason: %s\n", textcut.Printable(s), dash(textcut.Printable(h.Reason)))
+	}
+	fmt.Fprintf(out, "To start new jobs again: %s\n\n", textcut.Printable(h.Resume))
+}
+
 func printJobs(out io.Writer, c common, r consoleapi.Jobs) {
+	printHold(out, r.Hold)
 	n := r.Counts
 	last, _ := jobsPeriod(r.Covers, r.Since, r.From, r.To)
 	fmt.Fprintf(out, "Jobs of install %s, %s: %d waiting, %d running, %d failed, %s slow, %d in total\n", c.name, last, n.Waiting, n.Running, n.Failed, slowText(n.Slow, r.SlowWhy), n.All)
@@ -135,6 +197,9 @@ func printJobs(out io.Writer, c common, r consoleapi.Jobs) {
 		fmt.Fprintf(out, "JobVM does not have the jobs of all days from %s to %s.\n", r.From, r.To)
 	}
 	canaryNote(out, r.HiddenCanary)
+	if r.NoEnd > 0 {
+		fmt.Fprintf(out, "Jobs with no known end, not in this list: %d. See them with --view all --since 24h.\n", r.NoEnd)
+	}
 	if len(r.AtLeast) > 0 {
 		fmt.Fprintf(out, "Note: these numbers can be too low: %s.\n", strings.Join(r.AtLeast, ", "))
 	}
@@ -187,8 +252,8 @@ func printJobs(out io.Writer, c common, r consoleapi.Jobs) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", dash(j.JobID), dash(res), dash(j.Repo), dash(j.Name), jobTime(j.StartMS), jobTime(j.RunMS), cost, when, dash(j.Why))
 	}
 	tw.Flush()
-	if last := r.Offset + len(r.Jobs); last < r.Total {
-		fmt.Fprintf(out, "\n%d of %d jobs. The next ones: --offset %d.\n", len(r.Jobs), r.Total, last)
+	if s := r.NextPart(); s != "" {
+		fmt.Fprintln(out, "\n"+s)
 	}
 	fmt.Fprintf(out, "\n%s gives the cause and the next step of one job.\n", c.cmd("\"jobvm jobs show ID\""))
 }
@@ -210,6 +275,7 @@ func causeWord(k string) string {
 }
 
 func printJob(out io.Writer, c common, j consoleapi.Job) {
+	printHold(out, j.Hold)
 	printMarkerUse(out, j.MarkerUse)
 	fmt.Fprintf(out, "Job %s: %s\n", j.JobID, textcut.Printable(j.Result))
 	if j.Cause != "" {
@@ -222,7 +288,7 @@ func printJob(out io.Writer, c common, j consoleapi.Job) {
 	if j.Unchecked {
 		fmt.Fprintln(out, "Not checked: a VM of the project can write the event of this cause.")
 	}
-	if j.Next != "" {
+	if j.Next != "" && j.Hold == nil {
 		fmt.Fprintf(out, "Next step: %s\n", textcut.Printable(j.Next))
 	}
 	fmt.Fprintf(out, "%s / %s / %s", dash(j.Repo), dash(j.Workflow), dash(j.Name))
@@ -254,7 +320,8 @@ func printJob(out io.Writer, c common, j consoleapi.Job) {
 		fmt.Fprintf(out, "No usual values: %s\n", textcut.Printable(j.UsualMissing))
 	}
 	if j.SameError > 0 {
-		fmt.Fprintf(out, "%d other jobs have the same error in the last %d days: jobvm jobs --since 7d --view failed --error %s\n", j.SameError, j.SameDays, textcut.Printable(j.ErrorSig))
+		fmt.Fprintf(out, "%s of this repository had this error in the last %d days: %s\n", plural.N(j.SameError, "other job", "other jobs"), j.SameDays,
+			c.cmd(fmt.Sprintf("jobvm jobs --since 14d --view failed --repo %s --error %s", shellWord(textcut.Printable(j.Repo)), shellWord(textcut.Printable(j.ErrorSig)))))
 	}
 	for _, n := range j.Notes {
 		fmt.Fprintf(out, "%s.\n", textcut.Printable(strings.TrimSuffix(n, ".")))

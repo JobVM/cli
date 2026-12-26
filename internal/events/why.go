@@ -632,6 +632,11 @@ func explainSkip(r *Record) (Why, bool) {
 		return why("Google Cloud refused the access to the runner image "+r.text("image"), "wait: JobVM tries again for some minutes. Then check that the controller service account can use the image (jobvm doctor, gcp.image-aliases)")
 	case MaxParallel:
 		return why("the matrix is at its strategy.max-parallel ("+cmp.Or(r.text("max_parallel"), "limit")+")", nextWait+" when a job of the matrix ends")
+	case ParallelLaunch:
+		return why("another try of JobVM already starts the VM of the job", "wait 2 minutes, then look again. After 5 minutes, "+nextErrors)
+	case ZoneSilent:
+		return why("the VM of the job is in a zone of Google Cloud that does not answer ("+cmp.Or(r.text("silent_zone"), "zone")+"), and the job can use no other zone",
+			"wait: the job starts when the zone answers. To use more zones, remove `zone=` from runs-on, or add zones in main.tf and apply")
 	case SwapSpared, CountedElsewhere:
 		return why("another runner with the same labels is free for the job", nextWait+". After 10 minutes, "+nextErrors)
 	case Prestart:

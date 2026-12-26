@@ -111,11 +111,15 @@ func (c *Checker) projectRecords(ctx context.Context) (out provider.Result) {
 		res = warn(recordsFix, "the Cloud Monitoring read was denied %s ago: %s", age, s.Error)
 	case s.Status == projectrecords.StatusError:
 		res = warn("run gcloud run services logs read NAME-controller --project PROJECT --region REGION and look for \"project records\"", "the last Cloud Monitoring read %s ago failed: %s", age, s.Error)
+	case s.Status == projectrecords.StatusIncomplete:
+		res = warn("run jobvm events --event project.nat --since 24h to see the known part; the jobs are not affected", "the Cloud Monitoring read %s ago got only a part of the records: %s", age, s.Error)
 	case age > 3*projectrecords.DefaultInterval:
 		res = warn("check the controller logs for \"project records\" and the janitor schedule (gcp.janitor)",
 			"the last read is %s old (interval %s)", age, projectrecords.DefaultInterval)
 	case s.IAMStatus == projectrecords.StatusDenied:
 		res = warn(recordsFix, "the IAM recommender read was denied: %s", s.IAMError)
+	case s.IAMStatus == projectrecords.StatusIncomplete:
+		res = warn("run gcloud recommender recommendations list --recommender=google.iam.policy.Recommender --location=global --project=PROJECT to see all recommendations", "the IAM recommender read got only a part of the recommendations: %s", s.IAMError)
 	default:
 		res = pass("NAT and disk metrics read %s ago (%d VMs with records, %d gateways); %d IAM recommendations", age, s.VMs, s.Gateways, s.IAMRecs)
 	}

@@ -24,6 +24,7 @@ import (
 
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/reqwork"
 	"github.com/jobvm/cli/provider"
 )
@@ -469,8 +470,7 @@ func (l QuotaLine) Text() string {
 // ListQuotaPrefs lists the Compute Engine quota preferences of the project.
 func ListQuotaPrefs(ctx context.Context, api API, project string) ([]QuotaPref, error) {
 	var out []QuotaPref
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		u := quotasAPI + "projects/" + project + "/locations/global/quotaPreferences?pageSize=100"
 		if tok != "" {
 			u += "&pageToken=" + url.QueryEscape(tok)
@@ -494,7 +494,7 @@ func ListQuotaPrefs(ctx context.Context, api API, project string) ([]QuotaPref, 
 			Next string `json:"nextPageToken"`
 		}
 		if err := api.Get(ctx, u, &page); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, p := range page.QuotaPreferences {
 			if p.Service != computeService {
@@ -512,9 +512,10 @@ func ListQuotaPrefs(ctx context.Context, api API, project string) ([]QuotaPref, 
 			}
 			out = append(out, q)
 		}
-		if tok = page.Next; tok == "" {
-			break
-		}
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdateTime.After(out[j].UpdateTime) })
 	return out, nil

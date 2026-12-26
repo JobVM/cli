@@ -139,13 +139,13 @@ func NewHTTPAPI(ctx context.Context, quotaProject string) (*HTTPAPI, error) {
 	}
 	hc, err := gclient.New(ctx, 60*time.Second, opts...)
 	if err == nil {
-		return &HTTPAPI{Client: hc, QuotaProject: quotaProject, readers: cliEventReaders}, nil
+		return &HTTPAPI{Client: hc, QuotaProject: quotaProject, readers: cliEventReaders, pages: pageSlots{n: cliEventPages}, logs: logPace{bulk: cliCallsBulk}}, nil
 	}
 	token, gerr := gcloudToken(ctx)
 	if gerr != nil {
 		return nil, fmt.Errorf("no Google credentials (ADC: %v; gcloud: %v). Fix: gcloud auth application-default login", err, gerr)
 	}
-	return &HTTPAPI{Client: gclient.NoRedirect(&http.Client{Timeout: 60 * time.Second}), Token: token, QuotaProject: quotaProject, readers: cliEventReaders}, nil
+	return &HTTPAPI{Client: gclient.NoRedirect(&http.Client{Timeout: 60 * time.Second}), Token: token, QuotaProject: quotaProject, readers: cliEventReaders, pages: pageSlots{n: cliEventPages}, logs: logPace{bulk: cliCallsBulk}}, nil
 }
 
 // NewControllerAPI makes the client of the controller itself. A service
@@ -164,7 +164,7 @@ func NewControllerAPI(ctx context.Context, project string) (*HTTPAPI, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.readers = 0 // eventReaders: the memory of the controller
+	a.readers, a.pages.n, a.logs.bulk = 0, 0, 0 // eventReaders: the memory of the controller
 	return a, nil
 }
 
@@ -267,7 +267,15 @@ func (a *HTTPAPI) do(ctx context.Context, method, url string, in, out any) error
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	answer := io.LimitReader(resp.Body, 32<<20)
+	if p, ok := out.(*eventPage); ok && a.readers > 0 && resp.StatusCode/100 == 2 {
+		if err := p.decode(json.NewDecoder(answer)); err != nil {
+			return fmt.Errorf("read the answer: %w", err)
+		}
+		_, _ = io.Copy(io.Discard, answer) // the connection can then be used again
+		return nil
+	}
+	data, err := io.ReadAll(answer)
 	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Error struct {

@@ -252,6 +252,36 @@ func TestLogsFullGoneVMNoToken(t *testing.T) {
 	}
 }
 
+// The archive does not say that a VM is gone when its zone does not answer.
+// A silent zone of a region that the install does not use has no line.
+func TestLogsFullSilentZone(t *testing.T) {
+	const gone, there = "jobvm-777: the VM is gone", "so the VM can still be there"
+	svc := map[string]any{"name": "jobvm-controller", "template": map[string]any{"containers": []any{map[string]any{"env": []any{
+		map[string]any{"name": "JOBVM_OVERFLOW_REGIONS", "value": "us-east1"}}}}}}
+	for _, tc := range []struct {
+		zone, want string
+		svc        any
+	}{
+		{"us-central1-b", there, svc}, {"us-east1-b", there, svc}, {"asia-east1-a", gone, svc}, {"asia-east1-a", there, nil},
+	} {
+		f := newFakeAPI()
+		f.get[computeAPI+"projects/p1/aggregated/instances"] = map[string]any{"unreachables": []any{"zones/" + tc.zone}}
+		if tc.svc != nil {
+			f.get["https://run.googleapis.com/v2/projects/p1/locations/us-central1/services/jobvm-controller"] = tc.svc
+		}
+		d := fullDeps{API: f, GH: &core.GH{}, Now: time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)}
+		tgt, _ := parseTarget("jobvm", "777")
+		sum, err := writeFullLogs(context.Background(), d, common{project: "p1", region: "us-central1", name: "jobvm", provider: "gcp"}, tgt, time.Hour, filepath.Join(t.TempDir(), "out.tar.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := strings.Join(sum, "\n")
+		if no := map[string]string{gone: tc.zone, there: gone}[tc.want]; !strings.Contains(all, tc.want) || strings.Contains(all, no) {
+			t.Errorf("%s silent, service %v: want %q and not %q:\n%s", tc.zone, tc.svc != nil, tc.want, no, all)
+		}
+	}
+}
+
 func TestScrub(t *testing.T) {
 	for _, in := range []string{
 		"token ghp_abcdefghijklmnopqrstuvwxyz0123",

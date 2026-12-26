@@ -32,11 +32,20 @@ const controlUsage = `usage: jobvm control status|set-mode --project P [--region
                           the last changes, and the budget stop (--json)
   set-mode MODE --reason TEXT [--by NAME]
                           set the operator mode (writes the state object):
-    active    the default: new jobs get runners
+    active    the default, and to resume: new jobs get runners
     draining  running jobs finish; no new job VM, hedge, warm pool VM or
               pre-start VM; new jobs wait
     paused    draining, and also no free runner hand-out to a waiting job,
               and the warm pools shrink to zero
+
+  To pause is "set-mode paused", to drain is "set-mode draining", and to
+  resume is "set-mode active". The page of the console is "Pause and resume".
+
+  Examples:
+    Stop all new jobs:
+      jobvm control set-mode paused --reason "upgrade" --project my-project
+    Start them again (resume):
+      jobvm control set-mode active --reason "done" --project my-project
 `
 
 // controlStatus is the output of "jobvm control status --json".

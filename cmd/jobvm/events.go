@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/cost"
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/textcut"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
@@ -28,11 +29,23 @@ var eventSource = func(ctx context.Context, c common, since time.Time, event str
 	if c.provider != "gcp" {
 		return nil, fmt.Errorf("events supports the gcp provider; on a home lab, read the controller journal (jobvm_event lines)")
 	}
-	api, err := gcpdoctor.NewHTTPAPI(ctx, c.project)
+	client := c.client
+	if client == nil {
+		client = newClient(ctx, c)
+	}
+	api, err := client()
 	if err != nil {
 		return nil, err
 	}
-	return gcpdoctor.ReadRepoEvents(ctx, api, readOrigin(ctx, api, c), c.project, c.name, since, event, c.repos, c.andNoRepo, max, keep...)
+	origin := sync.OnceValue(func() gcpdoctor.Origin { return readOrigin(ctx, api, c) })
+	go origin()
+	return gcpdoctor.ReadRepoEventsFast(ctx, api, origin, c.project, c.name, since, event, c.repos, c.andNoRepo, c.partOK, max, keep...)
+}
+
+// newClient makes one client for the reads of a command. A client counts its
+// reads of Cloud Logging, so two clients would use the read quota two times.
+func newClient(ctx context.Context, c common) func() (*gcpdoctor.HTTPAPI, error) {
+	return sync.OnceValues(func() (*gcpdoctor.HTTPAPI, error) { return gcpdoctor.NewHTTPAPI(ctx, c.project) })
 }
 
 // readOrigin reads the event origin of the install. With no right to
@@ -85,6 +98,8 @@ type eventsReport struct {
 	// NoRepo counts the events with no repository, for each name. A report
 	// with --repo leaves them out.
 	NoRepo map[string]int `json:"events_with_no_repo,omitempty"`
+	// Oldest is the time of the oldest event of a truncated read.
+	Oldest time.Time `json:"oldest_read,omitzero"`
 }
 
 // allRead is the number of all events of the read.
@@ -95,6 +110,9 @@ func (r eventsReport) allRead() int {
 	}
 	return n
 }
+
+// eventsWait is the longest wait for the read quota without --max.
+const eventsWait = 10 * time.Second
 
 // eventsCmd is "jobvm events".
 func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
@@ -130,15 +148,31 @@ func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 	defer cancel()
 	from := time.Now().Add(-d)
 	c.andNoRepo = len(c.repos) > 0
-	rs, cut, err := readEvents(ctx, c, from, *event, *max)
+	keep := []string{"none"} // the counts need no details
+	if *list > 0 {
+		keep = nil
+	}
+	whole := false // the user asks for a number of events, so the command waits for them
+	fs.Visit(func(f *flag.Flag) { whole = whole || f.Name == "max" })
+	if !whole {
+		// A day of a busy install is more than one minute of the read quota.
+		// The newest events after some seconds are better than all of them, or an
+		// error, after two minutes.
+		ctx, c.partOK = core.WithShortWait(ctx, eventsWait), true
+	}
+	rs, cut, err := readEvents(ctx, c, from, *event, *max, keep...)
 	if err != nil {
 		return 1, err
+	}
+	var oldest time.Time // of all events of the read, also of those with no repository
+	if n := len(rs); cut && n > 0 {
+		oldest = rs[n-1].Time
 	}
 	var noRepo map[string]int
 	if c.andNoRepo {
 		rs, noRepo = splitNoRepo(rs)
 	}
-	rep := eventsReport{NoRepo: noRepo, Install: c.name, Since: from.UTC().Truncate(time.Second), Event: *event, Repos: c.repos, Read: len(rs),
+	rep := eventsReport{Oldest: oldest, NoRepo: noRepo, Install: c.name, Since: from.UTC().Truncate(time.Second), Event: *event, Repos: c.repos, Read: len(rs),
 		Truncated: cut, Counts: events.Summarize(rs)}
 	if *list > 0 {
 		rep.Events = rs[:min(*list, len(rs))]
@@ -155,7 +189,11 @@ func eventsCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 func printEvents(out io.Writer, rep eventsReport) {
 	fmt.Fprintf(out, "Decision events of install %s%s since %s: %d\n", rep.Install, ofRepos(rep.Repos), rep.Since.Format(time.RFC3339), rep.Read)
 	if rep.Truncated {
-		fmt.Fprintf(out, "Note: the read stopped at %d events (the newest). Older events are not in the counts; use --max or a shorter --since.\n", rep.allRead())
+		since := ""
+		if !rep.Oldest.IsZero() {
+			since = ", from " + rep.Oldest.UTC().Format("2006-01-02 15:04") + " UTC"
+		}
+		fmt.Fprintf(out, "Note: the read stopped at %d events (the newest%s). Older events are not in the counts; use a shorter --since or --event NAME. For more events, --max N waits for the read limit of Cloud Logging (about 45,000 events in one minute).\n", rep.allRead(), since)
 	}
 	if len(rep.NoRepo) > 0 {
 		fmt.Fprintln(out, noRepoText(rep.NoRepo))

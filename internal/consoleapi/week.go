@@ -46,6 +46,18 @@ type Measure struct {
 	Change *float64 `json:"change_percent"`
 	// Why tells why Value or Before is not known.
 	Why string `json:"why,omitempty"`
+	// Same compares only the days that both weeks have, when Before is nil
+	// because older days are missing.
+	Same *SameDays `json:"same_days,omitempty"`
+}
+
+// SameDays are the last Days days of the week against the same days of the
+// week before.
+type SameDays struct {
+	Days   int      `json:"days"`
+	Value  float64  `json:"value"`
+	Before float64  `json:"before"`
+	Change *float64 `json:"change_percent"` // as Measure.Change
 }
 
 // WeekDay is one day of the week.
@@ -118,6 +130,13 @@ func (m Measure) changeText(before string) string {
 	switch {
 	case m.Value == nil:
 		return m.Why
+	case m.Before == nil && m.Same != nil:
+		s := m.Same
+		x := Measure{Value: &s.Value, Before: &s.Before, Change: s.Change}
+		if s.Days == 1 {
+			return "the last day: " + x.Text() + ", " + x.ChangeText()
+		}
+		return fmt.Sprintf("the last %d days of both weeks: %s, %s", s.Days, x.Text(), x.ChangeText())
 	case m.Before == nil:
 		return "no comparison: " + m.Why
 	case *m.Value == *m.Before:

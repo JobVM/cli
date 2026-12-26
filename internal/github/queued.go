@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/jobvm/cli/internal/pages"
 )
 
 // QueuedJob is a workflow job that waits for a runner (status "queued").
@@ -40,6 +42,10 @@ type QueuedQuery struct {
 	// ExtraPages is the most job pages after the first page of each run
 	// (a run with more than 100 jobs), for all runs together.
 	ExtraPages int
+	// ExtraStart selects the first of the extra job pages of all runs
+	// (modulo their number). A caller that adds ExtraPages after each read
+	// gets all pages in turn. 0: the first page.
+	ExtraStart int
 }
 
 // MaxCalls is the most API calls of a read with the query q.
@@ -58,6 +64,9 @@ type QueuedRead struct {
 	Jobs                    []QueuedJob
 	Calls                   int
 	NextQueued, NextRunning int // the pages of the next read
+	// ExtraLeft is the number of job pages that this read did not get
+	// (more extra pages than ExtraPages).
+	ExtraLeft int
 }
 
 // maxSearchRuns is the most runs that GitHub returns for a list with a
@@ -102,7 +111,7 @@ func (c *Client) QueuedJobs(ctx context.Context, t Target, q QueuedQuery) (Queue
 			}
 		}
 	}
-	read := func(id int64, page int) (more bool, err error) {
+	read := func(id int64, page int) (total int, err error) {
 		var out struct {
 			Total int         `json:"total_count"`
 			Jobs  []QueuedJob `json:"jobs"`
@@ -110,34 +119,39 @@ func (c *Client) QueuedJobs(ctx context.Context, t Target, q QueuedQuery) (Queue
 		res.Calls++
 		path := fmt.Sprintf("%s/actions/runs/%d/jobs?filter=latest&per_page=100&page=%d", repo, id, page)
 		if err := c.do(ctx, t.InstallationID, http.MethodGet, path, nil, &out); err != nil {
-			return false, err
+			return 0, err
 		}
 		for _, j := range out.Jobs {
 			if j.Status == "queued" {
 				res.Jobs = append(res.Jobs, j)
 			}
 		}
-		return len(out.Jobs) > 0 && page*100 < out.Total, nil
+		if len(out.Jobs) == 0 {
+			return 0, nil
+		}
+		return out.Total, nil
 	}
 	// The first page of each run, then the other pages.
-	var long []int64
+	type jobPage struct {
+		run  int64
+		page int
+	}
+	var extra []jobPage
 	for _, id := range runs {
-		more, err := read(id, 1)
+		total, err := read(id, 1)
 		if err != nil {
 			return res, err
 		}
-		if more {
-			long = append(long, id)
+		for page := 2; (page-1)*100 < total; page++ {
+			extra = append(extra, jobPage{id, page})
 		}
 	}
-	extra := q.ExtraPages
-	for _, id := range long {
-		for page, more := 2, true; more && extra > 0; page++ {
-			extra--
-			var err error
-			if more, err = read(id, page); err != nil {
-				return res, err
-			}
+	n = min(max(q.ExtraPages, 0), len(extra))
+	res.ExtraLeft = len(extra) - n
+	for i := range n {
+		p := extra[(max(q.ExtraStart, 0)+i)%len(extra)]
+		if _, err := read(p.run, p.page); err != nil {
+			return res, err
 		}
 	}
 	return res, nil
@@ -154,17 +168,20 @@ type RunJob struct {
 }
 
 // runJobPages is the most pages that RunnerJob reads (100 jobs each).
-const runJobPages = 5
+const runJobPages = 10
 
 // RunnerJob returns the job of a workflow run that ran on the runner
 // with this name, or nil when no job of the run has this runner. It reads
-// all attempts of the run. The scale set intake uses it for the queue
+// all attempts of the run. When the run has more jobs than runJobPages
+// pages and the job is not in them, the error wraps pages.ErrIncomplete.
+// The scale set intake uses it for the queue
 // time: a scale set message can come without one (Pitlane #62).
 func (c *Client) RunnerJob(ctx context.Context, t Target, runID int64, runner string) (*RunJob, error) {
 	repo := "/repos/" + url.PathEscape(t.Owner) + "/" + url.PathEscape(t.Repo)
 	for page := 1; page <= runJobPages; page++ {
 		var out struct {
-			Jobs []RunJob `json:"jobs"`
+			Total int      `json:"total_count"`
+			Jobs  []RunJob `json:"jobs"`
 		}
 		path := fmt.Sprintf("%s/actions/runs/%d/jobs?filter=all&per_page=100&page=%d", repo, runID, page)
 		if err := c.do(ctx, t.InstallationID, http.MethodGet, path, nil, &out); err != nil {
@@ -175,9 +192,9 @@ func (c *Client) RunnerJob(ctx context.Context, t Target, runID int64, runner st
 				return &out.Jobs[i], nil
 			}
 		}
-		if len(out.Jobs) < 100 {
-			break
+		if len(out.Jobs) < 100 || out.Total > 0 && page*100 >= out.Total {
+			return nil, nil
 		}
 	}
-	return nil, nil
+	return nil, fmt.Errorf("%w: run %d has more than %d jobs", pages.ErrIncomplete, runID, runJobPages*100)
 }

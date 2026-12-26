@@ -23,10 +23,12 @@ import (
 
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/labels"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/quotaforecast"
 	"github.com/jobvm/cli/internal/quotawire"
 	"github.com/jobvm/cli/provider"
 	"github.com/jobvm/cli/providers/gcp/machine"
+	"github.com/jobvm/cli/providers/gcp/partial"
 )
 
 // preemptibleCPUs is the GCE quota of spot vCPUs. When a region has it
@@ -251,7 +253,7 @@ func (s *RegionalSource) familyLines(ctx context.Context, have, spot map[string]
 	if len(fam) == 0 {
 		return nil
 	}
-	used, err := s.familyUsage(ctx, spot)
+	used, silent, err := s.familyUsage(ctx, spot)
 	if err != nil {
 		// No usage: the family lines would count only our own inserts.
 		// Leave them out (fail open) and keep the Compute quotas.
@@ -259,6 +261,8 @@ func (s *RegionalSource) familyLines(ctx context.Context, have, spot map[string]
 		return nil
 	}
 	s.readOK("the instance list")
+	// A zone did not answer: the usage of its region is not known.
+	fam = slices.DeleteFunc(fam, func(l quotaforecast.Limit) bool { return len(inRegion(silent, l.Region)) > 0 })
 	for i := range fam {
 		fam[i].Usage, fam[i].HasUsage = used[fam[i].Region+"/"+fam[i].Metric], true
 	}
@@ -319,15 +323,13 @@ func (s *RegionalSource) hyperdiskLines(ctx context.Context, have map[string]boo
 // maxListPages is the most pages of one aggregated list (disks or
 // instances) for the usage of the view. One page has at most 500 items,
 // so the limit is 25,000 disks or VMs. A list with more pages gives
-// errTooManyPages, not a partial sum. A partial sum is too low, and the
+// pages.ErrIncomplete, not a partial sum. A partial sum is too low, and the
 // view would then let a launch start that the quota stops. With the
 // error, the caller gives no lines for the quota and logs a WARN once
 // (readFailed): the documented path of an unreadable usage. A higher
 // limit only moves the problem; the limit also stops a list whose page
 // token does not end.
 const maxListPages = 50
-
-var errTooManyPages = fmt.Errorf("the list has more than %d pages; the usage is not complete", maxListPages)
 
 // hyperdiskUsage sums the Hyperdisk Balanced disks of the project: the
 // size per region (REGION/HDB_TOTAL_GB), and the provisioned IOPS and
@@ -351,8 +353,7 @@ func (s *RegionalSource) hyperdiskUsage(ctx context.Context) (map[string]float64
 		}
 		return v
 	}
-	token := ""
-	for range maxListPages {
+	err := pages.Each(maxListPages, func(token string) (string, error) {
 		u := computeAPI + "projects/" + s.Project + "/aggregated/disks?maxResults=500&fields=" +
 			url.QueryEscape("items/*/disks(type,sizeGb,provisionedIops,provisionedThroughput),nextPageToken")
 		if token != "" {
@@ -370,7 +371,7 @@ func (s *RegionalSource) hyperdiskUsage(ctx context.Context) (map[string]float64
 			NextPageToken string `json:"nextPageToken"`
 		}
 		if err := s.API.Get(ctx, u, &resp); err != nil {
-			return nil, err
+			return "", err
 		}
 		for scope, it := range resp.Items {
 			zone, ok := strings.CutPrefix(scope, "zones/")
@@ -388,12 +389,12 @@ func (s *RegionalSource) hyperdiskUsage(ctx context.Context) (map[string]float64
 				}
 			}
 		}
-		if resp.NextPageToken == "" {
-			return used, nil
-		}
-		token = resp.NextPageToken
+		return resp.NextPageToken, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, errTooManyPages
+	return used, nil
 }
 
 // familyUsage sums the vCPUs of the VMs of the project per region and
@@ -412,17 +413,23 @@ func (s *RegionalSource) hyperdiskUsage(ctx context.Context) (map[string]float64
 //     limit above 0), spot and preemptible VMs "can only consume
 //     preemptible quota". The view does not count them in the family
 //     quota of that region. spot has these regions.
-func (s *RegionalSource) familyUsage(ctx context.Context, spot map[string]bool) (map[string]float64, error) {
-	used := map[string]float64{}
-	token := ""
-	for range maxListPages {
-		u := computeAPI + "projects/" + s.Project + "/aggregated/instances?maxResults=500&fields=" +
-			url.QueryEscape("items/*/instances(machineType,status,scheduling(provisioningModel,preemptible)),nextPageToken")
+//
+// silent has the zones that did not answer (package partial): the sum of their
+// regions is too low.
+func (s *RegionalSource) familyUsage(ctx context.Context, spot map[string]bool) (used map[string]float64, silent []string, err error) {
+	type warning struct {
+		Code string `json:"code"`
+	}
+	used = map[string]float64{}
+	err = pages.Each(maxListPages, func(token string) (string, error) {
+		u := computeAPI + "projects/" + s.Project + "/aggregated/instances?maxResults=500&returnPartialSuccess=true&fields=" +
+			url.QueryEscape("unreachables,warning/code,items/*/warning/code,items/*/instances(machineType,status,scheduling(provisioningModel,preemptible)),nextPageToken")
 		if token != "" {
 			u += "&pageToken=" + url.QueryEscape(token)
 		}
 		var resp struct {
 			Items map[string]struct {
+				Warning   warning `json:"warning"`
 				Instances []struct {
 					MachineType string `json:"machineType"`
 					Status      string `json:"status"`
@@ -432,16 +439,20 @@ func (s *RegionalSource) familyUsage(ctx context.Context, spot map[string]bool) 
 					} `json:"scheduling"`
 				} `json:"instances"`
 			} `json:"items"`
-			NextPageToken string `json:"nextPageToken"`
+			NextPageToken string   `json:"nextPageToken"`
+			Unreachables  []string `json:"unreachables"`
+			Warning       warning  `json:"warning"`
 		}
 		if err := s.API.Get(ctx, u, &resp); err != nil {
-			return nil, err
+			return "", err
 		}
+		p := partial.Page{Unreachables: resp.Unreachables, Warning: resp.Warning.Code, Zones: map[string]string{}}
 		for scope, it := range resp.Items {
 			zone, ok := strings.CutPrefix(scope, "zones/")
 			if !ok {
 				continue
 			}
+			p.Zones[scope] = it.Warning.Code
 			for _, in := range it.Instances {
 				switch in.Status {
 				case "TERMINATED", "STOPPED", "SUSPENDED":
@@ -459,12 +470,13 @@ func (s *RegionalSource) familyUsage(ctx context.Context, spot map[string]bool) 
 				used[region+"/"+strings.ToUpper(f)+"_CPUS"] += float64(machine.CPUs(mt))
 			}
 		}
-		if resp.NextPageToken == "" {
-			return used, nil
-		}
-		token = resp.NextPageToken
+		silent = partial.Merge(silent, p.Silent(func(string) bool { return true }))
+		return resp.NextPageToken, nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil, errTooManyPages
+	return used, silent, nil
 }
 
 // KeyForMetric returns the quota key of a regional metric of the view:

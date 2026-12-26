@@ -52,6 +52,27 @@ func TestTimeline(t *testing.T) {
 	if len(tl.ClockSuspect) != 0 {
 		t.Errorf("clock suspect %v", tl.ClockSuspect)
 	}
+	// A slow insert: GCE wrote the start time (30 s) after the guest
+	// kernel started (18 s). The insert ends at the kernel start, no
+	// phase is missing, and the sum stays the total.
+	p = Points{Created: sec(0), Webhook: sec(3), Launch: sec(3.2), InsertDone: sec(30), Kernel: sec(18),
+		Agent: sec(22), Registered: sec(26), Assigned: sec(27), Ended: sec(85), Deleted: sec(86)}
+	tl = p.Timeline()
+	if !tl.Complete() || tl.Phases[PhaseVMInsert] != 14800 || tl.Phases[PhaseVMProvision] != 0 {
+		t.Errorf("a late start time: missing %v, phases %v", tl.Missing, tl.Phases)
+	}
+	var sum int64
+	for _, ms := range tl.Phases {
+		sum += ms
+	}
+	if sum != 86000 {
+		t.Errorf("a late start time: the sum is %d ms, want 86000", sum)
+	}
+	// A VM that resumed for the job: its kernel started before the launch.
+	p.Kernel = sec(1)
+	if tl = p.Timeline(); !slices.Equal(tl.Missing, []string{PhaseVMProvision}) || tl.Phases[PhaseVMInsert] != 26800 {
+		t.Errorf("a resumed VM: missing %v, phases %v", tl.Missing, tl.Phases)
+	}
 	// A guest clock 30 s behind: the agent starts before the kernel and
 	// the runner registers before the agent. A phase of -1 s is skew.
 	p = Points{Created: sec(0), Webhook: sec(3), Launch: sec(3.2), InsertDone: sec(15), Kernel: sec(18),

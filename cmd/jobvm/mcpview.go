@@ -455,6 +455,10 @@ func trendsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 	if d.Now.Started == 0 {
 		v.Answer = "The start time of the jobs is not known."
 	}
+	var r consoleapi.TrendReport
+	if json.Unmarshal(b, &r) == nil {
+		v.Answer = strings.Join(append([]string{v.Answer}, r.NotAllJobs()...), " ")
+	}
 	v.Tiles = []viewTile{
 		{Label: "Start time, median", Value: secs(d.Now.Started, d.Now.StartP50), Note: "before: " + secs(d.Before.Started, d.Before.StartP50)},
 		{Label: "Run time, median", Value: secs(d.Now.Ran, d.Now.RunP50), Note: "before: " + secs(d.Before.Ran, d.Before.RunP50)},
@@ -511,11 +515,12 @@ func fleetView(b json.RawMessage, _ map[string]any) (*viewSpec, error) {
 	}
 	var d struct {
 		ReadAt      time.Time `json:"read_at"`
-		Error, Next string
-		Held        string
+		Error, Held string
+		Next        string `json:"next_step"`
 		Install     *limit
 		Fleets      []limit
-		Waiting     *int `json:"jobs_waiting"`
+		Waiting     *int                  `json:"jobs_waiting"`
+		Oldest      *consoleapi.FleetWait `json:"longest_wait"`
 		VMs         []struct {
 			Name, Repo, Job, Zone, State, Note string
 			Type                               string `json:"machine_type"`
@@ -560,6 +565,11 @@ func fleetView(b json.RawMessage, _ map[string]any) (*viewSpec, error) {
 				verb = " waits for a place."
 			}
 			v.Answer += " " + count(*d.Waiting, "job") + verb
+			if d.Oldest != nil {
+				if s := d.Oldest.Text(); s != "" {
+					v.Answer += " The longest wait: " + s + "."
+				}
+			}
 		}
 	}
 	if d.Install.Full {
@@ -637,6 +647,7 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		From, To string
 		Covers   string
 		Canary   int `json:"hidden_canary"`
+		NoEnd    int `json:"no_end"`
 		Total    int
 		Offset   int
 		Unknown  []string
@@ -675,6 +686,9 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		Answer: fmt.Sprintf("%s failed, %s wait, %s run. The period has %s.", n("failed", d.Counts.Failed), n("waiting", d.Counts.Waiting), n("running", d.Counts.Running), count(d.Counts.All, "job"))}
 	if d.Counts.All == 0 && len(d.Errors) == 0 {
 		v.Answer = "There are no jobs in this period."
+		if slices.Contains(d.Unknown, "all") {
+			v.Answer = "JobVM does not know the jobs of this period."
+		}
 	}
 	for _, s := range []struct {
 		label, name string
@@ -730,6 +744,9 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		v.Notes = append(v.Notes, d.SlowWhy+". A slow job can have no mark yet.")
 	}
 	canaryView(v, d.Canary)
+	if d.NoEnd > 0 {
+		v.Notes = append(v.Notes, count(d.NoEnd, "job")+" not in this list: the end is not known (view=all and since=24h show them).")
+	}
 	if d.CostJobs > 0 {
 		v.Notes = append(v.Notes, fmt.Sprintf("The cost is known for %d of %s: %.2f USD (an estimate).", d.CostJobs, count(d.Total, "job"), d.CostUSD))
 	}

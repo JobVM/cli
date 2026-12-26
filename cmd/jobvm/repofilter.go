@@ -4,15 +4,20 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/events"
 	"github.com/jobvm/cli/internal/optimizewire"
+	"github.com/jobvm/cli/internal/progress"
 	"github.com/jobvm/cli/internal/span30"
 )
 
@@ -28,12 +33,39 @@ func (c common) wantsRepo(repo string) bool {
 // report needs; none: all details.
 func readEvents(ctx context.Context, c common, since time.Time, event string, max int, keep ...string) (rs []events.Record, truncated bool, err error) {
 	rs, err = eventSource(ctx, c, since, event, max, keep...)
-	if err != nil {
-		return nil, false, err
+	if c.partOK && len(rs) > 0 && errors.Is(err, core.ErrReadQuota) {
+		err, truncated = nil, true // the newest events, without a hole
 	}
-	truncated = len(rs) >= max
+	if err != nil {
+		return nil, false, quotaHint(ctx, err)
+	}
+	truncated = truncated || len(rs) >= max
 	// The Cloud Logging filter has the repositories already.
 	return slices.DeleteFunc(rs, func(r events.Record) bool { return !c.wantsRepo(r.Repo) && (r.Repo != "" || !c.andNoRepo) }), truncated, nil
+}
+
+// readSpec is one read of a report that needs two events.
+type readSpec struct {
+	event events.Name
+	keep  []string
+}
+
+type eventsOf struct {
+	rs  []events.Record
+	cut bool
+	err error
+}
+
+// readTwo runs two reads at the same time, with one progress line.
+func readTwo(ctx context.Context, c common, since time.Time, max int, a, b readSpec) (out [2]eventsOf, err error) {
+	ctx, _ = progress.Reading(ctx, "reads job events")
+	c.client = newClient(ctx, c)
+	var wg sync.WaitGroup
+	for i, r := range []readSpec{a, b} {
+		wg.Go(func() { out[i].rs, out[i].cut, out[i].err = readEvents(ctx, c, since, string(r.event), max, r.keep...) })
+	}
+	wg.Wait()
+	return out, cmp.Or(out[0].err, out[1].err)
 }
 
 // cutWindow is the window of a read of readEvents: a truncated read starts

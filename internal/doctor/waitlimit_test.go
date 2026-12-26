@@ -48,3 +48,19 @@ func TestQuotaWait(t *testing.T) {
 		}
 	})
 }
+
+// TestWithWaitEnd: no wait ends after the time of the call, also when the
+// reads before it, or a pause, used the time.
+func TestWithWaitEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		notes := 0
+		ctx := WithWaitEnd(WithQuotaWait(t.Context(), func(time.Duration) { notes++ }), 45*time.Second)
+		time.Sleep(20 * time.Second) // reads
+		if PauseFits(ctx, 26*time.Second) || QuotaWait(ctx, 26*time.Second) || !PauseFits(ctx, 25*time.Second) {
+			t.Error("a wait ends after 45 s")
+		}
+		if !QuotaWait(ctx, 20*time.Second) || QuotaWait(ctx, 10*time.Second) || !QuotaWait(ctx, 5*time.Second) || notes != 2 {
+			t.Errorf("waits after 20 s of reads: %d notes", notes)
+		}
+	})
+}

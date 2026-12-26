@@ -34,6 +34,7 @@ import (
 
 	"github.com/jobvm/cli/internal/docsurl"
 	core "github.com/jobvm/cli/internal/doctor"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/textcut"
 	"github.com/jobvm/cli/provider"
 	gcpdoctor "github.com/jobvm/cli/providers/gcp/doctor"
@@ -484,8 +485,7 @@ func (r *uninstallReads) take(kind string, items []gceItem, id string) {
 func installBuckets(ctx context.Context, api gcpdoctor.API, c common) ([]string, error) {
 	re := regexp.MustCompile(`^` + regexp.QuoteMeta(c.name) + `-(artifacts|cache|profiles)-` + regexp.QuoteMeta(c.project) + `-[0-9a-f]+$`)
 	var out []string
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var page struct {
 			Items []struct {
 				Name string `json:"name"`
@@ -497,27 +497,27 @@ func installBuckets(ctx context.Context, api gcpdoctor.API, c common) ([]string,
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &page); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, b := range page.Items {
 			if re.MatchString(b.Name) {
 				out = append(out, b.Name)
 			}
 		}
-		if tok = page.Next; tok == "" {
-			sort.Strings(out)
-			return out, nil
-		}
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("more than 20 pages")
+	sort.Strings(out)
+	return out, nil
 }
 
 // installRegistries returns the image repositories in the region with the
 // label of the install. The Terraform module makes them.
 func installRegistries(ctx context.Context, api gcpdoctor.API, c common, id string) ([]string, error) {
 	var out []string
-	tok := ""
-	for range 20 {
+	err := pages.Each(20, func(tok string) (string, error) {
 		var page struct {
 			Repositories []struct {
 				Name   string            `json:"name"`
@@ -530,19 +530,20 @@ func installRegistries(ctx context.Context, api gcpdoctor.API, c common, id stri
 			u += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, u, &page); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, r := range page.Repositories {
 			if r.Labels[provider.LabelInstall] == id {
 				out = append(out, path.Base(r.Name))
 			}
 		}
-		if tok = page.Next; tok == "" {
-			sort.Strings(out)
-			return out, nil
-		}
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("more than 20 pages")
+	sort.Strings(out)
+	return out, nil
 }
 
 // readDataset counts the tables of a dataset. No dataset gives no name.
@@ -885,12 +886,12 @@ func (p *uninstallPlan) print(out io.Writer) {
 
 // listGCE reads a Compute Engine list (global or aggregated) with a
 // filter, at most 20 pages. note names what the list did not read: the
-// unreachable zones of an aggregated list, or the pages after the 20th.
+// unreachable zones of an aggregated list, or the other pages of a list
+// that does not end.
 func listGCE(ctx context.Context, api gcpdoctor.API, u, filter string) (items []gceItem, note string, err error) {
 	var all []gceItem
 	var unreachable []string
-	tok := ""
-	for range 20 {
+	err = pages.Each(20, func(tok string) (string, error) {
 		var page struct {
 			Items        json.RawMessage `json:"items"`
 			Next         string          `json:"nextPageToken"`
@@ -904,24 +905,25 @@ func listGCE(ctx context.Context, api gcpdoctor.API, u, filter string) (items []
 			q += "&pageToken=" + url.QueryEscape(tok)
 		}
 		if err := api.Get(ctx, q, &page); err != nil {
-			return nil, "", err
+			return "", err
 		}
 		items, err := gceItems(page.Items)
 		if err != nil {
-			return nil, "", err
+			return "", err
 		}
 		all = append(all, items...)
 		unreachable = append(unreachable, page.Unreachables...)
-		if tok = page.Next; tok == "" {
-			break
-		}
+		return page.Next, nil
+	})
+	if err != nil && !errors.Is(err, pages.ErrIncomplete) {
+		return nil, "", err
 	}
 	var n []string
 	if len(unreachable) > 0 {
 		n = append(n, "the zones "+strings.Join(unreachable, " ")+" did not answer; run the dry run again")
 	}
-	if tok != "" {
-		n = append(n, "more than 20 pages; the list is not complete")
+	if err != nil {
+		n = append(n, err.Error())
 	}
 	return all, strings.Join(n, "; "), nil
 }

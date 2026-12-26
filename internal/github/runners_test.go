@@ -6,11 +6,14 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+
+	"github.com/jobvm/cli/internal/pages"
 )
 
 // TestListRunnersPages: 250 runners give 3 page calls, and all runners.
@@ -37,5 +40,30 @@ func TestListRunnersPages(t *testing.T) {
 	}
 	if len(rs) != 250 || calls != 3 || rs[249].Name != "jobvm-249" || !rs[0].Busy {
 		t.Fatalf("%d runners in %d calls", len(rs), calls)
+	}
+}
+
+// A target with more runners than the limit gives the known part and an
+// error, not a short list that looks complete. A target with exactly the
+// limit is complete.
+func TestListRunnersTooMany(t *testing.T) {
+	for _, tc := range []struct {
+		total int
+		short bool
+	}{{MaxRunnerPages * 100, false}, {MaxRunnerPages*100 + 1, true}} {
+		calls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			json.NewEncoder(w).Encode(map[string]any{"total_count": tc.total, "runners": make([]Runner, 100)})
+		}))
+		c := &Client{BaseURL: srv.URL, Tokens: StaticToken("x"), HTTP: srv.Client()}
+		rs, err := c.ListRunners(context.Background(), Target{Owner: "acme", Repo: "web", InstallationID: 1})
+		srv.Close()
+		if errors.Is(err, pages.ErrIncomplete) != tc.short || (err != nil) != tc.short {
+			t.Errorf("%d runners: error %v, want incomplete %v", tc.total, err, tc.short)
+		}
+		if len(rs) != MaxRunnerPages*100 || calls != MaxRunnerPages {
+			t.Errorf("%d runners: got %d in %d calls", tc.total, len(rs), calls)
+		}
 	}
 }

@@ -75,6 +75,7 @@ type whyInput struct {
 	vmLines  int
 	ctl      []gcpdoctor.LogEntry // newest first
 	readJob  jobReader
+	facts    func() *gcpdoctor.Facts // the install
 }
 
 // useInstallLabels makes the CLI read the labels as the controller of the
@@ -90,17 +91,16 @@ func useInstallLabels(l *provider.LabelSettings) {
 }
 
 // printJobPage tells where the output of the steps is. JobVM never has it.
-func printJobPage(ctx context.Context, api gcpdoctor.API, c common, jobURL string, r events.Record, out io.Writer) {
+func printJobPage(in whyInput, r events.Record, out io.Writer) {
 	if r.Details["forge"] == "gitlab" {
 		fmt.Fprintln(out, "step output: only on GitLab, on the page of the job")
 		return
 	}
-	page := reJobURL.FindString(jobURL)
+	page := reJobURL.FindString(in.url)
 	if page == "" {
 		h, err := cliHost("")
 		if strings.TrimSpace(os.Getenv("JOBVM_GITHUB_HOST")) == "" {
-			f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
-			h, err = cliHost(f.Get("JOBVM_GITHUB_HOST", ""))
+			h, err = cliHost(in.facts().Get("JOBVM_GITHUB_HOST", ""))
 		}
 		if err == nil {
 			page = jobend.JobPage(h.Name(), r)
@@ -139,7 +139,7 @@ func printWhy(ctx context.Context, api gcpdoctor.API, c common, in whyInput, out
 			show(w)
 		}
 		if failed >= 0 {
-			printJobPage(ctx, api, c, in.url, rs[failed], out)
+			printJobPage(in, rs[failed], out)
 		}
 		if ok {
 			return
@@ -148,7 +148,7 @@ func printWhy(ctx context.Context, api gcpdoctor.API, c common, in whyInput, out
 	if in.vmLines+len(in.ctl) > 0 {
 		return // the lines of a job that ran, or lines with no known reason
 	}
-	f := gcpdoctor.Discover(ctx, api, provider.DoctorOptions{Name: c.name, Project: c.project, Region: c.region})
+	f := in.facts()
 	if noInstall(f) {
 		fmt.Fprintf(out, "no line of %s: %v\n", in.arg, noService(f, c))
 	}

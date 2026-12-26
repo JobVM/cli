@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jobvm/cli/internal/docsurl"
+	"github.com/jobvm/cli/internal/pages"
 	"github.com/jobvm/cli/internal/workerpoolwire"
 	"github.com/jobvm/cli/provider"
 )
@@ -57,7 +58,10 @@ func (s apiState) ListKeys(ctx context.Context, prefix string) ([]string, error)
 func listStateKeys(ctx context.Context, api API, root, bucket, dir, prefix string) ([]string, error) {
 	q := url.Values{"prefix": {dir + prefix}, "fields": {"items/name,nextPageToken"}, "maxResults": {"1000"}}
 	var keys []string
-	for range 100 {
+	err := pages.Each(100, func(tok string) (string, error) {
+		if tok != "" {
+			q.Set("pageToken", tok)
+		}
 		var page struct {
 			Items []struct {
 				Name string `json:"name"`
@@ -65,19 +69,19 @@ func listStateKeys(ctx context.Context, api API, root, bucket, dir, prefix strin
 			Next string `json:"nextPageToken"`
 		}
 		if err := api.Get(ctx, root+"b/"+url.PathEscape(bucket)+"/o?"+q.Encode(), &page); err != nil {
-			return nil, err
+			return "", err
 		}
 		for _, it := range page.Items {
 			if k, ok := strings.CutSuffix(it.Name, ".json"); ok {
 				keys = append(keys, strings.TrimPrefix(k, dir))
 			}
 		}
-		if page.Next == "" {
-			return keys, nil
-		}
-		q.Set("pageToken", page.Next)
+		return page.Next, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the state keys of the bucket: %w", err)
 	}
-	return nil, errors.New("the state bucket has too many keys to list")
+	return keys, nil
 }
 
 // Put implements provider.StateStore. The doctor never writes.

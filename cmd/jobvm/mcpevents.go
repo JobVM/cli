@@ -124,7 +124,7 @@ func (e *eventServer) read(ctx context.Context, since time.Time, names string) (
 	now := e.now()
 	if r.at.IsZero() || now.Sub(r.at) >= eventPollEvery/3 || since.Before(r.from) {
 		err := reqwork.Catch("the read of the events", func() (err error) {
-			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			ctx, cancel := context.WithTimeout(withQuotaNote(ctx), time.Minute)
 			defer cancel()
 			rs, err = e.Read(ctx, since, names, eventReadMax)
 			return err

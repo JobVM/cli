@@ -209,3 +209,24 @@ func TestStatusServiceNotRead(t *testing.T) {
 		t.Errorf("console off: %s", b)
 	}
 }
+
+// A zone that does not answer: the list has the other VMs, and the text and
+// the JSON name the zone. The old fields stay. A zone of another region is
+// not in the status.
+func TestStatusSilentZone(t *testing.T) {
+	f := statusFake()
+	f.get[statusVMs].(map[string]any)["unreachables"] = []any{"https://www.googleapis.com/compute/v1/projects/acme-ci-123/zones/us-central1-b", "zones/us-east1-b"}
+	out, _, err := slowStatus(t, f)
+	if err != nil || !strings.Contains(out, "VMs: 1\n  The list is not complete: no answer from us-central1-b.\n  A VM there can exist and run its job. Run jobvm status again later.\nvm1 RUNNING\n") {
+		t.Errorf("error %v, output:\n%s", err, out)
+	}
+	c := common{provider: "gcp", project: "acme-ci-123", region: "us-central1", name: "ci"}
+	r, err := readStatus(t.Context(), f, nil, "", c)
+	b, _ := json.Marshal(r)
+	if err != nil || !strings.Contains(string(b), `"vms_silent_zones":["us-central1-b"]`) || !strings.Contains(string(b), `"vms":[{"name":"vm1"`) || strings.Contains(string(b), "vms_error") {
+		t.Errorf("%v: %s", err, b)
+	}
+	if r, err = readStatus(t.Context(), statusFake(), nil, "", c); err != nil || r.VMsSilentZones != nil {
+		t.Errorf("all zones answer: %v %v", r.VMsSilentZones, err)
+	}
+}

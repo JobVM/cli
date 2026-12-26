@@ -17,17 +17,19 @@ import (
 // statusReport is the JSON output of jobvm status. The texts of a user
 // (job names, labels) are as GitHub gives them.
 type statusReport struct {
-	Install     string          `json:"install"`
-	Project     string          `json:"project"`
-	Region      string          `json:"region"`
-	ConsoleURL  string          `json:"console_url,omitempty"` // "" with no ConsoleErr: the console is off
-	ConsoleErr  string          `json:"console_error,omitempty"`
-	VMs         []statusVM      `json:"vms"`
-	VMsError    string          `json:"vms_error,omitempty"`
-	Tasks       []statusTask    `json:"tasks"`
-	TasksError  string          `json:"tasks_error,omitempty"`
-	Queued      []statusRepoJob `json:"queued_jobs"` // one for each --repo
-	QueuedError string          `json:"queued_jobs_error,omitempty"`
+	Install    string     `json:"install"`
+	Project    string     `json:"project"`
+	Region     string     `json:"region"`
+	ConsoleURL string     `json:"console_url,omitempty"` // "" with no ConsoleErr: the console is off
+	ConsoleErr string     `json:"console_error,omitempty"`
+	VMs        []statusVM `json:"vms"`
+	VMsError   string     `json:"vms_error,omitempty"`
+	// VMsSilentZones: the zones that gave no answer. VMs has no VM of them.
+	VMsSilentZones []string        `json:"vms_silent_zones,omitempty"`
+	Tasks          []statusTask    `json:"tasks"`
+	TasksError     string          `json:"tasks_error,omitempty"`
+	Queued         []statusRepoJob `json:"queued_jobs"` // one for each --repo
+	QueuedError    string          `json:"queued_jobs_error,omitempty"`
 }
 
 type statusVM struct {

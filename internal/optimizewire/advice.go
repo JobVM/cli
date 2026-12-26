@@ -198,7 +198,7 @@ var kinds = map[string]kindAdvice{
 		"Look for a second set of runners with the same labels: it can take the jobs.",
 		"Look for workflows that cancel many jobs before they start."}},
 	"runner_idle": {head: say("vms", "%.0f VMs waited and got no job"), effect: noJobCost, steps: []string{
-		"Set a shorter time for idle_limit in the Terraform module: a VM without a job then stops earlier.",
+		"Set a shorter time for idle_limit in main.tf (the Terraform module): a VM without a job then stops earlier. To see its value now: jobvm settings",
 		"If this install has a warm pool, make it smaller."}},
 	"max_age": {head: say("vms", "%.0f VMs ran until their maximum age"), effect: "A job that hangs keeps its VM for hours, and you pay for it.", steps: []string{
 		"Look for jobs that hang: they run much longer than usual.",

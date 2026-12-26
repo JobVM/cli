@@ -35,7 +35,8 @@ const (
 	// PhaseQueueTask: the webhook (or the swap check) to the start of the launch task.
 	PhaseQueueTask = "queue_task"
 	// PhaseVMInsert: the start of the launch task to the end of the VM
-	// insert (the provider start time of the VM).
+	// insert (the provider start time of the VM, or the guest kernel start
+	// when that is earlier).
 	PhaseVMInsert = "vm_insert"
 	// PhaseVMProvision: the end of the VM insert to the guest kernel start.
 	PhaseVMProvision = "vm_provision"
@@ -174,8 +175,17 @@ func (p Points) Timeline() Timeline {
 			names = append([]string{PhaseRunnerSwap}, Phases[1:]...)
 		}
 	}
+	// When the insert is slow, GCE can write the start time of the VM after
+	// the guest kernel started (measured 2026-12-25: 2 % of the amd64 jobs
+	// and 10 % of the arm64 jobs). The VM exists when its kernel starts, so
+	// the insert ends there. A kernel start before the launch is another
+	// case: a VM that resumes or a pool VM.
+	inserted := p.InsertDone
+	if !p.Launch.IsZero() && p.Kernel.After(p.Launch) && p.Kernel.Before(inserted) {
+		inserted = p.Kernel
+	}
 	ends := [][2]time.Time{
-		{p.Created, cause}, {cause, p.Launch}, {p.Launch, p.InsertDone}, {p.InsertDone, p.Kernel},
+		{p.Created, cause}, {cause, p.Launch}, {p.Launch, inserted}, {inserted, p.Kernel},
 		{p.Kernel, p.Agent}, {p.Agent, p.Registered}, {p.Registered, p.Assigned}, {p.Assigned, p.Ended},
 		{p.Ended, p.Deleted},
 	}
