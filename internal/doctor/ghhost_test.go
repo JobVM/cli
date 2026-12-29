@@ -41,7 +41,7 @@ func TestHostCheckGHES(t *testing.T) {
 		{"3.9.12", "", provider.Fail, "JobVM needs 3.10 or later"},
 		{"3.10.0", "", provider.Pass, "no known minimum runner version"},
 		{"3.22.1", "2.338.2", provider.Pass, "needs actions/runner 2.334.0 or later"},
-		{"3.22.1", "2.330.0", provider.Warn, "older than 2.334.0"},
+		{"3.22.1", "2.330.0", provider.Warn, "the setting runner_version 2.330.0 is older than 2.334.0"},
 		{"enterprise", "", provider.Warn, "is not a version"},
 	} {
 		srv, outside := fakeGHES(t, c.version)

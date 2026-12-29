@@ -474,6 +474,7 @@ const (
 	// job.failure: the failure classes of internal/jobend (also
 	// max_hours and cancelled above)
 	RunnerLost     Reason = "runner_lost"
+	RunnerCrashed  Reason = "runner_crashed"
 	Preempted      Reason = "preempted"
 	VMNeverStarted Reason = "vm_never_started"
 	OOMKill        Reason = "oom_kill"
@@ -666,7 +667,7 @@ var Catalog = []Spec{
 	{LicenseState, []Reason{LicenseValid, Expired, LicenseNone, Refreshed, RefreshError, CloneSuspected}},
 	{TelemetrySend, []Reason{Sent, Off, Error}},
 	{JobTimeline, []Reason{Complete, Partial, NoRunner, TimelineSkipped}},
-	{JobFailure, []Reason{RunnerLost, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours, JobFault, Cancelled}},
+	{JobFailure, []Reason{RunnerLost, RunnerCrashed, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours, JobFault, Cancelled}},
 	{CanaryRun, []Reason{Dispatched, RateLimited, DispatchError, Started, Success, Failed, NotStarted, Timeout, Error}},
 	{QuotaHeadroom, []Reason{Percent80, Percent100}},
 	{JobUsage, []Reason{Sampled, Short}},

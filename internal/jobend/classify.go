@@ -18,6 +18,7 @@ type Class string
 // The infrastructure classes.
 const (
 	RunnerLost     Class = "runner_lost"      // the VM stopped during the job (lost VM check)
+	RunnerCrashed  Class = "runner_crashed"   // the GitHub runner program stopped before the job ended
 	Preempted      Class = "preempted"        // the provider took the spot VM back
 	VMNeverStarted Class = "vm_never_started" // the job ended with no runner
 	BootFailure    Class = "boot_failure"     // no runner, and a VM of the job had a known boot failure signature
@@ -34,12 +35,12 @@ const (
 )
 
 // Classes is the list of the classes: the infrastructure classes first.
-var Classes = []Class{RunnerLost, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours, JobFault, Cancelled}
+var Classes = []Class{RunnerLost, RunnerCrashed, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours, JobFault, Cancelled}
 
 // Infra tells if the class is an infrastructure failure.
 func (c Class) Infra() bool {
 	switch c {
-	case RunnerLost, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours:
+	case RunnerLost, RunnerCrashed, Preempted, VMNeverStarted, BootFailure, OOMKill, DiskFull, NetworkGitHub, MaxHours:
 		return true
 	}
 	return false
@@ -165,6 +166,20 @@ type Input struct {
 	Guest Guest
 }
 
+// vmOOM tells if the kernel killed a process and the cause can be a full VM. A
+// kill at a memory limit of a container is a fault of the job, not of the VM.
+func (g Guest) vmOOM() bool {
+	return g.OOMKills > 0 && g.OOMCause() != events.OOMLimit
+}
+
+// The exit codes of a program that signal 9 or signal 11 stopped. A full disk
+// causes none of them: the program then stops with an error (1) or an abort
+// (134). A full memory causes signal 9, not signal 11.
+const (
+	exitKill     = 137
+	exitSegfault = 139
+)
+
 // Classify returns the class of a failed or cancelled job. The order
 // decides when there is more than one signal: a cancel first, then a
 // stop of the VM, then the guest signals, then the job.
@@ -176,9 +191,10 @@ type Input struct {
 // stops the runner, and GitHub ends the job "failure" too. With a cancel,
 // the job ended "cancelled" 5 min after the cancel, also when its runner
 // was lost (2 of 2) (a study).
-// Thus "cancelled" wins over Preempted, MaxHours, RunnerLost and the
-// guest signals: the job ends "cancelled" with no loss too. The cleanup
-// does not re-run a cancelled job as preempted (server/preempt.go).
+// Thus "cancelled" wins over Preempted, MaxHours, RunnerCrashed,
+// RunnerLost and the guest signals: the job ends "cancelled" with no loss
+// too. The cleanup does not re-run a cancelled job as preempted
+// (server/preempt.go).
 func Classify(in Input) Class {
 	switch {
 	case !in.HadRunner:
@@ -199,11 +215,17 @@ func Classify(in Input) Class {
 		return Preempted
 	case in.MaxHours:
 		return MaxHours
+	case in.Guest.RunnerCrashed && in.Guest.RunnerCrashCode != exitSegfault && in.Guest.vmOOM():
+		return OOMKill
+	case in.Guest.RunnerCrashed && in.Guest.RunnerCrashCode != exitSegfault && in.Guest.RunnerCrashCode != exitKill && in.Guest.DiskFull():
+		return DiskFull
+	// Before RunnerLost: after a crash the agent powers the VM off, and the
+	// lost VM check then finds a busy runner on a stopped VM.
+	case in.Guest.RunnerCrashed:
+		return RunnerCrashed
 	case in.RunnerLost:
 		return RunnerLost
-	// A kill at a memory limit of a container is a fault of the job, not of
-	// the VM: the next cases decide.
-	case in.Guest.OOMKills > 0 && in.Guest.OOMCause() != events.OOMLimit:
+	case in.Guest.vmOOM():
 		return OOMKill
 	case in.Guest.DiskFull():
 		return DiskFull

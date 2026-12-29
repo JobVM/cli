@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // KnownJobs tells for how many jobs of a day or a period a time is known.
@@ -52,7 +53,8 @@ func (o Overview) NotAllJobs() string {
 // timeJobs is TimeJobs. An older controller does not send it.
 func (s TrendStat) timeJobs() int { return cmp.Or(s.TimeJobs, s.Jobs) }
 
-// NotAllJobs are the notes of the start times and the run times.
+// NotAllJobs are the notes of the numbers of the jobs, the start times and the
+// run times.
 func (r TrendReport) NotAllJobs() []string {
 	var out []string
 	for _, k := range []struct {
@@ -68,7 +70,74 @@ func (r TrendReport) NotAllJobs() []string {
 			out = append(out, t)
 		}
 	}
+	var days []string
+	for _, d := range r.Daily {
+		if d.VMJobs && !d.Open {
+			days = append(days, d.Day)
+		}
+	}
+	const only = " There, JobVM counts only the jobs with a VM, so the list of the jobs can have more."
+	switch n := len(days); {
+	case r.AllVMJobs():
+		out = append(out, "JobVM has no complete summary of the jobs of these days. It counts only the jobs with a VM, so the list of the jobs can have more.")
+	case n > 0:
+		out = append(out, fmt.Sprintf("JobVM has no complete summary of the jobs of %s (%s).", map[bool]string{true: "one day", false: fmt.Sprint(n, " days")}[n == 1], dayRanges(days))+only)
+		if r.Before.VMJobs && !r.Before.NoJobs {
+			out = append(out, "The same is true for days of the period before.")
+		}
+	case r.Before.VMJobs && !r.Before.NoJobs:
+		out = append(out, "JobVM has no complete summary of the jobs of some days of the period before."+only)
+	}
+	if r.TwoCounts && !r.Before.NoJobs {
+		out = append(out, "JobVM did not count the jobs of all days in the same way, so do not compare the failed jobs of the two periods.")
+	}
 	return out
+}
+
+// AllVMJobs tells that each day with data counts only the jobs with a VM, for
+// example with no console database. One note then tells it, and no day has a mark.
+func (r TrendReport) AllVMJobs() bool {
+	all := false
+	for _, d := range r.Daily {
+		if !d.VMJobs && !d.NoJobs {
+			return false
+		}
+		all = all || d.VMJobs
+	}
+	return all && !r.TwoCounts
+}
+
+// dayRanges are the names of days in their order: "2026-12-18, 2026-12-20 to
+// 2026-12-22". Days that follow each other are one part.
+func dayRanges(days []string) string {
+	var out []string
+	left := 0
+	for i := 0; i < len(days); {
+		k := i + 1
+		for ; k < len(days) && nextDay(days[k-1]) == days[k]; k++ {
+		}
+		switch {
+		case len(out) == maxKnown:
+			left += k - i
+		case k-i == 1:
+			out = append(out, days[i])
+		default:
+			out = append(out, days[i]+" to "+days[k-1])
+		}
+		i = k
+	}
+	if left > 0 {
+		out = append(out, fmt.Sprintf("and %d more", left))
+	}
+	return strings.Join(out, ", ")
+}
+
+func nextDay(day string) string {
+	t, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return ""
+	}
+	return t.AddDate(0, 0, 1).Format(time.DateOnly)
 }
 
 func newestFirst(xs []KnownJobs) []KnownJobs {

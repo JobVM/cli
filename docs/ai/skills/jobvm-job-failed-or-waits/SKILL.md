@@ -42,6 +42,7 @@ description: Use when a GitHub Actions or GitLab job on JobVM failed, waits in t
 | `disk_full` | The disk was full. | Take a larger disk, or delete files in the job. |
 | `preempted` | The cloud stopped the spot VM. | Start the job again. For a long job, use on-demand. |
 | `boot_failure`, `runner_lost`, `network_github`, `vm_never_started` | The infrastructure failed, not the workflow. | Start the job again after the user agrees. Look at the checks when it occurs again. |
+| `runner_crashed` | The GitHub runner program stopped before the job ended. | Start the job again after the user agrees. With exit code 137, look for a step that stops processes. |
 | Waits: quota or capacity | The cloud has no place for the VM now. | JobVM tries again. See `jobvm quota plan`. |
 | Waits: `max_vms` or a spend limit | A limit of this install holds the job. | The person who runs JobVM can change the limit. |
 | No data about the job | JobVM did not get the job. | Compare the `runs-on` labels with the labels of JobVM. |

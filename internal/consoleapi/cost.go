@@ -153,7 +153,13 @@ func (n NoComparison) Text() string {
 
 // TrendStat has the numbers of one day or one period.
 type TrendStat struct {
-	Jobs int `json:"jobs"` // the jobs that ran on a VM
+	// Jobs are the jobs that ended, as in the list of the jobs of the day. It has
+	// the jobs that were canceled before their start, but no skipped job.
+	Jobs int `json:"jobs"`
+	// VMJobs: JobVM has no complete summary of the jobs of the day, or of a day of the
+	// period. Jobs then counts the jobs with a VM, on the day when the VM ended,
+	// and Failed counts the failures on the day of their event.
+	VMJobs bool `json:"vm_jobs,omitempty"`
 	// TimeJobs are the jobs that Started and Ran are a part of: also those with no
 	// VM, and without the canary jobs and the jobs that were canceled in the queue. For a
 	// day with only cost lines, it is Jobs.
@@ -166,8 +172,9 @@ type TrendStat struct {
 	Ran             int     `json:"ran"`
 	RunP50Seconds   float64 `json:"run_p50_seconds"`
 	RunP95Seconds   float64 `json:"run_p95_seconds"`
-	// Failed counts the failed jobs, without the cancelled ones. Infra is the
-	// part of them with an infrastructure class.
+	// Failed are the jobs of Jobs that failed, without the cancelled ones. Infra
+	// is the part of them that failed because of the infrastructure or the size of
+	// the VM.
 	Failed      int     `json:"failed"`
 	Infra       int     `json:"infra_failed"`
 	FailedPct   float64 `json:"failed_percent"`
@@ -192,6 +199,9 @@ type TrendReport struct {
 	Now    TrendStat  `json:"now"`
 	Before TrendStat  `json:"before"` // the period before; its No fields tell what is not known
 	Daily  []TrendDay `json:"daily"`  // the oldest first, with today
+	// TwoCounts: some days of the two periods have VMJobs and some do not, so a
+	// comparison of their failed jobs can be wrong.
+	TwoCounts bool `json:"two_counts,omitempty"`
 	// Changes are the workflows that became slower or faster.
 	Changes *RunChanges `json:"run_time_changes,omitempty"`
 }

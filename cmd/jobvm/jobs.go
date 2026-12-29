@@ -202,6 +202,9 @@ func printJobs(out io.Writer, c common, r consoleapi.Jobs) {
 	}
 	if len(r.AtLeast) > 0 {
 		fmt.Fprintf(out, "Note: these numbers can be too low: %s.\n", strings.Join(r.AtLeast, ", "))
+		if r.AtLeastWhy != "" {
+			fmt.Fprintf(out, "%s.\n", textcut.Printable(r.AtLeastWhy))
+		}
 	}
 	if r.SlowWhy != "" {
 		r.Unknown = slices.DeleteFunc(r.Unknown, func(s string) bool { return s == "slow" })

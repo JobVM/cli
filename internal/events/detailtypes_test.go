@@ -46,7 +46,7 @@ var dynamicKeys = map[string][]string{
 	// jobend.Health.Flat.
 	"ue.Details[k] = v": jobend.HealthKeys,
 	// versionMeta of internal/server.
-	"d[field] = textcut.Bytes(v, maxRefLen)": {"agent_version", "runner_version", "image", "image_name"},
+	"d[field] = textcut.Bytes(v, maxRefLen)": {"agent_version", "image", "image_name"},
 	// bootFailure of internal/server.
 	`ev.Details[k + "_error"] = sig.ReasonCode`: {"loader_error", "refusal_error"},
 	`ev.Details[k + "_reason"] = sig.Reason`:    {"loader_reason", "refusal_reason"},

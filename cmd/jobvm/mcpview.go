@@ -66,7 +66,8 @@ type viewChart struct {
 	Unit   string       `json:"unit"` // usd, seconds, percent, count
 	X      []string     `json:"x"`
 	Series []viewSeries `json:"series"`
-	Marks  []int        `json:"marks,omitempty"` // the days that are not complete
+	Marks  []int        `json:"marks,omitempty"`   // the days that are not complete
+	VMOnly []int        `json:"vm_only,omitempty"` // the days that count only the jobs with a VM
 }
 
 type viewSeries struct {
@@ -421,6 +422,7 @@ type viewTrend struct {
 	PreemptPct                            float64 `json:"preempted_percent"`
 	SpotVMs                               int     `json:"spot_vms"`
 	NoJobs                                bool    `json:"no_jobs"`
+	VMJobs                                bool    `json:"vm_jobs"`
 	NoFailures                            bool    `json:"no_failures"`
 	NoPreempted                           bool    `json:"no_preempted"`
 }
@@ -459,10 +461,14 @@ func trendsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 	if json.Unmarshal(b, &r) == nil {
 		v.Answer = strings.Join(append([]string{v.Answer}, r.NotAllJobs()...), " ")
 	}
+	failedBefore := "before: " + pct(d.Before)
+	if r.TwoCounts {
+		failedBefore = "not comparable with the days before"
+	}
 	v.Tiles = []viewTile{
 		{Label: "Start time, median", Value: secs(d.Now.Started, d.Now.StartP50), Note: "before: " + secs(d.Before.Started, d.Before.StartP50)},
 		{Label: "Run time, median", Value: secs(d.Now.Ran, d.Now.RunP50), Note: "before: " + secs(d.Before.Ran, d.Before.RunP50)},
-		{Label: "Failed jobs", Value: pct(d.Now), Note: "before: " + pct(d.Before)}}
+		{Label: "Failed jobs", Value: pct(d.Now), Note: failedBefore}}
 	line := func(title, unit string, names []string, val func(viewTrend) []*float64) {
 		c := viewChart{Kind: "line", Title: title, Unit: unit}
 		for _, n := range names {
@@ -494,9 +500,17 @@ func trendsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 	line("Run time", "seconds", []string{"median", "95 % of the jobs"}, func(t viewTrend) []*float64 {
 		return []*float64{known(t.Ran > 0, t.RunP50), known(t.Ran > 0, t.RunP95)}
 	})
+	charts := len(v.Charts)
 	line("Failed jobs", "percent", []string{"failed"}, func(t viewTrend) []*float64 {
 		return []*float64{known(t.Jobs > 0 && !t.NoJobs && !t.NoFailures, t.FailedPct)}
 	})
+	if len(v.Charts) > charts {
+		for i, x := range d.Daily {
+			if x.VMJobs && !r.AllVMJobs() {
+				v.Charts[charts].VMOnly = append(v.Charts[charts].VMOnly, i)
+			}
+		}
+	}
 	line("Spot VMs that the cloud stopped", "percent", []string{"stopped"}, func(t viewTrend) []*float64 {
 		return []*float64{known(t.SpotVMs > 0 && !t.NoJobs && !t.NoPreempted, t.PreemptPct)}
 	})
@@ -657,6 +671,7 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		CostJobs int     `json:"cost_jobs"`
 		Counts   struct{ Waiting, Running, Failed, Slow, All int }
 		Least    []string `json:"at_least"`
+		LeastWhy string   `json:"at_least_why"`
 		Jobs     []struct {
 			ID                   string `json:"job_id"`
 			Repo, Workflow, Name string
@@ -744,6 +759,9 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		v.Notes = append(v.Notes, d.SlowWhy+". A slow job can have no mark yet.")
 	}
 	canaryView(v, d.Canary)
+	if d.LeastWhy != "" {
+		v.Notes = append(v.Notes, d.LeastWhy+".")
+	}
 	if d.NoEnd > 0 {
 		v.Notes = append(v.Notes, count(d.NoEnd, "job")+" not in this list: the end is not known (view=all and since=24h show them).")
 	}

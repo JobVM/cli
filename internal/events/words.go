@@ -67,7 +67,7 @@ var reasonWords = map[Reason]string{
 	PruneUnused: "deleted: not used", PruneRepoSize: "deleted: too much space", PruneError: "delete failed", WarmError: "not made warm", CloneSuspected: "used by two installs",
 	RefreshError: "not renewed", Refreshed: "renewed", BundleMismatch: "wrong checksum", BundleNoHash: "no checksum", GoogleAPIUnreachable: "Google did not answer",
 	ProxyRefused: "the proxy refused it", SecurityWarn: "warning", SecurityInfo: "information", PublishFailed: "alert not sent", Published: "alert sent",
-	RunnerLost: "the runner was lost", Preempted: "Google stopped the VM", VMNeverStarted: "the VM did not start", OOMKill: "no memory left", DiskFull: "no disk space left",
+	RunnerLost: "the runner was lost", RunnerCrashed: "the runner program stopped", Preempted: "Google stopped the VM", VMNeverStarted: "the VM did not start", OOMKill: "no memory left", DiskFull: "no disk space left",
 	NetworkGitHub: "GitHub not reachable", SkippedNoChange: "nothing changed", Coalesced: "joined with another run", RateLimited: "rate limit",
 	Dispatched: "workflow started", DispatchError: "workflow not started", CPUAutoHistory: "from earlier runs", CPUAutoNoHistory: "no earlier run",
 	CPUAutoCapped: "at the limit", CPUAutoMemory: "for the memory", RAMAutoOOM: "more: an earlier run had no memory left", RAMAutoLower: "less memory",

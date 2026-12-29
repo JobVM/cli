@@ -4,6 +4,7 @@
 package jobend
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,39 @@ func TestReadTheOutput(t *testing.T) {
 		x.Event, x.Reason = r.Event, r.Reason
 		if w, _ := WhyFailed([]events.Record{x}); strings.Contains(w.Next, "gh ") || w.Next == "" {
 			t.Errorf("%+v: %q", x, w.Next)
+		}
+	}
+}
+
+// The text of a runner crash tells only what the exit code and the facts
+// prove.
+func TestWhyRunnerCrashed(t *testing.T) {
+	const noFault = ". It is not a fault of the cloud or of the job"
+	for _, c := range []struct {
+		code   any
+		more   map[string]any
+		reason string // the full reason, without an additional fact
+	}{
+		{139.0, nil, "the GitHub runner program crashed (exit code 139)" + noFault},
+		{int64(139), map[string]any{"oom_kills": int64(0), "enospc": int64(0)}, "the GitHub runner program crashed (exit code 139)" + noFault},
+		{139.0, map[string]any{"disk_full": true}, "the GitHub runner program crashed (exit code 139). The disk was full too"},
+		{137.0, map[string]any{"disk_full": true}, "a kill signal stopped the GitHub runner program during the job (exit code 137). The disk was full too"},
+		{139.0, map[string]any{"oom_kills": 1.0}, "the GitHub runner program crashed (exit code 139)"},
+		{int64(134), nil, "the GitHub runner program crashed (exit code 134)"},
+		{1.0, nil, "the GitHub runner program stopped with an error (exit code 1)"},
+		{5.0, nil, "the GitHub runner program stopped with an error (exit code 5)"},
+		{137.0, nil, "a kill signal stopped the GitHub runner program during the job (exit code 137)"},
+		{nil, nil, "the GitHub runner program stopped before the job ended"},
+	} {
+		d := map[string]any{"conclusion": "failure"}
+		maps.Copy(d, c.more)
+		if c.code != nil {
+			d["runner_crash"] = c.code
+		}
+		w, ok := WhyFailed([]events.Record{{Event: "job.failure", Reason: "runner_crashed", Details: d}})
+		reason, _, _ := strings.Cut(w.Reason, ". An additional fact")
+		if !ok || reason != c.reason || !strings.HasPrefix(w.Next, "run the job again") || w.Code != "runner_crashed" {
+			t.Errorf("%v %v: %+v", c.code, c.more, w)
 		}
 	}
 }

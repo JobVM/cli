@@ -393,6 +393,8 @@ type upgradePlan struct {
 	// controller of the target version copies the missing bundles at
 	// start. "" when the bundles need an upload.
 	CopyFrom string
+	// Missing is true when the controller has a bundle to copy.
+	Missing bool
 	// Repo is the GitHub repository (OWNER/NAME) of the release assets
 	// for the bundle step. "" for a dev build: then the step gives the
 	// build scripts of the JobVM source.
@@ -574,6 +576,7 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 					p.add(upWarn, "%s %s of %s is not in the bucket (%s); the copy will fail: %v; upload it before the controller (step 1)", b.name, arch, o.To, obj, err)
 					continue
 				}
+				p.Missing = true
 				p.add(upWarn, "%s %s of %s is not in the bucket (%s); the controller of %s copies it from %s after the apply; a VM that starts before the copy ends has %s in its first job",
 					b.name, arch, o.To, obj, o.To, rel.URL(o.To, relPath), b.lack)
 			}
@@ -764,7 +767,7 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	switch {
 	case p.CachePath == "" && p.OtelPath == "":
 		w("1. Bundles: nothing to do (the cache and jobvm-otelcol are off).")
-	case !p.Upload && p.CopyFrom != "":
+	case !p.Upload && p.Missing:
 		w("1. Bundles of %s: nothing to do. After step 3, the controller copies the missing bundles from the release. To upload them before: %s", p.To, docsurl.URL("docs/upgrade.md#order-of-the-upgrade-steps"))
 	case !p.Upload:
 		w("1. Bundles of %s: nothing to do (they are in the bucket).", p.To)
@@ -815,7 +818,7 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		w("   in the module block: source ...?ref=v%s, controller_image = %q, jobvm_version = %q", p.To, img, p.To)
 	}
 	w("   %s -chdir=%s init -upgrade && %s -chdir=%s plan -out tfplan", iac, core.ShellQuote(tfdir), iac, core.ShellQuote(tfdir))
-	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths), and the changes that the upgrade notes name.")
+	w("   Read the plan: expect a new Cloud Run revision (image, JOBVM_VERSION, bundle paths, and in some versions its start settings), and the changes that the upgrade notes name.")
 	w("   With alerts on, expect also a replacement of time_sleep.alert_metrics[0]. It is only a timer (60 s): no alert and no data goes. Then:")
 	w("   %s -chdir=%s apply tfplan", iac, core.ShellQuote(tfdir))
 	w("   When the apply stops with \"API has not been used in project\", a new API is not ready yet. Wait 5 minutes, then run the plan and the apply again: Terraform continues where it stopped.")
@@ -829,7 +832,11 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 	w("   jobvm doctor %s", flags)
 	w("   Run one job, then: jobvm logs %s --full <job-id>", flags)
 	if cmd := rollbackCommand(p, o, flags); cmd != "" {
-		w("Rollback: %s", cmd)
+		back := "Rollback"
+		if p.Down {
+			back = "To return to " + p.From
+		}
+		w("%s: %s", back, cmd)
 		w("   Keep the bundle folders of %s in the bucket until you do not need a rollback.", p.From)
 	} else {
 		w("Rollback: apply the old Terraform root with the old image %s again. Keep the old bundle folders in the bucket.", v.Image)
@@ -927,7 +934,10 @@ func rollbackCommand(p *upgradePlan, o upgradeOpts, flags string) string {
 	if _, err := jobvmversion.Parse(p.From); err != nil || p.From == jobvmversion.Dev {
 		return ""
 	}
-	cmd := "jobvm upgrade " + flags + " --to " + p.From + " --allow-downgrade"
+	cmd := "jobvm upgrade " + flags + " --to " + p.From
+	if !p.Down { // back from a rollback is an upgrade
+		cmd += " --allow-downgrade"
+	}
 	if !p.Public {
 		if !reImage.MatchString(p.Versions.Image) {
 			return ""

@@ -179,10 +179,13 @@ func printTrends(out io.Writer, c common, r consoleapi.TrendReport) {
 		return fmt.Sprintf("%d (%.1f%%)", n, pct)
 	}
 	tw := texttable.New(out, 0)
+	star := false
 	row := func(name string, s consoleapi.TrendStat) {
 		jobs := fmt.Sprint(s.Jobs)
 		if s.NoJobs {
 			jobs = "-"
+		} else if s.VMJobs && !r.AllVMJobs() {
+			jobs, star = jobs+" *", true
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, jobs, secs(s.Started, s.StartP50Seconds), secs(s.Started, s.StartP95Seconds),
 			secs(s.Ran, s.RunP50Seconds), secs(s.Ran, s.RunP95Seconds), of(s.NoFailures || s.NoJobs, s.Failed, s.FailedPct), of(s.NoPreempted || s.NoJobs, s.Preempted, s.PreemptPct))
@@ -200,6 +203,9 @@ func printTrends(out io.Writer, c common, r consoleapi.TrendReport) {
 	}
 	tw.Flush()
 	fmt.Fprintln(out, "\n\"-\": not known, or no job. "+startTimeText)
+	if star {
+		fmt.Fprintln(out, "\"*\": only the jobs with a VM, for this day or for some days of the period.")
+	}
 	for _, t := range r.NotAllJobs() {
 		fmt.Fprintln(out, t)
 	}

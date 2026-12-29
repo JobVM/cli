@@ -140,7 +140,7 @@ Use these steps when the user wants to run each command, or when
 ### 0. A new project only
 
 Wait 1 to 2 minutes after `gcloud projects create`. Before that, the doctor can get HTTP 403
-for an owner (measured on 2026-11-26 in a fresh install).
+for an owner.
 A new project has most APIs off. `jobvm init` turns them on in step 1.
 
 ### 1. Write the install files
@@ -405,8 +405,8 @@ jobvm doctor --stage first-job --project PROJECT --region REGION --repo OWNER/RE
 Doctor stage: `first-job`. `gh.latency` shows queue-to-start times.
 With `image_x64` and `image_arm64` empty (the default), the module uses
 the public JobVM image families when the release has them, else the
-stock Ubuntu images. Expect 124 to 156 s for a new VM with the stock
-image (a test install, one run each). With the JobVM image, the p50 was
+stock Ubuntu images. Expect about 124 to 156 s for a new VM with the stock
+image. With the JobVM image, the p50 is
 24 to 27 s ([start-time.md](../start-time.md)).
 
 Optional, with the user's approval: let the doctor start an existing
@@ -438,8 +438,7 @@ permission with a predefined role that has it, for example
 `logging.sinks.create (roles/logging.configWriter)`. The fix names the
 missing roles. Tell the user these roles. Do not grant roles yourself.
 
-Without owner, this set has all 39 permissions (read with
-`gcloud iam roles describe` on 2026-11-27 and 2026-11-28). Before the
+Without owner, this set has all 39 permissions. Before the
 apply, run `jobvm doctor --stage preflight --project PROJECT` with the account of the
 user. `pre.gcp.iam` then shows if a permission is missing.
 
@@ -474,8 +473,8 @@ user. `pre.gcp.iam` then shows if a permission is missing.
 
 ## Quotas
 
-Read [../quotas.md](../quotas.md). A new project (measured on 2026-11-26)
-has these limits. They stop jobs before the CPU quotas do:
+Read [../quotas.md](../quotas.md). A new project
+has these limits. Google can change them. They stop jobs before the CPU quotas do:
 
 | Quota | New project | Effect with the defaults |
 | --- | --- | --- |
@@ -575,7 +574,7 @@ The CLI reads one project only, so it does not find this problem.
 | `jobvm init`: "the module source ... is not reachable" | The module repository has no tag for this CLI version, or the network blocks `github.com`. Check `jobvm version` (a release, not `dev`). Tell the user the fix line of init; do not change `--module-source` without a request. |
 | `Quota 'CPUS_ALL_REGIONS' exceeded` or `Quota 'N2D_CPUS' exceeded` | `gcp.quota` shows the numbers and the commands. Follow "Quotas" above, or set `max_vms` lower. |
 | HTTP 500 `PermissionDenied` on the first webhooks | IAM propagation. Wait 5 minutes. Rerun the workflow in token mode. |
-| slow runner start with `egress = "nat"` | The start time of `nat` varies by region (our tests). Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs ([egress.md](../egress.md)). Do not change `egress` without the user's request. |
+| slow runner start with `egress = "nat"` | The start time of `nat` varies by region. Tell the user the options: `external_ip` (the default), or `self_nat` or `managed_proxy` for fixed egress IPs ([egress.md](../egress.md)). Do not change `egress` without the user's request. |
 | apply fails on the queue name | Cloud Tasks reserves deleted names for up to 3 days. The module adds a suffix; keep it. For the serverless queues (`NAME-sl-HEX`) after `serverless_runners` went off and on again: ask the user, then set `serverless_queue_name_suffix`. |
 | job VMs power off at boot; `gcp.boot-failures` WARN with `agent_loader` | The agent loader (`agent_delivery = "gzip"`, the default) failed. Read `loader_error` in the check details. A custom image needs `curl`, `base64`, `gzip` and `sha256sum`. Tell the user ([runner-lifecycle.md](../runner-lifecycle.md), "The agent loader"). `agent_delivery = "direct"` does not help on Google Cloud: the agent is larger than the 256 KiB metadata limit, so the controller uses gzip. |
 | a job stays queued in a public repository; controller logs `webhook: job refused` (HTTP 403) | Public repositories are refused by default (`allowed_public_repos = []`). Test on a private repository, or ask the user before adding `"OWNER/REPO"` to `allowed_public_repos` in `main.tf` (fork PRs and `pull_request_target` stay refused; [security.md](../security.md)). |

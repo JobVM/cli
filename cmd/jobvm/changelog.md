@@ -9,6 +9,81 @@ release before the upgrade. `jobvm upgrade` prints them. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.4.1] - 2026-12-29
+
+### Upgrade notes
+
+- `insights_tables = true` (the default): `terraform apply` adds the
+  column `runner_version_read` to `job_facts_table` and changes the
+  daily query. The table and its rows stay. When the daily query starts
+  during the apply, that run can fail and change nothing. The next run
+  writes the missing days. From this version, a new column in a later
+  version does not stop the daily query.
+- Before the apply, your own `infra_failure_classes` in `alerts`, and
+  your own alerts or dashboards with a list of classes: add
+  `runner_crashed`. The default has it.
+
+### Changed
+
+- With `max_vms`, `max_vcpus` or the `max_vms` of a fleet, jobs that
+  come at the same time can start sooner. Before, all of them except the
+  first one waited 1.1 s or more for the next write of the places. Now
+  the jobs of the same moment share the first write, and after a quiet
+  time the second write comes at once. The limits stay exact.
+- `details.steps_ms` of `launch.done` has the parts of the step `caps`:
+  `caps_list`, `caps_queue`, `caps_gap`, `caps_read`, `caps_write` and
+  `caps_retry`. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#hedge-of-a-slow-insert).
+
+### Fixed
+
+- A job whose end event got lost had a wrong end time in the console,
+  for example 14 minutes too late. When the event data has the true end,
+  the console database now takes it. The job then moves to the correct
+  hour and day, and the totals of both days are correct. An older wrong
+  end time in a day that the database already checked stays.
+- Damaged data of one day in the console database stopped the work for
+  all later hours, so the pages became slow. Now the database goes on
+  with the other days, and the log of the controller has one error line
+  with the day.
+- The runner version of a job is now the version that ran the job.
+  Before, the page of the job, `jobvm jobs show`, MCP, Optimize and the
+  event `runner.deprecated` showed the setting `runner_version`, also
+  when the image had another version. When the version is not known,
+  JobVM shows none. For an older job, the page tells that the version is
+  the setting. See
+  [docs/events.md](https://jobvm.dev/docs/events#jobtimeline-details).
+- Optimize and the insights views do not name the runner as a cause when
+  they do not know the version before or after the change. For the days
+  before the upgrade, the view `job_facts` has no runner version,
+  because those rows have the setting.
+- When the GitHub runner program crashes during a job, the job has its
+  own reason `runner_crashed`, with the exit code. Before, JobVM said
+  that the VM stopped. The console, `jobvm logs`, `jobvm events`, MCP,
+  the metric and the alert have the new reason. JobVM does not run the
+  job again: run it again yourself. Linux VMs only. See
+  [docs/start-time.md](https://jobvm.dev/docs/start-time#a-crash-of-the-github-runner-program).
+- Trends: the number of jobs of a day is the number of the list behind
+  it. Before, Trends counted the VMs with a job, so jobs that were
+  canceled before their start were missing. Jobs whose VM never started
+  count too, and skipped jobs do not. The failed jobs come from the same
+  summary: a failure counts on the day when its job ended, and a
+  repository that the optimizer excludes counts in neither number.
+  `failed_percent` can change a little. A day with no complete summary
+  has a mark on the page, in `jobvm trends` and in MCP: its number has
+  only the jobs with a VM (`vm_jobs`). When all days are such days, one
+  note tells it, and no day has a mark. When two periods do not count
+  the jobs in the same way (`two_counts`), Trends does not compare their
+  failed jobs.
+- The list of the jobs of some days: an error of the costs does not hide
+  the advice to choose one repository. The notes of the skipped jobs and
+  of the jobs with no known end use the filters. When a count can be too
+  low, the text tells why and what to do.
+- `jobvm upgrade --dry-run` does not tell that the controller copies
+  bundles that are in the bucket already. For a rollback, its last line
+  now gives the command to return to the newer version, without
+  `--allow-downgrade`.
+
 ## [1.4.0] - 2026-12-26
 
 ### Highlights
@@ -7776,6 +7851,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.4.1]: https://github.com/jobvm/cli/releases/tag/v1.4.1
 [1.4.0]: https://github.com/jobvm/cli/releases/tag/v1.4.0
 [1.3.1]: https://github.com/jobvm/cli/releases/tag/v1.3.1
 [1.3.0]: https://github.com/jobvm/cli/releases/tag/v1.3.0

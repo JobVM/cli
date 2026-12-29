@@ -322,8 +322,7 @@ func TestHyperdiskUsageBaseline(t *testing.T) {
 }
 
 // TestRegionalSourceCallsPerRead counts the API calls of one read of the
-// view with all quota lines (docs/quotas.md, "When the quota view reads
-// the limits"): one regions.get for each region, four Cloud Quotas
+// view with all quota lines: one regions.get for each region, four Cloud Quotas
 // quotaInfos.get calls (the VM families and three Hyperdisk Balanced
 // quotas), one aggregated instances list and one aggregated disks list
 // (one page each up to 500 VMs or disks).

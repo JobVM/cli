@@ -188,8 +188,10 @@ function table(t, cls, open) {
   if (open === undefined) return all;
   return el("details", {open}, el("summary", {}, str(t.title) + " (" + list(t.rows).length + (list(t.rows).length === 1 ? " row)" : " rows)")), all);
 }
+const VM_ONLY = " (only jobs with a VM)";
 function dataTable(c) {
-  const rows = c.x.map((x, i) => [x, ...c.series.map(s => fmt(c.unit, s.y[i]))]);
+  const vm = new Set(list(c.vm_only));
+  const rows = c.x.map((x, i) => [vm.has(i) ? x + VM_ONLY : x, ...c.series.map(s => fmt(c.unit, s.y[i]))]);
   const t = table({cols: [c.kind === "bars" ? "Name" : "Day", ...c.series.map(s => s.name)], num: c.series.map((_, i) => i + 1), rows}, "plain");
   return el("details", {}, el("summary", {}, "Data as a table"), t);
 }
@@ -216,7 +218,7 @@ function step(max, unit) {
 function days(c) {
   const live = el("span", {class: "sr", "aria-live": "polite"});
   const plot = el("div", {class: "plot", tabindex: "0", role: "group", "aria-label": c.title + ". Chart with " + c.x.length + " days. Use the left and right arrow keys to read the days."});
-  const n = c.x.length, marks = new Set(list(c.marks)), tip = el("div", {class: "tip", hidden: true, "aria-hidden": "true"});
+  const n = c.x.length, marks = new Set(list(c.marks)), vmOnly = new Set(list(c.vm_only)), tip = el("div", {class: "tip", hidden: true, "aria-hidden": "true"});
   let at = -1, place = () => {};
   function draw() {
     const W = Math.max(240, plot.clientWidth || 320), H = 170, top = 8, bottom = 20;
@@ -252,7 +254,7 @@ function days(c) {
       cross.setAttribute("visibility", i < 0 ? "hidden" : "visible");
       if (i < 0) return;
       cross.setAttribute("x1", X(i)); cross.setAttribute("x2", X(i));
-      const open = marks.has(i) ? " (not complete)" : "";
+      const open = (marks.has(i) ? " (not complete)" : "") + (vmOnly.has(i) ? VM_ONLY : "");
       const values = c.series.map(q => (c.series.length > 1 ? q.name + ": " : "") + fmt(c.unit, q.y[i]));
       tip.replaceChildren(el("b", {}, day(c.x[i]) + open), ...values.map(v => el("div", {}, v)));
       const tw = tip.offsetWidth, x = X(i) / W * plot.clientWidth;

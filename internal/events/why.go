@@ -382,6 +382,9 @@ func (r *Record) number(k string) int64 {
 	return 0
 }
 
+// Number is the detail k of the event as a whole number, or 0.
+func (r *Record) Number(k string) int64 { return r.number(k) }
+
 // started tells if r shows that the job started or ended.
 func started(r Record) bool {
 	switch Name(r.Event) {

@@ -129,3 +129,13 @@ func TestUpgradeRollbackLineShort(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestRollbackCommandBack: after a rollback, the way back is an upgrade.
+func TestRollbackCommandBack(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		got := rollbackCommand(&upgradePlan{From: "1.4.0", Public: true, Down: down}, upgradeOpts{}, "--project p1")
+		if !strings.Contains(got, "--to 1.4.0") || strings.Contains(got, "--allow-downgrade") == down {
+			t.Errorf("Down %v: %q", down, got)
+		}
+	}
+}

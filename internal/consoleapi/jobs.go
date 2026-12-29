@@ -95,8 +95,10 @@ type Jobs struct {
 	CoversWhy string `json:"covers_why,omitempty"`
 	// Counts are the jobs for each state that match the filters.
 	Counts JobCounts `json:"counts"`
-	// AtLeast are the states whose count can be too low: a read failed.
-	AtLeast []string `json:"at_least,omitempty"`
+	// AtLeast are the states whose count can be too low: a read failed, or it
+	// stopped at its limit. AtLeastWhy then tells the limit and what to do.
+	AtLeast    []string `json:"at_least,omitempty"`
+	AtLeastWhy string   `json:"at_least_why,omitempty"`
 	// Unknown are the states with no data: the read failed. Their count 0 is
 	// not "none".
 	Unknown []string `json:"unknown,omitempty"`

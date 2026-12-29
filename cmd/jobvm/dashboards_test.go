@@ -26,8 +26,7 @@ var vmIncrease24h = regexp.MustCompile(`increase\(` + vmCounter.String() + `(\{[
 // TestGrafanaVMCounterPanels fails when a Grafana panel on a VM counter
 // undercounts in Prometheus or Mimir without a note. Those backends keep
 // no start time of an OTLP point, so increase() does not count the first
-// sample of each VM series (docs/observability.md, "Counters of
-// short-lived VMs"). A 24 h total must use max_over_time(). Each panel
+// sample of each VM series. A 24 h total must use max_over_time(). Each panel
 // on a VM counter must say what it counts in its description. The
 // Google Cloud files keep increase(): Cloud Monitoring counts from the
 // start time of the point.

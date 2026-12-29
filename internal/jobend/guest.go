@@ -4,6 +4,7 @@
 package jobend
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -172,6 +173,16 @@ type Guest struct {
 	// exit code 7, or the log line "is deprecated and cannot receive
 	// messages"). The image needs a newer runner.
 	RunnerDeprecated bool
+	// RunnerVersion is the version of actions/runner that ran the job, from
+	// the log of the runner (timeline key runner_version). "": not known (an
+	// older agent, a GitLab job).
+	RunnerVersion string
+	// RunnerCrashed: the GitHub runner program started a job and stopped
+	// before the job ended, with no stop by JobVM or the cloud (the fact
+	// runner_crash). RunnerCrashCode is its exit code (139: signal 11), or
+	// 0 when it is not known. An older agent does not send the fact.
+	RunnerCrashed   bool
+	RunnerCrashCode int64
 	// JobWatch: the agent writes job_start to the timeline when the job
 	// starts, not only at the end (timeline key watch=1). Only then does
 	// a missing JobStart tell that the job did not start (the hung runner
@@ -288,6 +299,21 @@ func pairs(v string) map[string]int64 {
 	return out
 }
 
+// runnerVersionRE is a version of actions/runner. The job can write the log of
+// the runner, so any other text is not a version.
+var runnerVersionRE = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,6}){1,3}$`)
+
+// runnerVersion is the value of the key runner_version of a timeline fact. It
+// is not a number, so pairs does not have it.
+func runnerVersion(timeline string) string {
+	for f := range strings.FieldsSeq(timeline) {
+		if v, ok := strings.CutPrefix(f, "runner_version="); ok && runnerVersionRE.MatchString(v) {
+			return v
+		}
+	}
+	return ""
+}
+
 // ms returns the time of a Unix millisecond value. A value outside
 // 2020 to 2100 gives zero (a broken clock or a bad value).
 func ms(v int64) time.Time {
@@ -324,6 +350,7 @@ func ParseGuest(attrs map[string]string) Guest {
 		g.Kernel, g.Agent, g.RunnerStart = ms(p["kernel"]), ms(p["agent"]), ms(p["runner"])
 		g.Registered, g.JobStart, g.JobEnd = ms(p["registered"]), ms(p["job_start"]), ms(p["job_end"])
 		g.JobWatch = p["watch"] == 1
+		g.RunnerVersion = runnerVersion(v)
 		if off, ok := p["clock_offset_us"]; ok && off >= -MaxClockOffsetUS && off <= MaxClockOffsetUS {
 			g.ClockKnown, g.ClockOffsetUS = true, off
 			if v, ok := p["clock_sync"]; ok && (v == 0 || v == 1) {
@@ -367,6 +394,9 @@ func ParseGuest(attrs map[string]string) Guest {
 			g.NoJob = true
 		}
 		g.RunnerDeprecated = p["deprecated"] == 1
+		if n, ok := p["runner_crash"]; ok && n >= 0 && n < 256 {
+			g.RunnerCrashed, g.RunnerCrashCode = true, n
+		}
 	}
 	if v, ok := attrs[AttrUsage]; ok {
 		g.Usage = parseUsage(pairs(v))

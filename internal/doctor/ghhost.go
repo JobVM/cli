@@ -71,14 +71,14 @@ func (g *GitHubChecks) hostCheck(ctx context.Context) provider.Result {
 		r.Details = append(r.Details, fmt.Sprintf("GHES %s needs actions/runner %s or later", v, want))
 		if rv != "" && github.RunnerOlder(rv, want) {
 			r.Status = provider.Warn
-			r.Reason += fmt.Sprintf("; runner_version %s is older than %s", rv, want)
+			r.Reason += fmt.Sprintf("; the setting runner_version %s is older than %s", rv, want)
 			r.Fix = "set runner_version to " + want + " or later, and use an image with that runner"
 		}
 	} else {
 		r.Details = append(r.Details, "no known minimum runner version for GHES "+v.String()+"")
 	}
 	if rv != "" {
-		r.Details = append(r.Details, "runner_version "+rv)
+		r.Details = append(r.Details, "setting runner_version "+rv+" (an image can have another version)")
 	}
 	return r
 }

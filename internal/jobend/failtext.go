@@ -15,6 +15,7 @@ import (
 // text of OOMKill is in events.ExplainEnded.
 var failTexts = map[Class][2]string{
 	RunnerLost:     {"the VM stopped during the job", "run the job again"},
+	RunnerCrashed:  {"the GitHub runner program stopped before the job ended", "run the job again"},
 	Preempted:      {"the cloud took the spot VM back during the job", "run the job again. For a VM that the cloud does not take back, use spot=on-demand in the label"},
 	VMNeverStarted: {"the job ended before a runner took it", "run jobvm doctor --stage deployed and do the fix of each FAIL. Then run the job again"},
 	BootFailure:    {"the VM of the job did not start its runner", "run jobvm doctor --stage first-job and do the fix of gcp.boot-failures. Then run the job again"},
@@ -23,6 +24,35 @@ var failTexts = map[Class][2]string{
 	MaxHours:       {"the VM was at its time limit max-hours", "use a larger max-hours= in the label, or make the job shorter"},
 	JobFault:       {"a step of the job failed. The cause is in the job, not in JobVM", "read the output of the failed step"},
 	Cancelled:      {"the job was cancelled, or it was at its timeout-minutes", "see who cancelled it on the page of the job"},
+}
+
+// crashText is the text of RunnerCrashed from the job.failure event r. The
+// detail runner_crash is the exit code of the GitHub runner program (none: not
+// known). The text tells only what the event proves: a program that stops with
+// an error can have its cause in the job or in the network, and a step can send
+// the kill signal too.
+func crashText(r events.Record) [2]string {
+	t := failTexts[RunnerCrashed]
+	code := r.Number("runner_crash")
+	exit := " (exit code " + strconv.FormatInt(code, 10) + ")"
+	full, _ := r.Details["disk_full"].(bool)
+	switch code {
+	case 0:
+	case exitKill:
+		t[0] = "a kill signal stopped the GitHub runner program during the job" + exit
+		t[1] += ". When it occurs again, look for a step that stops processes"
+	case 132, 133, 134, 135, 136, exitSegfault: // the signals of a program fault
+		t[0] = "the GitHub runner program crashed" + exit
+		if code == exitSegfault && !full && r.Number("oom_kills") == 0 {
+			t[0] += ". It is not a fault of the cloud or of the job"
+		}
+	default:
+		t[0] = "the GitHub runner program stopped with an error" + exit
+	}
+	if full {
+		t[0] += ". The disk was full too"
+	}
+	return t
 }
 
 // timeLimit is the text of a job that GitHub ended at its timeout-minutes.
@@ -48,6 +78,9 @@ func WhyFailed(rs []events.Record) (w events.Why, ok bool) {
 		class = Cancelled
 	}
 	t, ok := failTexts[class]
+	if class == RunnerCrashed {
+		t = crashText(rs[i])
+	}
 	if class == JobFault || class == Cancelled {
 		// These classes do not tell a time limit or a job that did not start.
 		switch conclusion {

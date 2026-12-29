@@ -606,8 +606,7 @@ func (m *Manager) refresh(ctx context.Context) {
 	token, code, rerr := m.Client.Refresh(ctx, req)
 	if rerr != nil && lostAnswer(code) && ctx.Err() == nil {
 		// One retry with the same request: the server sends the same
-		// lease again (docs/license.md, "Why the refresh sends the license ID
-		// itself": no answer or HTTP 5xx).
+		// lease again when there is no answer or HTTP 5xx.
 		m.log().Info("license: refresh failed; one retry with the same request", "code", code, "lease_id", req.LeaseID)
 		token, code, rerr = m.Client.Refresh(ctx, req)
 	}

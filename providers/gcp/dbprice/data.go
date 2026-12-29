@@ -7,7 +7,7 @@ package dbprice
 
 // Date is the date of the prices, and Service the Catalog API service.
 const (
-	Date    = "2026-12-24"
+	Date    = "2026-12-29"
 	Service = "EE2C-7FAC-5E08"
 )
 

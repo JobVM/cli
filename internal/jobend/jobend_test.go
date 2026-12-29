@@ -262,6 +262,24 @@ func TestClassify(t *testing.T) {
 		{"fail runner after a boot refusal", Input{Conclusion: "failure", HadRunner: true, FailRunner: true, BootFailure: true}, BootFailure},
 		{"max hours", Input{Conclusion: "failure", HadRunner: true, MaxHours: true, RunnerLost: true}, MaxHours},
 		{"runner lost", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true}, RunnerLost},
+		{"runner crashed", Input{Conclusion: "failure", HadRunner: true, Guest: crashed(139)}, RunnerCrashed},
+		{"runner crashed over runner lost", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashed(139)}, RunnerCrashed},
+		{"runner ended with no code", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashed(0)}, RunnerCrashed},
+		{"cancel wins over a runner crash", Input{Conclusion: "cancelled", HadRunner: true, Guest: crashed(139)}, Cancelled},
+		{"preempted over a runner crash", Input{Conclusion: "failure", HadRunner: true, Preempted: true, Guest: crashed(137)}, Preempted},
+		{"max hours over a runner crash", Input{Conclusion: "failure", HadRunner: true, MaxHours: true, Guest: crashed(1)}, MaxHours},
+		{"fail runner over a runner crash", Input{Conclusion: "failure", HadRunner: true, FailRunner: true, Guest: crashed(1)}, JobFault},
+		{"the kernel killed the runner (full VM)", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: Guest{DiskFreeMB: 9000, Done: true, RunnerCrashed: true, RunnerCrashCode: 137, OOMKills: 1, OOMLog: true, OOMFull: 1}}, OOMKill},
+		{"a full disk and exit code 1", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(1, func(g *Guest) { g.ENOSPC = 2 })}, DiskFull},
+		{"a full disk and exit code 134", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(134, func(g *Guest) { g.DiskFreeMB = 3 })}, DiskFull},
+		{"a full disk and a kill signal", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(137, func(g *Guest) { g.ENOSPC = 2 })}, RunnerCrashed},
+		{"a full disk and no exit code", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(0, func(g *Guest) { g.DiskUsedPct = 100 })}, DiskFull},
+		{"a full disk and exit code 139", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(139, func(g *Guest) { g.ENOSPC = 2 })}, RunnerCrashed},
+		{"a full memory and exit code 1", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(1, vmFull)}, OOMKill},
+		{"a full memory and exit code 134", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(134, vmFull)}, OOMKill},
+		{"a kill at a container limit and exit code 134", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(134, func(g *Guest) { g.OOMKills, g.OOMLog = 1, true })}, RunnerCrashed},
+		{"net errors and exit code 1", Input{Conclusion: "failure", HadRunner: true, RunnerLost: true, Guest: crashedWith(1, func(g *Guest) { g.NetErrors = 4 })}, RunnerCrashed},
+		{"a full memory and exit code 139", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: 9000, Done: true, RunnerCrashed: true, RunnerCrashCode: 139, OOMKills: 1, OOMLog: true, OOMFull: 1}}, RunnerCrashed},
 		{"oom at a container limit", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{DiskFreeMB: -1, OOMKills: 1, OOMLog: true}}, JobFault},
 		{"oom at a container limit, then no disk", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 1, ENOSPC: 1, OOMLog: true}}, DiskFull},
 		{"oom on a full VM", Input{Conclusion: "failure", HadRunner: true, Guest: Guest{OOMKills: 1, OOMLog: true, OOMFull: 1}}, OOMKill},
@@ -316,7 +334,7 @@ func TestClassesAreReasons(t *testing.T) {
 			infra++
 		}
 	}
-	if infra != 8 || JobFault.Infra() || Cancelled.Infra() || Class("other").Infra() {
+	if infra != 9 || JobFault.Infra() || Cancelled.Infra() || Class("other").Infra() {
 		t.Errorf("infra classes: %d", infra)
 	}
 }
@@ -423,3 +441,33 @@ func TestParseOOMFull(t *testing.T) {
 		}
 	}
 }
+
+func crashed(code int64) Guest {
+	return Guest{DiskFreeMB: 9000, Done: true, RunnerCrashed: true, RunnerCrashCode: code}
+}
+
+// The key runner_crash of jobvm/facts. Job code can write the key: a value
+// that no exit code has is not a sign.
+func TestParseRunnerCrash(t *testing.T) {
+	for facts, want := range map[string]Guest{
+		"job=1 rc=0 runner_crash=139 done=1": {RunnerCrashed: true, RunnerCrashCode: 139},
+		"job=1 rc=0 runner_crash=0 done=1":   {RunnerCrashed: true},
+		"job=1 rc=0 done=1":                  {}, // an older agent
+		"runner_crash=256 done=1":            {},
+		"runner_crash=-1 done=1":             {},
+		"runner_crash=x done=1":              {},
+	} {
+		g := ParseGuest(map[string]string{AttrFacts: facts})
+		if g.RunnerCrashed != want.RunnerCrashed || g.RunnerCrashCode != want.RunnerCrashCode || !g.Done {
+			t.Errorf("%q: %+v", facts, g)
+		}
+	}
+}
+
+func crashedWith(code int64, f func(*Guest)) Guest {
+	g := crashed(code)
+	f(&g)
+	return g
+}
+
+func vmFull(g *Guest) { g.OOMKills, g.OOMFull, g.OOMLog = 1, 1, true }

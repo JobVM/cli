@@ -207,7 +207,7 @@ func TestPreflightInstallsSameEnvFails(t *testing.T) {
 }
 
 func TestPreflightInstallsOtherEnvWarns(t *testing.T) {
-	want(t, preflightInstalls(t, "ci", "staging", ownSvc()), provider.Warn, "share the quotas")
+	want(t, preflightInstalls(t, "ci", "staging", ownSvc()), provider.Warn, "1 other JobVM install in project p1; it has its own env")
 }
 
 // A name that starts with the name of another install and "-": the IAM

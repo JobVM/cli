@@ -276,8 +276,12 @@ func (sc *installScan) verdict(project, region, own, ownEnv, sameFix string) pro
 			"VMs of install %s have the env %q of this install (%s); its controller was not found in %s",
 			strings.Join(maybe, ", "), ownEnv, own, region)
 	default:
+		n := fmt.Sprintf("%d other JobVM installs in project %s; each has", len(ids), project)
+		if len(ids) == 1 {
+			n = fmt.Sprintf("1 other JobVM install in project %s; it has", project)
+		}
 		r = warn("the installs share the CPU, instance and IP quotas of the project; check gcp.quota for each install, or ask for a larger quota",
-			"%d other JobVM installs in project %s; each has its own env, but they share the quotas", len(ids), project)
+			"%s its own env, but they share the quotas", n)
 	}
 	r.Details = details
 	if len(sc.silent) > 0 {
