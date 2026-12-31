@@ -253,7 +253,7 @@ func (i *installer) planDoc() *installPlan {
 			file = abs
 		}
 	}
-	p := &installPlan{File: file, Cautions: []string{}}
+	p := &installPlan{File: file, Summary: map[string]int{}, Cautions: []string{}}
 	if i.ap != nil {
 		p.Fingerprint = i.planSum
 	}
@@ -345,9 +345,7 @@ func (i *installer) keepChecks(d core.Doc) {
 // for the JSON. The scrub comes before the cut: a cut private key has no
 // BEGIN line, and the scrub does not know it.
 func (i *installer) toolFailed(s string) {
-	if i.json {
-		s = scrubpkg.Text(s)
-	}
+	s = scrubpkg.Text(s)
 	t := tail(s, 30)
 	fmt.Fprintln(i.out, t)
 	for _, l := range strings.Split(t, "\n") {

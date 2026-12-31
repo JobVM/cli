@@ -128,30 +128,37 @@ func NotePause(ctx context.Context, d time.Duration) {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	var note func(time.Duration)
 	if now := time.Now(); !now.Before(l.paused) {
 		l.paused = now.Add(d)
-		l.note(d)
+		note = l.note
+	}
+	l.mu.Unlock()
+	if note != nil {
+		note(d)
 	}
 }
 
 func (l *waitLimit) start(d time.Duration) bool {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	now, left := time.Now(), l.left
 	if l.waiting > 0 {
 		left -= now.Sub(l.since)
 	}
 	if d > left || l.late(d) {
+		l.mu.Unlock()
 		return false
 	}
+	var note func(time.Duration)
 	if l.waiting == 0 {
 		l.since = now
-		if l.note != nil {
-			l.note(d)
-		}
+		note = l.note
 	}
 	l.waiting++
+	l.mu.Unlock()
+	if note != nil {
+		note(d)
+	}
 	return true
 }
 

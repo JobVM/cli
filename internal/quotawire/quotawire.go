@@ -111,7 +111,7 @@ type Hint struct {
 func Hints(s Snapshot, now time.Time) []Hint {
 	var out []Hint
 	for _, x := range s.Skips {
-		if x == nil || now.Sub(x.Last) > SkipWindow || x.PerVM <= 0 {
+		if x == nil || now.Sub(x.Last) > SkipWindow || math.IsNaN(x.PerVM) || math.IsInf(x.PerVM, 0) || x.PerVM <= 0 || math.IsNaN(x.Limit) || math.IsInf(x.Limit, 0) || x.Limit < 0 {
 			continue
 		}
 		h := Hint{Region: x.Region, Metric: x.Metric, Limit: x.Limit, PerVM: x.PerVM, Count: x.Count, Last: x.Last}

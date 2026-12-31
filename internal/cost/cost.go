@@ -249,9 +249,15 @@ func str(v any) string {
 func num(v any) float64 {
 	switch x := v.(type) {
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0
+		}
 		return x
 	case string:
 		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
 		return f
 	}
 	return 0

@@ -634,7 +634,8 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		var keep []provider.Check
 		for _, ch := range checks {
 			for _, p := range strings.Split(*only, ",") {
-				if p != "" && strings.HasPrefix(ch.ID, strings.TrimSpace(p)) {
+				p = strings.TrimSpace(p)
+				if p != "" && strings.HasPrefix(ch.ID, p) {
 					keep = append(keep, ch)
 					break
 				}
@@ -703,8 +704,9 @@ func doctor(ctx context.Context, args []string, out io.Writer) (int, error) {
 		if tfNote != "" {
 			header += "\n" + tfNote
 		}
-		core.WriteText(out, header, reports, *verbose)
-		fmt.Fprintln(out, "next: "+next)
+		scrubbed := scrubDoc(core.NewDoc(install, stages, reports, next))
+		core.WriteText(out, header, scrubbed.Checks, *verbose)
+		fmt.Fprintln(out, "next: "+scrubbed.Next)
 	}
 	if core.Counts(reports)[provider.Fail] > 0 {
 		return 1, nil
@@ -1243,14 +1245,14 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 		text, err := gcpdoctor.SerialOutput(ctx, api, c.project, zone, name)
 		switch {
 		case gcpdoctor.IsNotReady(err):
-			fmt.Fprintf(out, "%s (%s): Google Cloud still makes this VM, and it has no serial console yet. Wait 1 minute, then run the command again\n", name, zone)
+			fmt.Fprintf(out, "%s (%s): Google Cloud still makes this VM, and it has no serial console yet. Wait 1 minute, then run the command again\n", textcut.Printable(name), zone)
 		case err != nil:
-			return res, fmt.Errorf("serial console of %s: %w", name, err)
+			return res, fmt.Errorf("serial console of %s: %w", textcut.Printable(name), err)
 		default:
 			lines := agentLines(text, all)
-			fmt.Fprintf(out, "%s (%s), serial console, %d lines\n", name, zone, len(lines))
+			fmt.Fprintf(out, "%s (%s), serial console, %d lines\n", textcut.Printable(name), zone, len(lines))
 			for _, l := range lines {
-				fmt.Fprintln(out, textcut.Printable(l))
+				fmt.Fprintln(out, textcut.Printable(scrubpkg.Text(l)))
 			}
 		}
 		if isJob {
@@ -1270,7 +1272,7 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 		if len(silent) > 0 {
 			where = "no answer from " + strings.Join(silent, ", ") + ", so the VM can still be there"
 		}
-		fmt.Fprintf(out, "%s: %s; reading Cloud Logging (%s)\n", name, where, vmlog.window.text(old.from, since))
+		fmt.Fprintf(out, "%s: %s; reading Cloud Logging (%s)\n", textcut.Printable(name), where, vmlog.window.text(old.from, since))
 		vs, err := vmlog.get()
 		if err != nil {
 			return res, err
@@ -1284,7 +1286,7 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 		}
 		fmt.Fprintf(out, "VM log lines: %d\n", len(lines))
 		for _, l := range lines {
-			fmt.Fprintln(out, textcut.Printable(l))
+			fmt.Fprintln(out, textcut.Printable(scrubpkg.Text(l)))
 		}
 		res.vmLines = len(lines)
 	}
@@ -1294,7 +1296,7 @@ func logLines(ctx context.Context, api gcpdoctor.API, c common, arg string, all 
 	fmt.Fprintf(out, "controller lines: %d\n", len(ces))
 	for i := len(ces) - 1; i >= 0; i-- {
 		e := ces[i]
-		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(textcut.Printable(lineText(e)), 240))
+		fmt.Fprintf(out, "%s %s %s\n", e.Timestamp.UTC().Format("15:04:05"), e.Severity, core.Trunc(textcut.Printable(scrubpkg.Text(lineText(e))), 240))
 	}
 	if len(ces) == 0 {
 		// Only a hint: after an error, the reason still comes.

@@ -271,7 +271,10 @@ func str(v any) string {
 }
 
 func num64(v any) float64 {
-	f, _ := strconv.ParseFloat(str(v), 64)
+	f, err := strconv.ParseFloat(str(v), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
 	return f
 }
 
@@ -279,7 +282,7 @@ func num64(v any) float64 {
 // decimal string ("1.7637696E9" or "1763769600.123456").
 func bqTime(v any) time.Time {
 	f, err := strconv.ParseFloat(str(v), 64)
-	if err != nil || f <= 0 {
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || f >= float64(math.MaxInt64/2) {
 		return time.Time{}
 	}
 	sec, frac := math.Modf(f)

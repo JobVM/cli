@@ -85,11 +85,15 @@ func FuzzMCP(f *testing.F) {
 		}
 		want := 1 // the last ping
 		for _, line := range bytes.Split(in, []byte("\n")) {
-			line = bytes.TrimRight(line, "\r")
-			var m rpcMsg
-			if len(line) > 0 && (json.Unmarshal(line, &m) != nil || len(m.ID) > 0 && string(m.ID) != "null") {
-				want++
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) == 0 {
+				continue
 			}
+			var m rpcMsg
+			if len(line) <= maxMessage && trimmed[0] == '{' && json.Unmarshal(trimmed, &m) == nil && len(m.ID) == 0 && m.JSONRPC == "2.0" {
+				continue
+			}
+			want++
 		}
 		var out bytes.Buffer
 		ctx, cancel := context.WithCancel(t.Context())

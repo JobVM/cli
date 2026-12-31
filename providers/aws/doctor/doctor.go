@@ -71,7 +71,7 @@ func (d *Doctor) enabled() bool {
 	return d.Preview || d.API != nil || strings.EqualFold(d.env(EnvPreview), "true")
 }
 
-func (d *Doctor) newChecker(o provider.DoctorOptions) (*checker, error) {
+func (d *Doctor) newChecker(ctx context.Context, o provider.DoctorOptions) (*checker, error) {
 	if !d.enabled() {
 		return nil, ErrPreviewDisabled
 	}
@@ -91,7 +91,7 @@ func (d *Doctor) newChecker(o provider.DoctorOptions) (*checker, error) {
 	}
 	api := d.API
 	if api == nil && LiveAPI != nil {
-		la, err := LiveAPI(context.Background(), region)
+		la, err := LiveAPI(ctx, region)
 		if err != nil {
 			return nil, fmt.Errorf("aws doctor: %w", err)
 		}
@@ -118,8 +118,8 @@ func (d *Doctor) newChecker(o provider.DoctorOptions) (*checker, error) {
 }
 
 // Preflight implements provider.Preflighter (stage preflight).
-func (d *Doctor) Preflight(_ context.Context, o provider.DoctorOptions) ([]provider.Check, error) {
-	c, err := d.newChecker(o)
+func (d *Doctor) Preflight(ctx context.Context, o provider.DoctorOptions) ([]provider.Check, error) {
+	c, err := d.newChecker(ctx, o)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (d *Doctor) Preflight(_ context.Context, o provider.DoctorOptions) ([]provi
 
 // Discover implements provider.Doctor (stage deployed and later).
 func (d *Doctor) Discover(ctx context.Context, o provider.DoctorOptions) (*provider.Install, []provider.Check, error) {
-	c, err := d.newChecker(o)
+	c, err := d.newChecker(ctx, o)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -593,6 +593,46 @@ var forbiddenRunnerActions = []string{
 	"cloudtrail:*",
 }
 
+// iamActionMatch reports whether an IAM action pattern (supporting '*' and
+// '?') matches target.
+func iamActionMatch(pattern, target string) bool {
+	pi, ti := 0, 0
+	star, match := -1, 0
+	for ti < len(target) {
+		switch {
+		case pi < len(pattern) && (pattern[pi] == '?' || pattern[pi] == target[ti]):
+			pi++
+			ti++
+		case pi < len(pattern) && pattern[pi] == '*':
+			star = pi
+			match = ti
+			pi++
+		case star >= 0:
+			pi = star + 1
+			match++
+			ti = match
+		default:
+			return false
+		}
+	}
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == len(pattern)
+}
+
+func isForbiddenRunnerAction(norm string) bool {
+	if slices.Contains(forbiddenRunnerActions, norm) {
+		return true
+	}
+	for _, f := range forbiddenRunnerActions {
+		if iamActionMatch(norm, f) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *checker) runnerRole(ctx context.Context) provider.Result {
 	roleName := c.name + "-runner"
 	role, err := c.api.Role(ctx, roleName)
@@ -608,7 +648,7 @@ func (c *checker) runnerRole(ctx context.Context) provider.Result {
 	var bad []string
 	for _, act := range role.AllowedActions {
 		norm := strings.ToLower(strings.TrimSpace(act))
-		if slices.Contains(forbiddenRunnerActions, norm) {
+		if isForbiddenRunnerAction(norm) {
 			bad = append(bad, act)
 		}
 	}

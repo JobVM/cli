@@ -20,7 +20,7 @@ var lineTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z `)
 func (h hinted) lists() []span {
 	var out []span
 	seen := map[int]bool{} // the lists that a walk read: no walk reads them again
-	for _, p := range h.parts(pairHints, 1) {
+	for _, p := range h.parts(pairHints, 2) {
 		for _, m := range listStart.FindAllStringIndex(h.s[p.from:p.to], -1) {
 			if at := p.from + m[1] - 1; !seen[at] {
 				out = walkList(h.s, at, seen, out)

@@ -80,7 +80,8 @@ func DayKey(env, day string) string {
 	if err != nil {
 		return Prefix(env) + "/day/x"
 	}
-	return fmt.Sprintf("%s/day/%d", Prefix(env), (t.Unix()/86400)%DaySlots)
+	days := t.Unix() / 86400
+	return fmt.Sprintf("%s/day/%d", Prefix(env), ((days%DaySlots)+DaySlots)%DaySlots)
 }
 
 func bucket(d time.Duration) int {

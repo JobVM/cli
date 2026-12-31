@@ -12,6 +12,7 @@ package vendortel
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -249,7 +250,7 @@ func phasesOf(d map[string]any) map[string]int64 {
 	case map[string]any:
 		for k, v := range m {
 			f, ok := v.(float64)
-			if ok && slices.Contains(TimelinePhases, k) && f >= 0 {
+			if ok && slices.Contains(TimelinePhases, k) && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= float64(math.MaxInt64) {
 				out[k] = int64(f)
 			}
 		}

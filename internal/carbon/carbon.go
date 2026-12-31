@@ -115,7 +115,7 @@ func cpuCoeff(platform, machineType string) Coeff {
 			return cpus[m.cpu]
 		}
 	}
-	fam, _, _ := strings.Cut(machineType, "-")
+	fam, _, _ := strings.Cut(strings.ToLower(machineType), "-")
 	if c, ok := families[fam]; ok {
 		return cpus[c]
 	}
@@ -196,27 +196,33 @@ type Estimate struct {
 // ITWh is the energy without the PUE.
 func (e Estimate) ITWh() float64 { return e.CPUWh + e.MemWh + e.GPUWh }
 
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 // Compute makes the estimate. ok is false when the region is not in the
 // grid table, or the job has no time or no vCPUs.
 func Compute(in Input) (Estimate, bool) {
 	g, ok := grid[in.Region]
-	if !ok || in.VCPUs <= 0 || in.Duration <= 0 {
+	if !ok || !isFinite(in.VCPUs) || in.VCPUs <= 0 || in.Duration <= 0 {
 		return Estimate{}, false
 	}
 	h := in.Duration.Hours()
 	c := cpuCoeff(in.CPUPlatform, in.MachineType)
 	u, src := in.CPUUtil, UtilMeasured
-	if u < 0 {
+	if !isFinite(u) || u < 0 {
 		u, src = DefaultUtil, UtilDefault
 	}
 	u = math.Min(u, 1)
+	memGB := in.MemGB
+	if !isFinite(memGB) || memGB < 0 {
+		memGB = 0
+	}
 	e := Estimate{Region: in.Region, PUE: PUE(in.Region), GridG: g.GCO2eKWh, GridYear: GridYear, CFEPct: g.CFEPct,
 		CPU: c.Name, UtilPct: u * 100, Util: src}
 	e.CPUWh = h * in.VCPUs * (c.MinW + u*(c.MaxW-c.MinW))
-	e.MemWh = h * math.Max(in.MemGB, 0) * MemWattsPerGB
+	e.MemWh = h * memGB * MemWattsPerGB
 	if gc, ok := gpus[in.GPUKind]; ok && in.GPUs > 0 {
 		gu := in.GPUUtil
-		if gu < 0 {
+		if !isFinite(gu) || gu < 0 {
 			gu = DefaultUtil
 		}
 		gu = math.Min(gu, 1)

@@ -86,6 +86,9 @@ func field(s string, lo, hi int) (uint64, error) {
 		}
 		for i := a; i <= b; i += step {
 			bits |= 1 << uint(i)
+			if step > b-i {
+				break
+			}
 		}
 	}
 	return bits, nil
@@ -224,7 +227,7 @@ func (p Pool) HoursPerMonth() float64 {
 // (no MaxUSDMonth, an unknown cost, or a schedule that never has a VM).
 func (p Pool) LimitSize(vmHour float64) (n int, ok bool) {
 	month := vmHour * p.HoursPerMonth()
-	if p.MaxUSDMonth <= 0 || month <= 0 {
+	if math.IsNaN(p.MaxUSDMonth) || math.IsInf(p.MaxUSDMonth, 0) || math.IsNaN(month) || math.IsInf(month, 0) || p.MaxUSDMonth <= 0 || month <= 0 {
 		return 0, false
 	}
 	return int(min(p.MaxUSDMonth/month, 1e6)), true

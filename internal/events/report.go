@@ -65,7 +65,7 @@ func RecordOf(at time.Time, ev Event) Record {
 // FromFields reads a Record from the JSON fields of a log line. ok is
 // false when the line is not a decision event.
 func FromFields(at time.Time, f map[string]any) (Record, bool) {
-	if v, ok := f["jobvm_event"].(float64); !ok || v < 1 {
+	if v, ok := f["jobvm_event"].(float64); !ok || !(v >= 1) {
 		return Record{}, false
 	}
 	s := func(k string) string {

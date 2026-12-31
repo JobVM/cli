@@ -172,7 +172,11 @@ func (t *Tracker) Snapshot() Snapshot {
 // due tells which parts of a snapshot need a read now.
 func (t *Tracker) due(s Snapshot, now time.Time) (metrics, iam bool) {
 	metrics = s.Updated.IsZero() || now.Sub(s.Updated) >= t.interval()
-	iam = len(t.members()) > 0 && (s.IAMUpdated.IsZero() || now.Sub(s.IAMUpdated) >= IAMInterval)
+	iamWait := IAMInterval
+	if s.IAMStatus == StatusDenied || s.IAMStatus == StatusError {
+		iamWait = IAMRetryAfter
+	}
+	iam = len(t.members()) > 0 && (s.IAMUpdated.IsZero() || now.Sub(s.IAMUpdated) >= iamWait)
 	return metrics, iam
 }
 
@@ -299,8 +303,6 @@ func (t *Tracker) read(ctx context.Context, now time.Time, prev Snapshot, metric
 			}
 			snap.IAMStatus, snap.IAMError = rd.IAMStatus, textcut.Bytes(err.Error(), 300)
 			rd.IAMError = snap.IAMError
-			// Try again after IAMRetryAfter, not after a full day.
-			snap.IAMUpdated = now.Add(IAMRetryAfter - IAMInterval)
 			errs = append(errs, err)
 		}
 	}
@@ -310,7 +312,16 @@ func (t *Tracker) read(ctx context.Context, now time.Time, prev Snapshot, metric
 	if t.Store != nil {
 		raw, err := json.Marshal(snap)
 		if err == nil {
-			err = provider.UpdateState(ctx, t.Store, StateKey, func([]byte) ([]byte, error) { return raw, nil })
+			err = provider.UpdateState(ctx, t.Store, StateKey, func(old []byte) ([]byte, error) {
+				if len(old) > 0 {
+					var cur Snapshot
+					if json.Unmarshal(old, &cur) == nil && !cur.Claimed.Equal(now) {
+						// Another instance took over the claim and may have written newer data.
+						return old, nil
+					}
+				}
+				return raw, nil
+			})
 		}
 		if err != nil {
 			t.log().Warn("project records: write the shared state", "err", err)

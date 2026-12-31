@@ -215,6 +215,9 @@ func dayRanges(in map[string]any, name string, now int, days ...int) []viewRange
 	var out []viewRange
 	for _, d := range days {
 		a := maps.Clone(in)
+		if a == nil {
+			a = map[string]any{}
+		}
 		a[name] = d
 		out = append(out, viewRange{Label: count(d, "day"), Args: a, On: d == now})
 	}
@@ -710,6 +713,9 @@ func jobsView(b json.RawMessage, in map[string]any) (*viewSpec, error) {
 		c           int
 	}{{"Waiting", "waiting", d.Counts.Waiting}, {"Running", "running", d.Counts.Running}, {"Failed", "failed", d.Counts.Failed}, {"Slow", "slow", d.Counts.Slow}, {"All", "all", d.Counts.All}} {
 		a := maps.Clone(in)
+		if a == nil {
+			a = map[string]any{}
+		}
 		delete(a, "offset")
 		label := strconv.Itoa(s.c)
 		if slices.Contains(d.Unknown, s.name) {

@@ -48,7 +48,12 @@ func (g *GitHubChecks) repoAccess(ctx context.Context) provider.Result {
 		var i struct {
 			SuspendedAt *time.Time `json:"suspended_at"`
 		}
-		_, err := g.GH.Get(ctx, jwt, "/repos/"+repo+"/installation", &i)
+		rp, rerr := repoAPIPath(repo)
+		if rerr != nil {
+			unread = append(unread, repo+": "+rerr.Error())
+			continue
+		}
+		_, err := g.GH.Get(ctx, jwt, "/repos/"+rp+"/installation", &i)
 		switch {
 		case github.IsStatus(err, http.StatusNotFound):
 			missing = append(missing, repo)

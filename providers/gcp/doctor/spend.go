@@ -15,6 +15,7 @@ import (
 	core "github.com/jobvm/cli/internal/doctor"
 	"github.com/jobvm/cli/internal/progress"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -45,17 +46,30 @@ func (f *Facts) Spend() SpendSettings {
 			return 0
 		}
 		x, err := strconv.ParseFloat(v, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(x) || math.IsInf(x, 0) {
 			s.Errors = append(s.Errors, fmt.Sprintf("%s=%q is not a number", k, v))
+			return 0
 		}
 		return x
+	}
+	intSetting := func(k string) int {
+		v := f.Get(k, "")
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			s.Errors = append(s.Errors, fmt.Sprintf("%s=%q is not a whole number", k, v))
+			return 0
+		}
+		return n
 	}
 	s.Limits.DailyUSD = num("JOBVM_SPEND_LIMIT_DAILY_USD")
 	s.Limits.MonthlyUSD = num("JOBVM_SPEND_LIMIT_MONTHLY_USD")
 	s.Limits.SoftRatio = num("JOBVM_SPEND_SOFT_PERCENT") / 100
 	s.Limits.BudgetStopRatio = num("JOBVM_BUDGET_STOP_PERCENT") / 100
-	s.MaxVMs = int(num("JOBVM_MAX_VMS"))
-	s.MaxVCPUs = int(num("JOBVM_MAX_VCPUS"))
+	s.MaxVMs = intSetting("JOBVM_MAX_VMS")
+	s.MaxVCPUs = intSetting("JOBVM_MAX_VCPUS")
 	owners, err := spend.ParseOwnerLimits(f.Get("JOBVM_SPEND_LIMIT_OWNERS", ""))
 	if err != nil {
 		s.Errors = append(s.Errors, "JOBVM_SPEND_LIMIT_OWNERS: "+err.Error())

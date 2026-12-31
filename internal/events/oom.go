@@ -77,7 +77,7 @@ func (o OOM) Cause() OOMCause {
 		return OOMVMFull
 	case o.UsedMB <= 0 || o.TotalMB <= 0:
 		return OOMUnknown
-	case o.UsedMB*100 >= o.TotalMB*VMFullPercent:
+	case float64(o.UsedMB)*100 >= float64(o.TotalMB)*VMFullPercent:
 		return OOMVMFull
 	}
 	return OOMLikelyLimit

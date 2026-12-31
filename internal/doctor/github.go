@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/jobvm/cli/internal/docsurl"
 	"github.com/jobvm/cli/internal/events"
@@ -109,7 +110,21 @@ func (g *GH) do(ctx context.Context, method, token, path string, in any, limit i
 	}
 	hc := g.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				if strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+					return errors.New("refusing redirect downgrade from https to " + req.URL.Scheme)
+				}
+				if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+					req.Header.Del("Authorization")
+				}
+				return nil
+			},
+		}
 	}
 	progress.Say(ctx, "asks GitHub")
 	resp, err := hc.Do(req)
@@ -633,12 +648,30 @@ func (g *GitHubChecks) urlMatches(u string) bool {
 	return false
 }
 
+// repoAPIPath validates "owner/name" and returns its escaped API path segment.
+func repoAPIPath(repo string) (string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("bad repository %q", repo)
+	}
+	for _, seg := range []string{owner, name} {
+		if seg == "." || seg == ".." || strings.ContainsAny(seg, "?#\\") {
+			return "", fmt.Errorf("bad repository %q", repo)
+		}
+	}
+	return url.PathEscape(owner) + "/" + url.PathEscape(name), nil
+}
+
 // hookTargets returns the hook list paths to look at: each repository, and
 // each owner for organization runners.
 func (g *GitHubChecks) hookTargets(ctx context.Context) []string {
 	var out []string
 	for _, r := range g.Repos {
-		out = append(out, "/repos/"+r)
+		rp, err := repoAPIPath(r)
+		if err != nil {
+			continue
+		}
+		out = append(out, "/repos/"+rp)
 	}
 	switch g.appScope() {
 	case runnerscope.Org:
@@ -677,7 +710,10 @@ func (g *GitHubChecks) webhook(ctx context.Context) provider.Result {
 		if err != nil {
 			return provider.Result{Status: provider.Fail, Reason: "App key: " + err.Error(), Fix: "store a valid PEM key"}
 		}
-		jwt, _ := a.JWT()
+		jwt, err := a.JWT()
+		if err != nil {
+			return provider.Result{Status: provider.Fail, Reason: "App JWT: " + err.Error(), Fix: "check the App ID and PEM key"}
+		}
 		var cfg struct {
 			URL string `json:"url"`
 		}
@@ -922,7 +958,7 @@ func summarizeDeliveries(in deliveryList, now time.Time) provider.Result {
 		if d.StatusCode == 0 {
 			c = "no answer"
 			if d.Status != "" {
-				c = d.Status
+				c = Trunc(textcut.Printable(d.Status), 40)
 			}
 		}
 		codes[c]++
@@ -1026,6 +1062,10 @@ func recentJobs(ctx context.Context, gh *GH, token, repo, status string, n int, 
 // recentJobsSeen is recentJobs that also gives each other job to skipped
 // (nil: none): a job with no JobVM label, or one that keep refuses.
 func recentJobsSeen(ctx context.Context, gh *GH, token, repo, status string, n int, keep func(Job) bool, skipped func(Job)) ([]Job, error) {
+	rp, err := repoAPIPath(repo)
+	if err != nil {
+		return nil, err
+	}
 	q := "?per_page=30"
 	if status != "" {
 		q += "&status=" + url.QueryEscape(status)
@@ -1035,7 +1075,7 @@ func recentJobsSeen(ctx context.Context, gh *GH, token, repo, status string, n i
 			ID int64 `json:"id"`
 		} `json:"workflow_runs"`
 	}
-	if _, err := gh.Get(ctx, token, "/repos/"+repo+"/actions/runs"+q, &runs); err != nil {
+	if _, err := gh.Get(ctx, token, "/repos/"+rp+"/actions/runs"+q, &runs); err != nil {
 		return nil, err
 	}
 	var out []Job
@@ -1043,7 +1083,7 @@ func recentJobsSeen(ctx context.Context, gh *GH, token, repo, status string, n i
 		var js struct {
 			Jobs []Job `json:"jobs"`
 		}
-		if _, err := gh.Get(ctx, token, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", repo, r.ID), &js); err != nil {
+		if _, err := gh.Get(ctx, token, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", rp, r.ID), &js); err != nil {
 			return nil, err
 		}
 		for _, j := range js.Jobs {

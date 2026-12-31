@@ -334,7 +334,7 @@ func ReadInput(ctx context.Context, st provider.StateStore, env string, f Facts,
 	if !ValidInstallID(in.InstallID) {
 		return in, errors.New("vendortel: the install has no install ID yet (the license tick makes it)")
 	}
-	if jm != nil {
+	if jm != nil && len(day) >= 7 {
 		if n, err := jm(ctx, day[:7]); err == nil {
 			in.JobsMonth = n
 		}

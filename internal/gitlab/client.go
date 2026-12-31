@@ -235,13 +235,25 @@ func apiMessage(b []byte) string {
 	return s
 }
 
+func escapePathSeg(s string) string {
+	switch s {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
+	}
+	return url.PathEscape(s)
+}
+
 // ProjectRef returns the API path part of a project: a numeric ID as it
 // is, a path ("group/sub/name") URL-encoded.
 func ProjectRef(p string) string {
-	if _, err := strconv.ParseInt(p, 10, 64); err == nil {
-		return p
+	if !strings.HasPrefix(p, "+") {
+		if _, err := strconv.ParseInt(p, 10, 64); err == nil {
+			return p
+		}
 	}
-	return url.PathEscape(p)
+	return escapePathSeg(p)
 }
 
 // Job is the part of a GitLab job that JobVM reads.
@@ -416,7 +428,7 @@ const maxCIFile = 1 << 20
 func (c *Client) RawFile(ctx context.Context, project, path, ref string) ([]byte, error) {
 	var b []byte
 	q := url.Values{"ref": {ref}}
-	if _, err := c.do(ctx, http.MethodGet, "/projects/"+ProjectRef(project)+"/repository/files/"+url.PathEscape(path)+"/raw", q, nil, &b); err != nil {
+	if _, err := c.do(ctx, http.MethodGet, "/projects/"+ProjectRef(project)+"/repository/files/"+escapePathSeg(path)+"/raw", q, nil, &b); err != nil {
 		return nil, err
 	}
 	if len(b) > maxCIFile {
@@ -447,7 +459,7 @@ func (c *Client) RefProtected(ctx context.Context, project, ref string, tag bool
 	var out struct {
 		Protected bool `json:"protected"`
 	}
-	path := fmt.Sprintf("/projects/%s/repository/%s/%s", ProjectRef(project), kind, url.PathEscape(ref))
+	path := fmt.Sprintf("/projects/%s/repository/%s/%s", ProjectRef(project), kind, escapePathSeg(ref))
 	if _, err := c.do(ctx, http.MethodGet, path, nil, nil, &out); err != nil {
 		return false, err
 	}

@@ -165,10 +165,17 @@ func (n Names) ParseJob(name string) (jobID int64, attempt int, ok bool) {
 	if m == nil {
 		return 0, 0, false
 	}
-	jobID, _ = strconv.ParseInt(m[1], 10, 64)
+	var err error
+	jobID, err = strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
 	attempt = 1
 	if m[2] != "" {
-		attempt, _ = strconv.Atoi(m[2])
+		attempt, err = strconv.Atoi(m[2])
+		if err != nil || attempt < 1 {
+			return 0, 0, false
+		}
 	}
 	return jobID, attempt, true
 }
@@ -191,11 +198,21 @@ func (n Names) ParseGitLab(name string) (projectID, jobID int64, attempt int, ok
 	if m == nil {
 		return 0, 0, 0, false
 	}
-	projectID, _ = strconv.ParseInt(m[1], 10, 64)
-	jobID, _ = strconv.ParseInt(m[2], 10, 64)
+	var err error
+	projectID, err = strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	jobID, err = strconv.ParseInt(m[2], 10, 64)
+	if err != nil {
+		return 0, 0, 0, false
+	}
 	attempt = 1
 	if m[3] != "" {
-		attempt, _ = strconv.Atoi(m[3])
+		attempt, err = strconv.Atoi(m[3])
+		if err != nil || attempt < 1 {
+			return 0, 0, 0, false
+		}
 	}
 	return projectID, jobID, attempt, true
 }

@@ -314,3 +314,34 @@ func TestNoSecretsInResultsOrTFState(t *testing.T) {
 		t.Fatal("locked terraform state: want FAIL")
 	}
 }
+
+func TestRunnerRoleWildcardForbiddenActions(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		actions []string
+		want    provider.Status
+	}{
+		{"exact_safe", []string{"s3:GetObject", "ec2:DescribeInstances"}, provider.Pass},
+		{"wildcard_safe", []string{"ec2:Describe*"}, provider.Pass},
+		{"wildcard_ec2_create", []string{"ec2:Create*"}, provider.Fail},
+		{"question_events", []string{"events:Put?vents"}, provider.Fail},
+		{"wildcard_ssm", []string{"ssm:*Parameter"}, provider.Fail},
+		{"star", []string{"*"}, provider.Fail},
+		{"service_star", []string{"cloudtrail:*"}, provider.Fail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := healthyAPI()
+			f.roles["jobvm-runner"] = doctor.RoleInfo{Exists: true, AllowedActions: tc.actions}
+			d := &doctor.Doctor{API: f}
+			_, dep, err := d.Discover(ctx, provider.DoctorOptions{Region: "us-east-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := runMap(dep)["aws.runner_role"]
+			if got.Status != tc.want {
+				t.Fatalf("actions %v: want %s, got %+v", tc.actions, tc.want, got)
+			}
+		})
+	}
+}

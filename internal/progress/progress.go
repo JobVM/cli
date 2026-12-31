@@ -243,7 +243,11 @@ func NoteOnce(ctx context.Context, key, text string) {
 // number writes n with a comma between groups of three digits.
 func number(n int) string {
 	s := strconv.Itoa(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
+	start := 0
+	if n < 0 {
+		start = 1
+	}
+	for i := len(s) - 3; i > start; i -= 3 {
 		s = s[:i] + "," + s[i:]
 	}
 	return s

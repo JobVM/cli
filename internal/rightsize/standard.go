@@ -48,6 +48,9 @@ func (s *Suggestion) standard(js Jobs, use memUse, prices Prices) {
 		if s.CoresP95 <= TargetCPU*float64(c) {
 			cpus = append(cpus, c)
 		}
+		if c > s.VCPUs/2 {
+			break
+		}
 	}
 	for _, c := range append(cpus, s.VCPUs) {
 		nt, _ := standardType(s.MachineType, c)

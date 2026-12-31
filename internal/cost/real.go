@@ -263,10 +263,13 @@ func cmpFloat(a, b float64) int {
 }
 
 func errRatio(est, real float64, jobs int) *float64 {
-	if jobs == 0 || real <= 0 {
+	if jobs == 0 || real <= 0 || math.IsNaN(est) || math.IsInf(est, 0) || math.IsNaN(real) || math.IsInf(real, 0) {
 		return nil
 	}
 	v := (est - real) / real
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
 	return &v
 }
 
@@ -287,7 +290,7 @@ func (r RealReport) WriteJSON(w io.Writer) error {
 
 // PctText formats an error ratio as a signed percent, or "-".
 func PctText(v *float64) string {
-	if v == nil || math.IsNaN(*v) {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
 		return "-"
 	}
 	return fmt.Sprintf("%+.1f%%", 100**v)

@@ -734,6 +734,18 @@ func (i *installer) makePlan(ctx context.Context, api gcpdoctor.API) (bool, erro
 	case 0:
 		return false, nil
 	case 2:
+		planPath := i.planFile()
+		if !filepath.IsAbs(planPath) {
+			planPath = filepath.Join(o.Dir, planPath)
+		}
+		if fi, lerr := os.Lstat(planPath); lerr == nil {
+			if !fi.Mode().IsRegular() {
+				return false, fmt.Errorf("plan file %s is not a regular file", planPath)
+			}
+			if err := os.Chmod(planPath, 0o600); err != nil {
+				return false, err
+			}
+		}
 	default:
 		i.toolFailed(s)
 		return false, fmt.Errorf("%s plan failed (exit %d). Fix the error above", o.IaC, code)

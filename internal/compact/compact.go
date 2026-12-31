@@ -215,6 +215,7 @@ func isHex(v string) bool {
 type plan struct {
 	kind   kind
 	typ    reflect.Type
+	root   *field   // reusable field pointer for top-level values
 	fields []*field // kindStruct
 	elem   *field   // kindSlice, kindMap
 }
@@ -252,7 +253,15 @@ func planOf[T any]() *plan {
 // makePlan panics for a type that a List cannot keep: a List then fails in
 // the first test and not later.
 func makePlan(t reflect.Type) *plan {
+	return makePlanSeen(t, map[reflect.Type]bool{})
+}
+
+func makePlanSeen(t reflect.Type, seen map[reflect.Type]bool) *plan {
+	if seen[t] {
+		panic(fmt.Sprintf("compact: %s is recursive", t))
+	}
 	p := &plan{typ: t}
+	p.root = &field{plan: p}
 	switch t.Kind() {
 	case reflect.Bool:
 		p.kind = kindBool
@@ -267,21 +276,30 @@ func makePlan(t reflect.Type) *plan {
 			p.kind = kindTime
 			return p
 		}
+		if t.NumField() > 255 {
+			panic(fmt.Sprintf("compact: %s has %d fields; max is 255", t, t.NumField()))
+		}
+		seen[t] = true
+		defer delete(seen, t)
 		p.kind = kindStruct
 		for i := range t.NumField() {
 			f := t.Field(i)
 			if !f.IsExported() {
 				panic(fmt.Sprintf("compact: %s has the field %s that is not exported", t, f.Name))
 			}
-			p.fields = append(p.fields, &field{index: i, plan: makePlan(f.Type)})
+			p.fields = append(p.fields, &field{index: i, plan: makePlanSeen(f.Type, seen)})
 		}
 	case reflect.Slice:
-		p.kind, p.elem = kindSlice, &field{plan: makePlan(t.Elem())}
+		seen[t] = true
+		defer delete(seen, t)
+		p.kind, p.elem = kindSlice, &field{plan: makePlanSeen(t.Elem(), seen)}
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			panic(fmt.Sprintf("compact: %s has a key that is not a text", t))
 		}
-		p.kind, p.elem = kindMap, &field{plan: makePlan(t.Elem())}
+		seen[t] = true
+		defer delete(seen, t)
+		p.kind, p.elem = kindMap, &field{plan: makePlanSeen(t.Elem(), seen)}
 	case reflect.Interface:
 		p.kind = kindAny
 	default:
@@ -292,7 +310,7 @@ func makePlan(t reflect.Type) *plan {
 
 func (s *Strings) encode(p *plan, v reflect.Value) string {
 	var buf [1024]byte
-	return string(s.value(buf[:0], &field{plan: p}, v))
+	return string(s.value(buf[:0], p.root, v))
 }
 
 func (s *Strings) value(b []byte, f *field, v reflect.Value) []byte {

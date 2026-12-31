@@ -111,7 +111,7 @@ func FromRecord(r events.Record) (Job, bool) {
 			j.Health[k] = v
 		}
 	}
-	if j.VCPUs < 1 || j.MemTotalMB < 1 || j.CPUP95PM < 0 || j.CPUP95PM > 1000 || j.MemMaxMB < 0 || j.MachineType == "" {
+	if j.VCPUs < 1 || j.VCPUs > 1024 || j.MemTotalMB < 1 || j.CPUP95PM < 0 || j.CPUP95PM > 1000 || j.MemMaxMB < 0 || j.MachineType == "" {
 		return Job{}, false
 	}
 	return j, true
@@ -394,16 +394,32 @@ func AnalyzeInput(in Input, prices Prices) Report {
 	starts := map[jobName]start{}
 	after := map[jobName]bool{} // the job has a run that counts, in one of its sizes
 	if in.Start != nil {
+		// Pick the newest job across all groups sharing jobName deterministically.
+		newestJob := map[jobName]Job{}
+		newestRepo := map[jobName]string{}
+		newestPath := map[jobName]string{}
 		for k, js := range groups {
-			// A workflow file with different run names: the newest name.
 			last := newest(js)
-			at, text := in.Start(k.repo, last.Workflow, cmp.Or(last.WorkflowPath, k.wf.path), k.job)
+			if cur, ok := newestJob[k.jobName]; !ok || last.start().After(cur.start()) || (last.start().Equal(cur.start()) && k.vcpus > cur.VCPUs) {
+				newestJob[k.jobName] = last
+				newestRepo[k.jobName] = k.repo
+				newestPath[k.jobName] = cmp.Or(last.WorkflowPath, k.wf.path)
+			}
+		}
+		for name, last := range newestJob {
+			at, text := in.Start(newestRepo[name], last.Workflow, newestPath[name], name.job)
 			if !at.After(w.Since) {
 				continue
 			}
-			starts[k.jobName] = start{at, text}
+			starts[name] = start{at, text}
+		}
+		for k, js := range groups {
+			st, ok := starts[k.jobName]
+			if !ok {
+				continue
+			}
 			for j := range js.All() {
-				if after[k.jobName] || !j.start().Before(at) {
+				if after[k.jobName] || !j.start().Before(st.at) {
 					after[k.jobName] = true
 					break
 				}
@@ -563,6 +579,9 @@ func fits(cores float64, holds func(mb float64) bool, memTotal float64, vcpus in
 		if cores <= TargetCPU*float64(c) && holds(memTotal*float64(c)/float64(vcpus)) {
 			return c
 		}
+		if c > vcpus/2 {
+			break
+		}
 	}
 	return 0
 }
@@ -574,6 +593,9 @@ func SmallerFit(vcpus int) (cpuPct, memPct float64, ok bool) {
 	next := 0
 	for c := MinCPU; c < vcpus; c *= 2 {
 		next = c
+		if c > vcpus/2 {
+			break
+		}
 	}
 	share := 100 * float64(next) / float64(max(vcpus, 1))
 	return TargetCPU * share, TargetMem * share, next > 0
@@ -658,8 +680,13 @@ func suggest(js Jobs, use memUse, scale float64, prices Prices) Suggestion {
 			if !ok {
 				break
 			}
-			if op, sp := prices(regionOf(js.At(0).Zone), nt); op > 0 || sp > 0 {
-				s.SuggestCPU, s.SuggestType = c, nt
+			if prices != nil {
+				if op, sp := prices(regionOf(js.At(0).Zone), nt); op > 0 || sp > 0 {
+					s.SuggestCPU, s.SuggestType = c, nt
+				}
+			}
+			if c > s.VCPUs/2 {
+				break
 			}
 		}
 		if s.SuggestType == "" {

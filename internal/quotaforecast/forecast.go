@@ -133,8 +133,9 @@ type Forecaster struct {
 	Log  *slog.Logger
 	Now  func() time.Time
 
-	mu   sync.Mutex
-	snap Snapshot
+	tickMu sync.Mutex // serializes Tick without blocking Lines
+	mu     sync.Mutex
+	snap   Snapshot
 }
 
 func (f *Forecaster) now() time.Time {
@@ -184,17 +185,27 @@ func (f *Forecaster) Lines() []Line {
 	return slices.Clone(f.snap.Lines)
 }
 
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 // Tick adds a sample of the live use, reads the limits when they are
 // older than Interval, computes the forecast, warns, and stores the
 // snapshot. An error of the limit read stays in the snapshot; the last
 // limits stay in use.
 func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.tickMu.Lock()
+	defer f.tickMu.Unlock()
 	iv, win, th := f.settings()
 	now := f.now().UTC()
 	day := now.Format(time.DateOnly)
 	own := Sum(live)
+	for k, v := range own {
+		if !isFinite(v) || v < 0 {
+			delete(own, k)
+		}
+	}
+	f.mu.Lock()
+	s := merge(f.snap, Snapshot{})
+	f.mu.Unlock()
 	if f.Store != nil {
 		raw, _, err := f.Store.Get(ctx, f.key())
 		if err != nil {
@@ -203,11 +214,10 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 		if len(raw) > 0 {
 			var stored Snapshot
 			if err := json.Unmarshal(raw, &stored); err == nil {
-				f.snap = merge(f.snap, stored)
+				s = merge(s, stored)
 			}
 		}
 	}
-	s := &f.snap
 	if s.Days == nil {
 		s.Days = map[string]map[string]float64{}
 	}
@@ -233,16 +243,23 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 		}
 	}
 	s.Threshold, s.Window = th, win.String()
-	s.Lines = compute(s, th)
+	s.Lines = compute(&s, th)
 	if s.Warned == nil {
 		s.Warned = map[string]string{}
 	}
+	var toWarn []Line
 	for _, l := range s.Lines {
 		k := key(l.Region, l.Metric)
 		if !l.Warn || s.Warned[k] == day {
 			continue
 		}
 		s.Warned[k] = day
+		toWarn = append(toWarn, l)
+	}
+	f.mu.Lock()
+	f.snap = s
+	f.mu.Unlock()
+	for _, l := range toWarn {
 		if f.Log != nil {
 			f.Log.Warn("quota forecast: the peak of the last days would use most of a quota", "region", l.Region, "metric", l.Metric,
 				"limit", l.Limit, "peak", l.Peak, "other", l.Other, "headroom", l.Headroom)
@@ -252,7 +269,7 @@ func (f *Forecaster) Tick(ctx context.Context, live []Usage) error {
 		}
 	}
 	if f.Store != nil {
-		snap := f.snap
+		snap := s
 		err := provider.UpdateState(ctx, f.Store, f.key(), func(old []byte) ([]byte, error) {
 			out := snap
 			if len(old) > 0 {
@@ -307,7 +324,11 @@ func (s Snapshot) Current(now time.Time) Snapshot {
 	}
 	out := merge(s, Snapshot{})
 	out.prune(last.Add(-win).Format(time.DateOnly), newest)
-	out.Lines = compute(&out, s.Threshold)
+	th := s.Threshold
+	if !isFinite(th) || th <= 0 || th > 1 {
+		th = DefaultThreshold
+	}
+	out.Lines = compute(&out, th)
 	return out
 }
 
@@ -322,7 +343,9 @@ func merge(a, b Snapshot) Snapshot {
 				out.Days[d] = map[string]float64{}
 			}
 			for k, v := range m {
-				out.Days[d][k] = math.Max(out.Days[d][k], v)
+				if isFinite(v) && v >= 0 {
+					out.Days[d][k] = math.Max(out.Days[d][k], v)
+				}
 			}
 		}
 	}
@@ -346,18 +369,22 @@ func merge(a, b Snapshot) Snapshot {
 func compute(s *Snapshot, threshold float64) []Line {
 	var out []Line
 	for _, l := range s.Limits {
-		if l.Limit <= 0 || l.Limit > 1e15 {
+		if !isFinite(l.Limit) || l.Limit <= 0 || l.Limit > 1e15 {
 			continue
 		}
 		k := key(l.Region, l.Metric)
 		line := Line{Region: l.Region, Metric: l.Metric, Limit: l.Limit}
 		for d, m := range s.Days {
-			if v := m[k]; v > line.Peak || (v == line.Peak && v > 0 && d > line.PeakDay) {
+			if v := m[k]; isFinite(v) && (v > line.Peak || (v == line.Peak && v > 0 && d > line.PeakDay)) {
 				line.Peak, line.PeakDay = v, d
 			}
 		}
-		if l.HasUsage {
-			line.Other = math.Max(0, l.Usage-s.OwnAtRead[k])
+		if l.HasUsage && isFinite(l.Usage) {
+			ownAt := s.OwnAtRead[k]
+			if !isFinite(ownAt) {
+				ownAt = 0
+			}
+			line.Other = math.Max(0, l.Usage-ownAt)
 		}
 		line.Forecast = line.Peak + line.Other
 		line.Headroom = (l.Limit - line.Forecast) / l.Limit

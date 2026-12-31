@@ -85,7 +85,22 @@ func consoleTarget(ctx context.Context, c common, consoleURL string, cloud func(
 	if err := checkConsoleURL(base); err != nil {
 		return nil, err
 	}
-	return &consoleAPI{Base: base, Token: tok, HTTP: &http.Client{Timeout: 2 * time.Minute}}, nil
+	return &consoleAPI{Base: base, Token: tok, HTTP: consoleHTTPClient()}, nil
+}
+
+func consoleHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 2 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("refusing redirect from https to %s (the console token must not go in clear text)", req.URL.Scheme)
+			}
+			return checkConsoleURL(req.URL.String())
+		},
+	}
 }
 
 // errOtherConsole is wrong input: the token of the project is not for the

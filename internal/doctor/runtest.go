@@ -84,19 +84,23 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 	if timeout <= 0 {
 		timeout = 15 * time.Minute
 	}
+	rp, err := repoAPIPath(t.Repo)
+	if err != nil {
+		return fail("pass --repo OWNER/REPO to jobvm doctor --stage first-job", "%v", err)
+	}
 	ref := t.Ref
 	if ref == "" {
 		var repo struct {
 			DefaultBranch string `json:"default_branch"`
 		}
-		if _, err := t.GH.Get(ctx, t.Token, "/repos/"+t.Repo, &repo); err != nil {
+		if _, err := t.GH.Get(ctx, t.Token, "/repos/"+rp, &repo); err != nil {
 			return fail("check the repository name; run jobvm doctor --stage github for the token scope", "read %s: %v", t.Repo, err)
 		}
 		ref = repo.DefaultBranch
 	}
 	wf := url.PathEscape(t.Workflow)
 	start := t.now().Add(-5 * time.Second)
-	if err := t.GH.Post(ctx, t.Token, "/repos/"+t.Repo+"/actions/workflows/"+wf+"/dispatches", map[string]string{"ref": ref}); err != nil {
+	if err := t.GH.Post(ctx, t.Token, "/repos/"+rp+"/actions/workflows/"+wf+"/dispatches", map[string]string{"ref": ref}); err != nil {
 		return fail("the workflow needs `on: workflow_dispatch`, and the token needs the repo (or actions:write) scope",
 			"dispatch %s on %s@%s: %v", t.Workflow, t.Repo, ref, err)
 	}
@@ -106,7 +110,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 		var out struct {
 			Runs []wfRun `json:"workflow_runs"`
 		}
-		path := "/repos/" + t.Repo + "/actions/workflows/" + wf + "/runs?event=workflow_dispatch&per_page=10"
+		path := "/repos/" + rp + "/actions/workflows/" + wf + "/runs?event=workflow_dispatch&per_page=10"
 		if _, err := t.GH.Get(ctx, t.Token, path, &out); err != nil {
 			return fail("check the token with jobvm doctor --stage github, then run the test again", "list runs: %v", err)
 		}
@@ -131,7 +135,7 @@ func (t *RunTest) run(ctx context.Context) provider.Result {
 		var out struct {
 			Jobs []Job `json:"jobs"`
 		}
-		if _, err := t.GH.Get(ctx, t.Token, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", t.Repo, run.ID), &out); err != nil {
+		if _, err := t.GH.Get(ctx, t.Token, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", rp, run.ID), &out); err != nil {
 			return fail("check the token with jobvm doctor --stage github, then run the test again", "list jobs of run %d: %v", run.ID, err)
 		}
 		var mine []Job

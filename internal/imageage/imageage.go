@@ -59,6 +59,7 @@ type Tracker struct {
 	mu         sync.Mutex
 	images     []Image
 	read       time.Time
+	gen        uint64
 	deprecated time.Time // the last runner version refusal
 }
 
@@ -75,6 +76,7 @@ func (t *Tracker) NoteRunnerDeprecated(at time.Time) {
 	if at.After(t.deprecated) {
 		t.deprecated = at
 		t.read = time.Time{}
+		t.gen++
 	}
 }
 
@@ -103,8 +105,11 @@ func (t *Tracker) Tick(ctx context.Context) error {
 	now := t.now()
 	t.mu.Lock()
 	due := t.read.IsZero() || now.Sub(t.read) >= t.interval()
+	var gen uint64
 	if due {
 		t.read = now
+		t.gen++
+		gen = t.gen
 	}
 	t.mu.Unlock()
 	if !due {
@@ -113,6 +118,10 @@ func (t *Tracker) Tick(ctx context.Context) error {
 	imgs, err := t.Source.Images(ctx)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.gen != gen {
+		// A newer Tick or NoteRunnerDeprecated invalidated this read.
+		return err
+	}
 	merged := map[string]Image{}
 	for _, im := range imgs {
 		if im.Family == "" || im.Created.IsZero() {

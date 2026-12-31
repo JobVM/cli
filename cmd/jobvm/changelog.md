@@ -9,6 +9,50 @@ release before the upgrade. `jobvm upgrade` prints them. See
 [Upgrade JobVM](https://jobvm.dev/docs/upgrade). The page
 https://jobvm.dev/releases lists all versions.
 
+## [1.4.2] - 2026-12-31
+
+### Upgrade notes
+
+- Home lab: a negative `JOBVM_MAX_INSTANCES`, `JOBVM_MAX_CPU` or
+  `JOBVM_MAX_MEMORY_GB` now stops the controller at the start. Before,
+  it meant no limit. Use 0 for no limit.
+- A catalog limit `max_ram_gb` now also applies to a runner of the
+  repository configuration that has no `ram=`. Such a runner that is
+  above the limit is now refused.
+- `proxy_allowed_domains` accepts only lower-case domain names with no
+  `*`. `terraform plan` shows an error for another value. Such a value
+  had no effect before.
+- `insights_findings = true` now also works when the console has only
+  `console_iap_members`. Then `terraform apply` adds the BigQuery roles
+  that it needs.
+
+### Changed
+
+- The text output of `jobvm doctor` hides values that look like a
+  secret, as the JSON output does.
+- `jobvm mcp`: a message with no `id` and no `"jsonrpc": "2.0"` gets an
+  error answer.
+- `jobvm install --json`: the `summary` of a plan with no summary is
+  `{}` and not `null`.
+- The controller does not hold its locks during more of its network
+  requests, so a slow answer of a cloud service delays fewer other
+  requests.
+
+### Fixed
+
+- Log scrubbing finds more forms of AWS keys, authorization headers and
+  lists of secrets, and the text of a pull request goes through it too.
+- The checks of a token (JWT) and of a signed cache upload refuse more
+  malformed values.
+- The build cache: abandoned uploads leave the memory of the cache
+  server, and a job reads only a complete Go build cache pack.
+- A second request for the same sticky disk during its warm-up does not
+  delete the disk.
+- `jobvm upgrade` finds the end of the module block when a comment
+  follows the bracket, and keeps the file mode of `main.tf`.
+- Many limits for large or damaged input: YAML files, test files, job
+  profiles, webhook bodies and answers of the cloud services.
+
 ## [1.4.1] - 2026-12-29
 
 ### Upgrade notes
@@ -7851,6 +7895,7 @@ older version exists.
   finding `cloud_credentials_read`. Before, the plugin did not watch
   file names of 32 bytes or more, and this name has 36 bytes.
 
+[1.4.2]: https://github.com/jobvm/cli/releases/tag/v1.4.2
 [1.4.1]: https://github.com/jobvm/cli/releases/tag/v1.4.1
 [1.4.0]: https://github.com/jobvm/cli/releases/tag/v1.4.0
 [1.3.1]: https://github.com/jobvm/cli/releases/tag/v1.3.1

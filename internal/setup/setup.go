@@ -38,6 +38,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -146,6 +147,8 @@ type Handler struct {
 	// Env is the env of the install (JOBVM_ENV), for the label of the first
 	// workflow.
 	Env string
+
+	addMu sync.Mutex // serializes add + OnChange inside this process
 }
 
 // DefaultLoadTimeout limits the read of the App list for the setup page.
@@ -247,8 +250,12 @@ func (h *Handler) newState(session string) (string, *http.Cookie) {
 // cookie returns a setup cookie: path /setup, HttpOnly, SameSite=Lax
 // (the browser sends it on the redirect from GitHub).
 func (h *Handler) cookie(name, value string, exp time.Time) *http.Cookie {
+	base := h.ServiceURL
+	if h.CallbackURL != "" {
+		base = h.CallbackURL
+	}
 	return &http.Cookie{Name: name, Value: value, Path: "/setup", Expires: exp, HttpOnly: true,
-		Secure: strings.HasPrefix(h.ServiceURL, "https://"), SameSite: http.SameSiteLaxMode}
+		Secure: strings.HasPrefix(base, "https://"), SameSite: http.SameSiteLaxMode}
 }
 
 // validState checks the state of the callback against the cookies of the
@@ -641,6 +648,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		h.renderUnlock(w, http.StatusForbidden, "The setup token is not valid. Use the setup_url output of the Terraform module.")
 		return
 	}
+	h.headers(w)
 	http.SetCookie(w, h.newSession())
 	http.Redirect(w, r, "/setup", http.StatusSeeOther)
 }
@@ -709,7 +717,10 @@ func (h *Handler) main(w http.ResponseWriter, r *http.Request) {
 			h.render(w, http.StatusBadRequest, pageData{Message: "This store keeps one App only."})
 			return
 		}
-		n = len(apps) + 1
+		n, _ = strconv.Atoi(strings.TrimPrefix(nextName(apps), "jobvm-"))
+		if n <= 1 { // the number 1 is only for the first App: it gets the webhooks
+			n = len(apps) + 1
+		}
 	}
 
 	// Select the account of the App.
@@ -867,8 +878,10 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 			DeleteLink: h.deleteLink(cfg.Owner, ownerType, cfg.Slug)})
 		return
 	}
+	h.addMu.Lock()
 	apps, err := h.add(r.Context(), &cfg)
 	if err != nil {
+		h.addMu.Unlock()
 		h.Log.Error("setup: save app", "err", err, "app_id", cfg.AppID)
 		h.render(w, http.StatusInternalServerError, pageData{Message: fmt.Sprintf(
 			"The App %q (ID %d) exists, but JobVM could not save its key. Delete the App on GitHub and start again.", cfg.Slug, cfg.AppID),
@@ -879,6 +892,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if h.OnChange != nil {
 		h.OnChange(apps)
 	}
+	h.addMu.Unlock()
 	if h.OnDone != nil {
 		h.OnDone(cfg)
 	}

@@ -76,6 +76,9 @@ func (s *scanner) scan(p []byte) error {
 			}
 		case '}', ']':
 			s.depth--
+			if s.depth < 0 {
+				return fmt.Errorf("%w: unexpected closing bracket", ErrLimit)
+			}
 		case ',':
 			s.values++
 		}

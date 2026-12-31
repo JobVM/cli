@@ -69,7 +69,10 @@ type Semver struct {
 func Parse(s string) (Semver, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	s, _, _ = strings.Cut(s, "+")
-	core, pre, _ := strings.Cut(s, "-")
+	core, pre, hasDash := strings.Cut(s, "-")
+	if hasDash && pre == "" {
+		return Semver{}, fmt.Errorf("version %q: empty pre-release", s)
+	}
 	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
 		return Semver{}, fmt.Errorf("version %q: want MAJOR.MINOR.PATCH", s)
@@ -102,10 +105,63 @@ func Compare(a, b Semver) int {
 		return 1
 	case b.Pre == "":
 		return -1
-	case a.Pre < b.Pre:
-		return -1
 	}
-	return 1
+	ap := strings.Split(a.Pre, ".")
+	bp := strings.Split(b.Pre, ".")
+	for i := 0; i < len(ap) && i < len(bp); i++ {
+		if ap[i] == bp[i] {
+			continue
+		}
+		an, aNum := isDigits(ap[i])
+		bn, bNum := isDigits(bp[i])
+		switch {
+		case aNum && bNum:
+			if an < bn {
+				return -1
+			}
+			if an > bn {
+				return 1
+			}
+			// Fall back to length for very large equal values or leading zeros.
+			if len(ap[i]) != len(bp[i]) {
+				if len(ap[i]) < len(bp[i]) {
+					return -1
+				}
+				return 1
+			}
+		case aNum:
+			return -1
+		case bNum:
+			return 1
+		case ap[i] < bp[i]:
+			return -1
+		default:
+			return 1
+		}
+	}
+	switch {
+	case len(ap) < len(bp):
+		return -1
+	case len(ap) > len(bp):
+		return 1
+	}
+	return 0
+}
+
+func isDigits(s string) (uint64, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 // Same tells if two version strings name the same release. "v0.1.0" and

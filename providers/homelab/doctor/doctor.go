@@ -248,11 +248,13 @@ func (c *checker) incusGet(ctx context.Context, path string, out any) error {
 		return errRemote
 	}
 	sock := c.get("JOBVM_INCUS_SOCKET", "/var/lib/incus/unix.socket")
-	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)
-		}}}
+		}}
+	defer tr.CloseIdleConnections()
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: tr}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus"+path, nil)
 	if err != nil {
 		return err
@@ -267,7 +269,10 @@ func (c *checker) incusGet(ctx context.Context, path string, out any) error {
 		Error    string          `json:"error"`
 		Code     int             `json:"error_code"`
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return fmt.Errorf("incus %s: HTTP %d: read body: %w", path, resp.StatusCode, err)
+	}
 	if err := json.Unmarshal(b, &env); err != nil {
 		return fmt.Errorf("incus %s: HTTP %d", path, resp.StatusCode)
 	}
@@ -340,7 +345,10 @@ func (c *checker) controller(ctx context.Context) provider.Result {
 	if hc == nil {
 		hc = &http.Client{Timeout: 10 * time.Second}
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+listen+"/status", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+listen+"/status", nil)
+	if err != nil {
+		return fail("set JOBVM_LISTEN to a valid host:port in "+c.file, "invalid JOBVM_LISTEN %q: %v", listen, err)
+	}
 	t := time.Now()
 	resp, err := hc.Do(req)
 	if err != nil {

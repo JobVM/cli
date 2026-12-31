@@ -506,10 +506,14 @@ func ParseSubjects(b []byte) ([]Resource, int) {
 	if len(b) == 0 {
 		return nil, 0
 	}
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	if len(b) > MaxSubjectsBytes {
-		return nil, len(lines)
+		trimmed := bytes.TrimRight(b, "\n")
+		if len(trimmed) == 0 {
+			return nil, 1
+		}
+		return nil, bytes.Count(trimmed, []byte{'\n'}) + 1
 	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	var out []Resource
 	seen := map[string]bool{}
 	dropped := 0

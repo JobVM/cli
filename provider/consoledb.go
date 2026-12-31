@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -114,7 +115,7 @@ func OpenConsoleDB(ctx context.Context, address string) (ConsoleDB, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, fmt.Errorf("%w: the address must be SCHEME://PLACE with no user, query or fragment", ErrDBInput)
 	}
 	f, err := Lookup(KindConsoleDB, u.Scheme)
@@ -129,7 +130,17 @@ var (
 	dbNameRE = regexp.MustCompile(`^[a-z]{1,20}$`)
 )
 
-func dbKeyOK(k string) bool { return len(k) <= DBMaxKey && dbKeyRE.MatchString(k) }
+func dbKeyOK(k string) bool {
+	if len(k) > DBMaxKey || !dbKeyRE.MatchString(k) {
+		return false
+	}
+	for _, seg := range strings.Split(k, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // CheckDBKeys checks the keys of a Get. Each backend calls it first.
 func CheckDBKeys(keys []string) error {

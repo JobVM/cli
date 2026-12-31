@@ -64,6 +64,7 @@ func (s *mcpServer) runOrTask(ctx context.Context, run func(context.Context) (ma
 			status = "failed"
 		}
 		s.tasks.end(t, status, res, rerr)
+		cancel()
 	}()
 	timer := time.NewTimer(taskGrace)
 	defer timer.Stop()
@@ -145,7 +146,11 @@ func (ts *taskStore) view(id string) (map[string]any, bool) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	t := ts.m[id]
-	if t == nil {
+	if t == nil || time.Since(t.Created) > taskTTLms*time.Millisecond {
+		if t != nil {
+			t.cancel()
+			delete(ts.m, id)
+		}
 		return nil, false
 	}
 	v := map[string]any{"taskId": t.ID, "status": t.Status, "ttlMs": taskTTLms, "pollIntervalMs": taskPollMs,

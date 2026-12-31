@@ -72,6 +72,9 @@ func rateLimited(status int, h http.Header, message string, now time.Time) (bool
 			if s == 0 {
 				s = 1
 			}
+			if s > 86400 {
+				s = 86400
+			}
 			at = now.Add(time.Duration(s) * time.Second)
 		} else if t, err := http.ParseTime(ra); err == nil && t.After(now) {
 			at = t.UTC()

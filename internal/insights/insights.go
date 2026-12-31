@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jobvm/cli/internal/span30"
 )
@@ -551,6 +552,9 @@ func Build(rollups []RollupRow, regressions []RegressionRow, opts Options) Repor
 	var dataDays span30.Range
 	var read []span30.Count
 	for _, r := range rollups {
+		if opts.Repo != "" && r.Repo != opts.Repo {
+			continue
+		}
 		read = append(read, counts(r.daysOr(win))...)
 	}
 	all := win.Of(read)
@@ -914,11 +918,12 @@ func WriteText(out io.Writer, rep Report) {
 	}
 }
 
-// CleanText replaces ASCII control characters with spaces so untrusted
-// names cannot break terminal columns or inject escape sequences.
+// CleanText replaces control and non-printable characters (including C1
+// controls and bidi overrides) with spaces so untrusted names cannot break
+// terminal columns or inject escape sequences.
 func CleanText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
 			return ' '
 		}
 		return r

@@ -659,7 +659,16 @@ func runUpgrade(ctx context.Context, api gcpdoctor.API, hc *http.Client, o upgra
 		if err != nil {
 			return 2, err
 		}
-		if err := os.WriteFile(path, []byte(p.TFNew), 0o644); err != nil {
+		// A main.tf that is a link stays a link: the change goes to its target.
+		target := path
+		if p, err := filepath.EvalSymlinks(path); err == nil {
+			target = p
+		}
+		mode := os.FileMode(0o644)
+		if fi, err := os.Lstat(target); err == nil && fi.Mode().IsRegular() {
+			mode = fi.Mode().Perm()
+		}
+		if err := writeFileNoFollow(target, []byte(p.TFNew), mode); err != nil {
 			return 2, err
 		}
 		fmt.Fprintf(out, "\nUpdated %s. The file of before is %s.\nRun step 3 now: %s init -upgrade, then plan, then apply. Or: jobvm apply --dir %s\n", path, old, defaultIaC(), core.ShellQuote(o.Dir))
@@ -703,8 +712,12 @@ func keepMainTF(path, from, text string) (string, error) {
 	if _, err := jobvmversion.Parse(from); err != nil {
 		from = "upgrade"
 	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		mode = fi.Mode().Perm()
+	}
 	old := path + ".before-" + from
-	f, err := os.OpenFile(old, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(old, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if errors.Is(err, os.ErrExist) {
 		return old, nil
 	}
@@ -754,9 +767,9 @@ func writeUpgrade(out io.Writer, p *upgradePlan, o upgradeOpts) {
 		}
 	}
 	w("")
-	flags := "--project " + o.c.project + " --region " + o.c.region
+	flags := "--project " + core.ShellQuote(o.c.project) + " --region " + core.ShellQuote(o.c.region)
 	if o.c.name != "jobvm" {
-		flags += " --name " + o.c.name
+		flags += " --name " + core.ShellQuote(o.c.name)
 	}
 	tfdir := o.Dir
 	if tfdir == "" {
@@ -1020,6 +1033,7 @@ var (
 	reCtlImage  = regexp.MustCompile(`^(\s*controller_image\s*=\s*")([^"]*)(")`)
 	reVersion   = regexp.MustCompile(`^(\s*)(#\s*)?jobvm_version\s*=.*$`)
 	reRefParam  = regexp.MustCompile(`([?&]ref=)[^&"]*`)
+	reModEnd    = regexp.MustCompile(`^\}\s*(?:(?:#|//).*)?$`)
 )
 
 // rewriteMainTF sets the module source ref, controller_image and
@@ -1033,7 +1047,7 @@ func rewriteMainTF(src, to, image string) (string, []string, []string) {
 	for i, l := range lines {
 		if start < 0 && strings.HasPrefix(strings.TrimSpace(l), `module "jobvm"`) {
 			start = i
-		} else if start >= 0 && l == "}" {
+		} else if start >= 0 && reModEnd.MatchString(l) {
 			end = i
 			break
 		}

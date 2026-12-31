@@ -273,7 +273,9 @@ func (s *Store) Get(ctx context.Context, now time.Time) (State, error) {
 		// sections would get the failed mark. Keep s.last: a good read of
 		// another caller during this read can have made it newer.
 		s.mu.Lock()
-		s.at, s.failed = now, true
+		if !s.at.After(now) {
+			s.at, s.failed = now, true
+		}
 		last := s.last
 		s.mu.Unlock()
 		return last, err
@@ -320,7 +322,11 @@ func (s *Store) GetFresh(ctx context.Context, now time.Time) (State, error) {
 
 func (s *Store) remember(st State, now time.Time) {
 	s.mu.Lock()
-	s.last, s.at, s.failed = st, now, false
+	// A change that this instance wrote is newer than a read that started after
+	// it and ended before the write: its number tells that.
+	if st.Seq > s.last.Seq || !s.at.After(now) {
+		s.last, s.at, s.failed = st, now, false
+	}
 	s.mu.Unlock()
 }
 

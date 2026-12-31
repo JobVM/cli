@@ -222,7 +222,13 @@ func (l *Lane) renew(ctx context.Context, period string, j *join) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		v, _ := json.Marshal(owner{T: now.Unix(), K: token})
-		err := safeUpdate(ctx, l.Store, OwnerKey(l.Prefix, period, j.n), func([]byte) ([]byte, error) { return v, nil })
+		err := safeUpdate(ctx, l.Store, OwnerKey(l.Prefix, period, j.n), func(old []byte) ([]byte, error) {
+			var cur owner
+			if len(old) > 0 && json.Unmarshal(old, &cur) == nil && cur.K != 0 && cur.K != token && now.Sub(time.Unix(cur.T, 0)) < OwnerIdle {
+				return old, nil
+			}
+			return v, nil
+		})
 		l.mu.Lock()
 		j.marking = false
 		if err == nil {

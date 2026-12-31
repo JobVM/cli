@@ -518,7 +518,14 @@ func (c *Client) AccountType(ctx context.Context, owner string, inst int64) (str
 func escapeSegments(s string) string {
 	segs := strings.Split(s, "/")
 	for i, sg := range segs {
-		segs[i] = url.PathEscape(sg)
+		switch sg {
+		case ".":
+			segs[i] = "%2E"
+		case "..":
+			segs[i] = "%2E%2E"
+		default:
+			segs[i] = url.PathEscape(sg)
+		}
 	}
 	return strings.Join(segs, "/")
 }

@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"math/bits"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -574,12 +575,14 @@ type totalRead struct {
 // Crossed returns the thresholds (percent of limit) that count reached.
 // No limit (0 or less) gives none.
 func Crossed(count, limit int64) []int {
-	if limit <= 0 {
+	if limit <= 0 || count <= 0 {
 		return nil
 	}
 	var out []int
+	cHi, cLo := bits.Mul64(uint64(count), 100)
 	for _, t := range Thresholds {
-		if count*100 >= limit*int64(t) {
+		lHi, lLo := bits.Mul64(uint64(limit), uint64(t))
+		if cHi > lHi || (cHi == lHi && cLo >= lLo) {
 			out = append(out, t)
 		}
 	}

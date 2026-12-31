@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"regexp"
@@ -156,7 +157,10 @@ func (s Spec) ParseJSON(b []byte) (Query, error) {
 	var in map[string]any
 	d := json.NewDecoder(strings.NewReader(string(b)))
 	d.UseNumber()
-	if err := d.Decode(&in); err != nil || d.More() {
+	if err := d.Decode(&in); err != nil {
+		return Query{}, bad("want one JSON object")
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return Query{}, bad("want one JSON object")
 	}
 	m := map[string]string{}

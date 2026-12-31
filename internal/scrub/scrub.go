@@ -87,10 +87,20 @@ var tokenRule = regexp.MustCompile(`(` + strings.Join([]string{
 	`eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`,
 }, "|") + `)|(?:^|[^A-Za-z0-9])(` +
 	`gh[pousr]_[A-Za-z0-9_.-]{16,}|ya29\.[0-9A-Za-z_\-.]+|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}` +
-	`)|(?:^|[^A-Z0-9])((?:AKIA|ASIA)[A-Z2-7]{16}\b)`)
+	`)|(?:^|[^A-Z0-9])((?:AKIA|ASIA)[A-Z2-7]{16})`)
+
+var authKey = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])auth$`)
 
 var scrubRules = []scrubRule{
-	{re: tokenRule, secret: []int{1, 2, 3}, hints: tokenHints},
+	{re: tokenRule, secret: []int{1, 2, 3}, hints: tokenHints, keep: func(s string, m []int) bool {
+		// Keep group 3 (AKIA/ASIA) only when followed by an ASCII alphanumeric
+		// character, without consuming trailing delimiters like '\n' or '_'.
+		if len(m) >= 8 && m[6] >= 0 && m[7] < len(s) {
+			c := s[m[7]]
+			return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9')
+		}
+		return false
+	}},
 	// The URL of a Slack webhook: its path is the secret.
 	{re: regexp.MustCompile(`hooks\.slack\.com/(?:services|workflows|triggers)/([A-Za-z0-9/_-]{20,})`), secret: []int{1}, hints: []string{"hooks.slack.com/"}},
 	// "Bearer VALUE", "Basic VALUE", "token VALUE". A word of
@@ -358,7 +368,7 @@ func jsonValue(b *bytes.Buffer, dec *json.Decoder, key string) error {
 		}
 		b.WriteString(t.(json.Delim).String())
 	case string:
-		if len(x) >= 4 && secretKey.MatchString(key) || strings.EqualFold(strings.TrimLeft(key, "_"), "auth") && authValue(x) {
+		if len(x) >= 4 && secretKey.MatchString(key) || authKey.MatchString(key) && authValue(x) {
 			x = redacted
 		}
 		writeString(b, Text(x))

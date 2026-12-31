@@ -32,7 +32,7 @@ func (bs Bins) put(b, n int) Bins {
 
 // Add counts a time. A time of 0 is not known: it does not count.
 func (bs Bins) Add(seconds float64) Bins {
-	if seconds <= 0 {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
 		return bs
 	}
 	return bs.put(int(math.Round(math.Log(max(seconds, 0.1))/math.Log(binStep))), 1)
@@ -57,7 +57,22 @@ func (bs Bins) Count() int {
 
 // Quantile is the nearest-rank quantile in seconds; 0 with no time.
 func (bs Bins) Quantile(q float64) float64 {
-	left := max(int(math.Ceil(q*float64(bs.Count()))), 1)
+	if len(bs) == 0 {
+		return 0
+	}
+	total := bs.Count()
+	if total <= 0 {
+		return 0
+	}
+	var left int
+	switch {
+	case math.IsNaN(q) || q <= 0:
+		left = 1
+	case q >= 1:
+		left = total
+	default:
+		left = max(int(math.Ceil(q*float64(total))), 1)
+	}
 	for _, b := range bs {
 		if left -= b.N; left <= 0 {
 			return math.Round(math.Pow(binStep, float64(b.B))*10) / 10

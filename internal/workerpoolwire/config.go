@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -92,6 +93,10 @@ type PoolConfig struct {
 func secs(n int, def time.Duration) time.Duration {
 	if n <= 0 {
 		return def
+	}
+	const maxSecs = int(math.MaxInt64 / time.Second)
+	if n > maxSecs {
+		return math.MaxInt64
 	}
 	return time.Duration(n) * time.Second
 }
@@ -190,7 +195,7 @@ func (c *Config) Validate() error {
 				errs = append(errs, fmt.Errorf("worker pool %q: arch must be x64 or arm64, got %q", p.Name, a))
 			}
 		}
-		if p.Overflow() > MaxOverflowAfter {
+		if p.OverflowAfter > int(MaxOverflowAfter/time.Second) {
 			errs = append(errs, fmt.Errorf("worker pool %q: overflow_after is more than %v", p.Name, MaxOverflowAfter))
 		}
 		if p.MaxCPU < 0 || p.MaxRAMGB < 0 || p.OverflowAfter < 0 || p.ClaimTimeout < 0 || p.Lease < 0 || p.HeartbeatTimeout < 0 {

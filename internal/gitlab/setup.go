@@ -200,11 +200,63 @@ func (s *Setup) Scan(ctx context.Context) (*ScanResult, error) {
 	return res, nil
 }
 
+const (
+	maxCIYAMLNodes   = 20_000
+	maxCIYAMLDepth   = 32
+	maxCIYAMLAliases = 10_000 // a large file has one for each job; the nodes of an alias count too
+)
+
+func checkCIYAMLNode(root *yaml.Node) bool {
+	var (
+		nodes   int
+		aliases int
+		walk    func(n *yaml.Node, depth int) bool
+	)
+	walk = func(n *yaml.Node, depth int) bool {
+		if n == nil {
+			return true
+		}
+		if depth > maxCIYAMLDepth {
+			return false
+		}
+		nodes++
+		if nodes > maxCIYAMLNodes {
+			return false
+		}
+		if n.Kind == yaml.AliasNode {
+			aliases++
+			if aliases > maxCIYAMLAliases {
+				return false
+			}
+			return walk(n.Alias, depth+1)
+		}
+		for _, ch := range n.Content {
+			if !walk(ch, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	return walk(root, 0)
+}
+
 // scanFile returns the JobVM tags of one CI file and the problems.
 func (s *Setup) scanFile(b []byte) (tags, problems []string) {
-	var doc map[string]any
-	if err := yaml.Unmarshal(b, &doc); err != nil {
+	if len(b) > 1<<20 {
+		return nil, []string{CIFile + " exceeds 1 MiB"}
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal(b, &node); err != nil {
 		return nil, []string{CIFile + " is not valid YAML"}
+	}
+	if node.Kind != 0 && !checkCIYAMLNode(&node) {
+		return nil, []string{CIFile + " exceeds YAML nesting or alias limits"}
+	}
+	var doc map[string]any
+	if node.Kind != 0 {
+		if err := node.Decode(&doc); err != nil {
+			return nil, []string{CIFile + " is not valid YAML"}
+		}
 	}
 	if _, ok := doc["include"]; ok {
 		problems = append(problems, "the files of include: are not read")

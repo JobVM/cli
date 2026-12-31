@@ -46,7 +46,7 @@ func (l LocalDir) Workflows(_ context.Context) ([]File, error) {
 	sort.Strings(names)
 	var out []File
 	for _, f := range names {
-		fi, err := os.Stat(f)
+		fi, err := os.Lstat(f)
 		if err != nil {
 			return nil, err
 		}
@@ -88,17 +88,34 @@ func WriteFiles(rs []FileResult) error {
 		if !r.Changed() {
 			continue
 		}
-		fi, err := os.Stat(r.Path)
+		fi, err := os.Lstat(r.Path)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		tmp := r.Path + ".jobvm-migrate.tmp"
-		if err := os.WriteFile(tmp, r.New, fi.Mode().Perm()); err != nil {
+		if !fi.Mode().IsRegular() {
+			errs = append(errs, errors.New("refusing to write non-regular file: "+r.Path))
+			continue
+		}
+		tf, err := os.CreateTemp(filepath.Dir(r.Path), ".jobvm-migrate-*.tmp")
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err := os.Chmod(tmp, fi.Mode().Perm()); err != nil {
+		tmp := tf.Name()
+		if _, err := tf.Write(r.New); err != nil {
+			tf.Close()
+			os.Remove(tmp)
+			errs = append(errs, err)
+			continue
+		}
+		if err := tf.Chmod(fi.Mode().Perm()); err != nil {
+			tf.Close()
+			os.Remove(tmp)
+			errs = append(errs, err)
+			continue
+		}
+		if err := tf.Close(); err != nil {
 			os.Remove(tmp)
 			errs = append(errs, err)
 			continue

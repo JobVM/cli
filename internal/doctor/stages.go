@@ -170,6 +170,9 @@ func hasCredential(rs []Report) bool {
 
 // NextStep returns the next action after the last stage of a run.
 func NextStep(stages []Stage, rs []Report, sc StepContext) string {
+	if len(stages) == 0 {
+		return ""
+	}
 	last := stages[len(stages)-1]
 	c := Counts(rs)
 	doctor := "jobvm doctor --provider " + sc.Provider

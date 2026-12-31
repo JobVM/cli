@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,14 +104,27 @@ func (s *mcpServer) Serve(ctx context.Context, in io.Reader, out io.Writer) erro
 			return ctx.Err()
 		}
 		var m rpcMsg
+		trimmed := bytes.TrimSpace(line)
 		switch {
 		case long:
 			err = s.answer(null, nil, &rpcErr{Code: rpcInvalidRequest, Message: fmt.Sprintf("the message is larger than %d bytes", maxMessage)})
-		case len(line) == 0:
-		case json.Unmarshal(line, &m) != nil:
+		case len(trimmed) == 0:
+		case trimmed[0] != '{':
+			if json.Valid(trimmed) {
+				err = s.answer(null, nil, &rpcErr{Code: rpcInvalidRequest, Message: "invalid request"})
+			} else {
+				err = s.answer(null, nil, &rpcErr{Code: rpcParse, Message: "parse error"})
+			}
+		case json.Unmarshal(trimmed, &m) != nil:
 			err = s.answer(null, nil, &rpcErr{Code: rpcParse, Message: "parse error"})
-		case len(m.ID) == 0 || string(m.ID) == "null":
-			s.notified(fl, m) // no answer
+		case len(m.ID) == 0:
+			if m.JSONRPC != "2.0" {
+				err = s.answer(null, nil, &rpcErr{Code: rpcInvalidRequest, Message: "jsonrpc must be 2.0"})
+			} else {
+				s.notified(fl, m) // no answer
+			}
+		case string(bytes.TrimSpace(m.ID)) == "null":
+			err = s.answer(null, nil, &rpcErr{Code: rpcInvalidRequest, Message: "id must not be null"})
 		default:
 			err = s.request(ctx, fl, m)
 		}
@@ -131,22 +145,44 @@ func (s *mcpServer) notified(fl *flight, m rpcMsg) {
 	if json.Unmarshal(m.Params, &p) != nil {
 		return
 	}
+	key, ok := canonicalID(p.RequestID)
+	if !ok {
+		return
+	}
 	fl.mu.Lock()
 	defer fl.mu.Unlock()
-	if c := fl.m[string(p.RequestID)]; c != nil {
+	if c := fl.m[key]; c != nil {
 		c.quiet = true
 		c.cancel()
 	}
 }
 
+// canonicalID returns a normalized key for a valid JSON-RPC request ID
+// (a string or a whole number). Equivalent encodings such as "\u0061" and "a",
+// or 0 and -0, map to the same key.
+func canonicalID(id json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(id)
+	if len(trimmed) == 0 {
+		return "", false
+	}
+	if trimmed[0] == '"' {
+		var v string
+		if json.Unmarshal(trimmed, &v) == nil {
+			return "s:" + v, true
+		}
+		return "", false
+	}
+	n, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err == nil {
+		return "n:" + strconv.FormatInt(n, 10), true
+	}
+	return "", false
+}
+
 // validID: a request ID is a text or a whole number.
 func validID(id json.RawMessage) bool {
-	var v string
-	if json.Unmarshal(id, &v) == nil {
-		return true
-	}
-	_, err := strconv.ParseInt(string(id), 10, 64)
-	return err == nil
+	_, ok := canonicalID(id)
+	return ok
 }
 
 // request answers one request: a legacy one now, a modern one in its own
@@ -163,13 +199,13 @@ func (s *mcpServer) request(ctx context.Context, fl *flight, m rpcMsg) error {
 		res, rerr := s.handle(ctx, r, m)
 		return s.answer(m.ID, legacyResult(res), rerr)
 	}
-	if !validID(m.ID) {
+	key, ok := canonicalID(m.ID)
+	if !ok {
 		return s.answer(json.RawMessage("null"), nil, &rpcErr{Code: rpcInvalidRequest, Message: "id: want a text or a whole number"})
 	}
 	cctx, cancel := context.WithCancel(s.base)
 	run, isStream := s.stream(r, m)
 	c := &call{cancel: cancel, stream: isStream}
-	key := string(m.ID)
 	fl.mu.Lock()
 	switch {
 	case fl.m[key] != nil:
@@ -351,14 +387,23 @@ func (s *mcpServer) listen(ctx context.Context, r mcpRequest, m rpcMsg) (map[str
 		return nil, &rpcErr{Code: rpcInvalidParams, Message: "params: want notifications"}
 	}
 	agreed := map[string]any{}
+	type taskSub struct {
+		id string
+		t  *mcpTask
+	}
+	var subs []taskSub
 	var ids []string
 	if len(p.Notifications.TaskIDs) > 0 && s.Ext != nil {
 		if !r.has(extTasks) {
 			return nil, missingCapability(extTasks)
 		}
 		for _, id := range p.Notifications.TaskIDs {
-			if s.tasks.find(id) != nil && !slices.Contains(ids, id) {
+			if slices.Contains(ids, id) {
+				continue
+			}
+			if t := s.tasks.find(id); t != nil {
 				ids = append(ids, id)
+				subs = append(subs, taskSub{id: id, t: t})
 			}
 		}
 		if len(ids) > 0 {
@@ -368,12 +413,11 @@ func (s *mcpServer) listen(ctx context.Context, r mcpRequest, m rpcMsg) (map[str
 	meta := map[string]any{metaSubscriber: m.ID}
 	s.notify("notifications/subscriptions/acknowledged", map[string]any{"_meta": meta, "notifications": agreed})
 	var wg sync.WaitGroup
-	for _, id := range ids {
-		t := s.tasks.find(id)
+	for _, sub := range subs {
 		wg.Go(func() {
 			select {
-			case <-t.done:
-				if v, ok := s.tasks.view(id); ok {
+			case <-sub.t.done:
+				if v, ok := s.tasks.view(sub.id); ok {
 					v["_meta"] = meta
 					s.notify("notifications/tasks", v)
 				}

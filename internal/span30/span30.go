@@ -121,8 +121,18 @@ func Times(ts []time.Time) []Count {
 // Group is the span of a group of the records of a read. all is the span
 // of the read (Of). A group with less than MinGroup records uses all.
 func (w Window) Group(all Span, cs []Count) Span {
+	start := w.Since
+	if !w.Cut.IsZero() && w.Cut.After(start) {
+		start = w.Cut
+	}
+	if w.From.After(start) {
+		start = w.From
+	}
 	var n int64
 	for _, c := range cs {
+		if c.At.IsZero() || c.N <= 0 || (!start.IsZero() && c.At.Before(start)) {
+			continue
+		}
 		n += c.N
 	}
 	if n >= MinGroup {

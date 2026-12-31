@@ -333,7 +333,7 @@ func explainOOM(r *Record, all []Record) Why {
 	case cause == OOMVMFull:
 		w.Reason = "the job ran out of memory: " + killed
 		switch {
-		case total > 0 && peak*100 >= total*VMFullPercent:
+		case total > 0 && float64(peak)*100 >= float64(total)*VMFullPercent:
 			w.Reason += fmt.Sprintf(". The highest memory use was %d MB, and the VM has %d MB", peak, total)
 		case total > 0: // the memory filled between two samples
 			w.Reason += fmt.Sprintf(". The VM has %d MB", total)
@@ -655,7 +655,11 @@ func explainDead(r *Record, all []Record) (Why, bool) {
 		if r.text("label_error") != "true" && r.text("boot_refusal") == "" {
 			// A job over a spend limit gets no new launch.
 			if i := slices.IndexFunc(all, func(x Record) bool {
-				return x.Event == string(LaunchSkip) && x.Reason == string(SpendLimit) && r.Time.Sub(x.Time) <= sameLaunch
+				if x.Event != string(LaunchSkip) || x.Reason != string(SpendLimit) {
+					return false
+				}
+				d := r.Time.Sub(x.Time)
+				return d >= 0 && d <= sameLaunch
 			}); i >= 0 {
 				w, _ := explainSkip(&all[i])
 				w.Next += ". Then run the job again"

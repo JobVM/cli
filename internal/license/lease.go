@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ func (v Verifier) Verify(token string) (Lease, error) {
 	if err := dec.Decode(&l); err != nil {
 		return Lease{}, fmt.Errorf("%w: %v", ErrPayload, err)
 	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return Lease{}, fmt.Errorf("%w: trailing data", ErrPayload)
+	}
 	if l.Kid == "" {
 		return Lease{}, fmt.Errorf("%w: no kid", ErrUnknownKey)
 	}
@@ -196,7 +200,7 @@ func peekIDs(token string) (leaseID, licenseID string, ok bool) {
 
 func validID(s string) bool {
 	b, err := hex.DecodeString(s)
-	return err == nil && len(b) == 16
+	return err == nil && len(b) == 16 && s == strings.ToLower(s)
 }
 
 // validHash tells if s is a lowercase hex SHA-256.

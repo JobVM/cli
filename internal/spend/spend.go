@@ -274,14 +274,12 @@ func (l *Ledger) Add(ctx context.Context, at time.Time, owner string, usd float6
 		return nil
 	}
 	at = at.UTC()
-	if id < 0 {
-		id = -id
-	}
 	key, err := l.lanes().Join(ctx, at.Format("2006-01"))
 	if err != nil {
 		// The old shard key: a read sums it too. It can get HTTP 429
 		// with several instances, but the add is not lost.
-		key = l.ShardKey(at.Format("2006-01"), int(id%Shards))
+		// Use uint64 modulo so math.MinInt64 cannot produce a negative shard.
+		key = l.ShardKey(at.Format("2006-01"), int(uint64(id)%uint64(Shards)))
 	}
 	p := pendingAdd{day: at.Format("02"), owner: strings.ToLower(owner), usd: usd, month: at.Format("2006-01"),
 		date: at.Format(time.DateOnly), done: make(chan error, 1)}

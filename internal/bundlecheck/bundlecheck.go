@@ -280,7 +280,7 @@ func (h *Hashes) Load(ctx context.Context) error {
 		st.Hashed[k] = v != ""
 		if v == "" {
 			st.Why[k] = why
-			h.Log.Warn(docsurl.Links("bundle check: no release hash for a bundle; the VMs apply bundle_hash_check="+h.Mode+" to it (docs/security.md, Bundle hash check)"),
+			h.log().Warn(docsurl.Links("bundle check: no release hash for a bundle; the VMs apply bundle_hash_check="+h.Mode+" to it (docs/security.md, Bundle hash check)"),
 				"key", k, "bundle", h.Bundles[k], "why", why)
 			continue
 		}
@@ -290,7 +290,7 @@ func (h *Hashes) Load(ctx context.Context) error {
 		st.Why = nil
 	}
 	h.md, h.status = md, st
-	h.Log.Info("bundle check: release hashes ready", "mode", h.Mode, "version", h.Version, "bundles", len(md))
+	h.log().Info("bundle check: release hashes ready", "mode", h.Mode, "version", h.Version, "bundles", len(md))
 	return nil
 }
 
@@ -315,11 +315,11 @@ func (h *Hashes) Run(ctx context.Context) {
 		}
 		mode := h.Mode
 		if errors.Is(err, release.ErrNotInRelease) || errors.Is(err, release.ErrChecksum) || errors.Is(err, release.ErrNoPin) || try >= len(waits) {
-			h.Log.Error("bundle check: cannot read the release manifest; the VMs get no bundle hash (bundle_hash_check="+mode+": enforce refuses the bundles, warn uses them)",
+			h.log().Error("bundle check: cannot read the release manifest; the VMs get no bundle hash (bundle_hash_check="+mode+": enforce refuses the bundles, warn uses them)",
 				"err", err, "version", h.Version)
 			return
 		}
-		h.Log.Warn("bundle check: cannot read the release manifest; try again", "err", err, "wait", waits[try])
+		h.log().Warn("bundle check: cannot read the release manifest; try again", "err", err, "wait", waits[try])
 		t := time.NewTimer(waits[try])
 		select {
 		case <-ctx.Done():
@@ -328,6 +328,13 @@ func (h *Hashes) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+func (h *Hashes) log() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
 }
 
 // Metadata returns the hash keys for a new VM. Before the first read is

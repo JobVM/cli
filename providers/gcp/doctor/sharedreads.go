@@ -52,13 +52,28 @@ func (s *sharedReads) Get(ctx context.Context, url string, out any) error {
 	}
 	s.mu.Unlock()
 	if !ok {
-		s.slots <- struct{}{}
-		// With a panic, the other readers of this URL must not wait forever.
-		g.err = reqwork.Catch("the read of a Google API", func() error { return s.api.Get(ctx, url, &g.body) })
-		<-s.slots
-		close(g.done)
+		select {
+		case s.slots <- struct{}{}:
+			// With a panic, the other readers of this URL must not wait forever.
+			g.err = reqwork.Catch("the read of a Google API", func() error { return s.api.Get(ctx, url, &g.body) })
+			<-s.slots
+			close(g.done)
+		case <-ctx.Done():
+			s.mu.Lock()
+			if s.gets[url] == g {
+				delete(s.gets, url)
+			}
+			s.mu.Unlock()
+			g.err = ctx.Err()
+			close(g.done)
+			return g.err
+		}
 	}
-	<-g.done
+	select {
+	case <-g.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if g.err != nil {
 		return g.err
 	}
@@ -67,7 +82,11 @@ func (s *sharedReads) Get(ctx context.Context, url string, out any) error {
 
 // Post implements API.
 func (s *sharedReads) Post(ctx context.Context, url string, in, out any) error {
-	s.slots <- struct{}{}
+	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	defer func() { <-s.slots }()
 	return s.api.Post(ctx, url, in, out)
 }

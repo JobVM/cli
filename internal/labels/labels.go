@@ -427,7 +427,10 @@ func (s *Spec) apply(k, v string) error {
 			s.OS = image.RunsOnOS(v)
 		}
 	case "zone":
-		s.Zone = strings.ToLower(v)
+		// An empty value (an empty expression of a workflow) means no zone.
+		if s.Zone = ""; strings.TrimSpace(v) != "" {
+			s.Zone, err = parseName("zone", v, 63)
+		}
 	case "isolation":
 		switch strings.ToLower(v) {
 		case "standard", "strict":
@@ -934,7 +937,8 @@ func (s Spec) RetryOnInterruption() bool { return s.Retry != RetryFalse }
 
 func (e *Extras) parse(v string) error {
 	for _, x := range strings.Split(strings.ToLower(v), "+") {
-		switch strings.TrimSpace(x) {
+		x = strings.TrimSpace(x)
+		switch x {
 		case "":
 		case "tmpfs":
 			e.Tmpfs = true

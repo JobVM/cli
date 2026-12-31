@@ -353,6 +353,11 @@ func cleanPath(path string) bool {
 	if strings.ContainsAny(path, "?#%\\ \t\r\n") {
 		return false
 	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
 	if i := strings.Index(path, "projects/"); i > 0 && !apiPrefixRE.MatchString(path[:i]) {
 		return false
 	}

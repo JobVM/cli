@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/jobvm/cli/internal/events"
+	"github.com/jobvm/cli/internal/jsonguard"
 	"github.com/jobvm/cli/internal/quantile"
 )
 
@@ -166,6 +167,7 @@ func (o *HealthOut) clean() {
 	if t := o.TCP; t != nil {
 		t.N, t.Segs, t.Retrans = min(t.N, maxCount), min(t.Segs, maxCount), min(t.Retrans, maxCount)
 		t.Fail, t.Refused, t.Timeout, t.Resets = min(t.Fail, t.N), min(t.Refused, t.N), min(t.Timeout, t.N), min(t.Resets, t.N)
+		t.Superseded, t.IPv6Lost = min(t.Superseded, t.N), min(t.IPv6Lost, t.N)
 		t.ConnectP95MS, t.ConnectMaxMS = clampF(t.ConnectP95MS, MaxHealthMS), clampF(t.ConnectMaxMS, MaxHealthMS)
 	}
 }
@@ -182,11 +184,13 @@ func validStepID(s string) bool {
 	return true
 }
 
+var healthShape = jsonguard.Limits{MaxBytes: maxHealthBytes, MaxDepth: 6, MaxContainers: 2000, MaxValues: 8000}
+
 // ParseHealth parses and checks a report. validGroup accepts the host
 // groups that may be stored; the parser drops the others. ok is false for
 // a bad report.
 func ParseHealth(s string, validGroup func(string) bool) (Health, bool) {
-	if s == "" || len(s) > maxHealthBytes {
+	if s == "" || len(s) > maxHealthBytes || jsonguard.Check(s, healthShape) != nil {
 		return Health{}, false
 	}
 	var h Health

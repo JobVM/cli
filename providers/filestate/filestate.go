@@ -115,6 +115,7 @@ func (f *FileState) Put(_ context.Context, key string, value []byte, version str
 		return err
 	}
 	if err := os.Rename(tmp.Name(), p); err != nil {
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	// The new file has the value now, so Get does not read the old file

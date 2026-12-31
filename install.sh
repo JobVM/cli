@@ -103,6 +103,12 @@ case "$version" in
   v*) tag=$version ;;
   *) tag="v$version" ;;
 esac
+nl='
+'
+cr=$(printf '\r')
+case "$tag" in
+  *"$nl"*|*"$cr"*) die "the version $tag is not vMAJOR.MINOR.PATCH[-PRE]" ;;
+esac
 printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' ||
   die "the version $tag is not vMAJOR.MINOR.PATCH[-PRE]"
 
@@ -158,9 +164,10 @@ say "SHA-256 of $archive: OK"
 mkdir -p "$tmp/x"
 tar -xzf "$tmp/$archive" -C "$tmp/x" jobvm || die "$archive has no file jobvm"
 mkdir -p "$dir" || die "cannot make the folder $dir"
-cp "$tmp/x/jobvm" "$dir/.jobvm.new.$$" || die "cannot write to $dir"
-chmod 755 "$dir/.jobvm.new.$$"
-mv -f "$dir/.jobvm.new.$$" "$dir/jobvm" || die "cannot write $dir/jobvm"
+stage_bin="$dir/.jobvm.new.$$"
+cp "$tmp/x/jobvm" "$stage_bin" || { rm -f "$stage_bin"; die "cannot write to $dir"; }
+chmod 755 "$stage_bin" || { rm -f "$stage_bin"; die "cannot chmod $stage_bin"; }
+mv -f "$stage_bin" "$dir/jobvm" || { rm -f "$stage_bin"; die "cannot write $dir/jobvm"; }
 say "installed $dir/jobvm"
 # </dev/null: with "curl ... | sh", stdin is the rest of this script.
 out=$("$dir/jobvm" version </dev/null 2>&1) || die "$dir/jobvm version failed: $out"

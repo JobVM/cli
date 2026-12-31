@@ -165,7 +165,7 @@ func leakIn(s string) string {
 			if c < 0x20 || c > 0x7e {
 				break
 			}
-			if c == ':' && i < len(b)-3 {
+			if c == ':' && i < len(b)-1 {
 				return "registry password"
 			}
 		}

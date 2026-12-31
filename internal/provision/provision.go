@@ -122,7 +122,9 @@ func AddFailure(ctx context.Context, st provider.StateStore, env string, f Failu
 	return provider.UpdateState(ctx, st, FailuresKey(env), func(old []byte) ([]byte, error) {
 		var fs []Failure
 		if old != nil {
-			_ = json.Unmarshal(old, &fs) // a bad value: start again
+			if err := json.Unmarshal(old, &fs); err != nil {
+				fs = nil // a bad value: start again
+			}
 		}
 		out := []Failure{f}
 		for _, o := range fs {

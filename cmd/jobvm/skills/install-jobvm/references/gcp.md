@@ -191,11 +191,12 @@ secrets, and a local state is lost with the folder. Add
   `# ` in front of its line. To set another variable (all:
   [../knobs.md](../knobs.md)), add a line `NAME = VALUE` to the module
   block.
-- `main.tf` has `max_vms = 10` (the fleet cap; a job over the cap
+- `main.tf` has `max_vms = 10` on `jobvm init` (the fleet cap; a job over the cap
   waits in the queue). `--max-vms N` writes N; `--max-vms 0` writes no
-  cap. `--fit-quotas` (and `--egress`, `--disk-gb`) also write
-  `max_vms`, `egress` and `disk_default_gb`. Use `--force` to write the
-  files again.
+  cap. `jobvm install` and `--fit-quotas` write the largest value the
+  project quotas hold, at most `10`. `--fit-quotas` (and `--egress`,
+  `--disk-gb`) also write `max_vms`, `egress` and `disk_default_gb`. Use
+  `--force` to write the files again.
 - Token mode adds `github_auth = { secret_id = "jobvm-github-token" }`.
   Then tell the user to run (it does not show the token):
   `gh auth token | gcloud secrets create jobvm-github-token --data-file=- --project=PROJECT`

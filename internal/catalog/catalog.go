@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"slices"
@@ -342,8 +343,8 @@ func (p *Pool) check() error {
 	default:
 		return fmt.Errorf("pool forge must be %s or %s, got %q", ForgeGitHub, ForgeGitLab, p.Forge)
 	}
-	if p.MaxUSDMonth < 0 {
-		return errors.New("pool max_usd_month must not be negative")
+	if p.MaxUSDMonth < 0 || math.IsNaN(p.MaxUSDMonth) || math.IsInf(p.MaxUSDMonth, 0) {
+		return errors.New("pool max_usd_month must be a finite non-negative number")
 	}
 	if _, err := LoadLocation(p.Timezone); err != nil {
 		return fmt.Errorf("pool timezone: %w", err)
@@ -548,7 +549,9 @@ func (c *Catalog) ResolveRepo(jobLabels []string, repo string, rc *Repo) (Resolv
 				}
 				continue
 			}
-			if slices.Contains(locked, "*") || slices.Contains(locked, k) {
+			if slices.ContainsFunc(locked, func(x string) bool {
+				return x == "*" || canonical(strings.ToLower(strings.TrimSpace(x))) == k
+			}) {
 				return Resolved{}, fmt.Errorf("catalog: key %q is locked by the catalog", kv[0])
 			}
 			if err := base.Set(kv[0], kv[1]); err != nil {

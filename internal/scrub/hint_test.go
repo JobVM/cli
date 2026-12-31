@@ -18,6 +18,12 @@ var blobRule = regexp.MustCompile(`([A-Za-z0-9+/_-]{24,})={0,2}`)
 // allSecrets is secrets without the hints: each rule reads all of s.
 func allSecrets(s string) []span {
 	out := keys(s)
+	seen := map[int]bool{}
+	for _, m := range listStart.FindAllStringIndex(s, -1) {
+		if at := m[1] - 1; !seen[at] {
+			out = walkList(s, at, seen, out)
+		}
+	}
 	for _, m := range blobRule.FindAllStringSubmatchIndex(s, -1) {
 		v, token := s[m[2]:m[3]], false
 		for i := range 4 {
@@ -95,6 +101,7 @@ var hintForms = []string{
 	"password : \"abcd\"", "api_key: >-  abcdef", "accountKey=abcdefgh", "jitconfig = 'abc def'", "--password abcdef x", "Bearer abcdefghijk",
 	"_auth : \"dXNlcjpwYXNz\"", "https://a:b@c", "?X-Amz-Credential=abc&sig=def", "pa\u017f\u017fword=abcdef", "to\u212aen=abcdef",
 	"hooks.slack.com/triggers/abcdefghijklmnopqrstuvwxyz", "_gitlab_session_x=abcdefghij",
+	"password\n:\n[\"abcd\"]", "passwd:[&0000",
 }
 
 func FuzzHints(f *testing.F) {

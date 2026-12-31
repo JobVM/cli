@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -601,7 +600,7 @@ func writeFullLogs(ctx context.Context, d fullDeps, c common, t fullTarget, sinc
 	if err := a.write(&buf, d.Now); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+	if err := writeFileNoFollow(path, buf.Bytes(), 0o600); err != nil {
 		return nil, err
 	}
 	return sum, nil

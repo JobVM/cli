@@ -39,6 +39,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -117,7 +119,7 @@ func (m Manifest) Lookup(p string) (string, bool) {
 }
 
 func checkPath(p string) error {
-	if p == "" || strings.HasPrefix(p, "/") || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+	if p == "" || p == "." || strings.HasPrefix(p, "/") || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") || strings.ContainsAny(p, "?#\\ \t\r\n") {
 		return fmt.Errorf("bad path %q", p)
 	}
 	return nil
@@ -213,16 +215,37 @@ func (s *Source) max() int64 {
 	return DefaultMaxBytes
 }
 
+func validPre(pre string) bool {
+	if pre == "" {
+		return true
+	}
+	if strings.Contains(pre, "..") {
+		return false
+	}
+	for i := range len(pre) {
+		c := pre[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // checkVersion accepts only a release version: a "dev" folder has no
 // public release.
 func checkVersion(v string) error {
-	if _, err := version.Parse(v); err != nil || strings.HasPrefix(v, "v") || strings.ContainsAny(v, "/+") {
+	sv, err := version.Parse(v)
+	if err != nil || v != strings.TrimSpace(v) || strings.HasPrefix(v, "v") || strings.ContainsAny(v, "/+") || !validPre(sv.Pre) {
 		return fmt.Errorf("release: %q is not a release version (MAJOR.MINOR.PATCH)", v)
 	}
 	return nil
 }
 
 func (s *Source) get(ctx context.Context, u string) ([]byte, error) {
+	return s.getMax(ctx, u, s.max())
+}
+
+func (s *Source) getMax(ctx context.Context, u string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -238,15 +261,21 @@ func (s *Source) get(ctx context.Context, u string) ([]byte, error) {
 	case resp.StatusCode/100 != 2:
 		return nil, fmt.Errorf("release: %s: HTTP %d", u, resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, s.max()+1))
+	readCap := limit
+	if limit < math.MaxInt64 {
+		readCap = limit + 1
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, readCap))
 	if err != nil {
 		return nil, fmt.Errorf("release: %s: %w", u, err)
 	}
-	if int64(len(b)) > s.max() {
-		return nil, fmt.Errorf("release: %s: more than %d bytes", u, s.max())
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("release: %s: more than %d bytes", u, limit)
 	}
 	return b, nil
 }
+
+const maxManifestBytes = 1 << 20
 
 // Manifest returns the verified manifest of a release. It keeps the
 // manifest of each version after the first download.
@@ -258,12 +287,12 @@ func (s *Source) Manifest(ctx context.Context, ver string) (Manifest, error) {
 	m, ok := s.cache[ver]
 	s.mu.Unlock()
 	if ok {
-		return m, nil
+		return maps.Clone(m), nil
 	}
 	if s.PinSHA256 == "" && !s.AllowUnpinned {
 		return nil, ErrNoPin
 	}
-	b, err := s.get(ctx, s.URL(ver, ManifestName))
+	b, err := s.getMax(ctx, s.URL(ver, ManifestName), min(s.max(), maxManifestBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +311,7 @@ func (s *Source) Manifest(ctx context.Context, ver string) (Manifest, error) {
 	}
 	s.cache[ver] = m
 	s.mu.Unlock()
-	return m, nil
+	return maps.Clone(m), nil
 }
 
 // Fetch downloads one file of a release and checks it with the manifest.

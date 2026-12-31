@@ -179,7 +179,11 @@ func (l *Limits) apply(s *labels.Spec, source string) error {
 	maxCPU := l.MaxCPU
 	if l.MaxRAMGB > 0 && s.RAMGB == 0 {
 		// Without ram=, a machine has 4 GB per vCPU.
-		if c := l.MaxRAMGB / 4; maxCPU == 0 || c < maxCPU {
+		c := l.MaxRAMGB / 4
+		if c == 0 {
+			return fail("ram limit %d GB is too small without ram=", l.MaxRAMGB)
+		}
+		if maxCPU == 0 || c < maxCPU {
 			maxCPU = c
 		}
 	}

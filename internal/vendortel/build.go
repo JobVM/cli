@@ -161,7 +161,7 @@ func Build(in Input) Payload {
 				p.EgressHosts = map[string]Traffic{}
 			}
 			cur := p.EgressHosts[h]
-			p.EgressHosts[h] = Traffic{Bytes: clamp(cur.Bytes+tr.Bytes, MaxBytes), Connections: clamp(cur.Connections+tr.Connections, MaxCount)}
+			p.EgressHosts[h] = Traffic{Bytes: satAdd(cur.Bytes, tr.Bytes, MaxBytes), Connections: satAdd(cur.Connections, tr.Connections, MaxCount)}
 		}
 	}
 	// Schema v1.2: the timeline percentiles, the cache totals, the doctor
@@ -170,6 +170,14 @@ func Build(in Input) Payload {
 	// Schema v1.3: the vCPU sizes and the capacity outcomes.
 	buildV13(&p, in)
 	return p.Fit()
+}
+
+func satAdd(a, b, hi int64) int64 {
+	a, b = clamp(a, hi), clamp(b, hi)
+	if a > hi-b {
+		return hi
+	}
+	return a + b
 }
 
 func clamp(v, hi int64) int64 {

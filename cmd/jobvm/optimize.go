@@ -735,7 +735,18 @@ func mcpCmd(ctx context.Context, args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		defer f.Close()
+		// /dev/stderr, /dev/null or a FIFO keeps its mode.
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+			if err := f.Chmod(0o600); err != nil {
+				_ = f.Close()
+				return 1, err
+			}
+		}
+		defer func() {
+			if cerr := f.Close(); cerr != nil {
+				fmt.Fprintf(os.Stderr, "audit log close: %v\n", cerr)
+			}
+		}()
 		w = f
 	}
 	em := &events.Emitter{Log: slog.New(slog.NewJSONHandler(w, nil)), Install: c.name}

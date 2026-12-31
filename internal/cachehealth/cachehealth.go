@@ -103,6 +103,15 @@ type Op struct {
 func num(v any) int64 {
 	switch n := v.(type) {
 	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0
+		}
+		if n >= float64(math.MaxInt64) {
+			return math.MaxInt64
+		}
+		if n <= float64(math.MinInt64) {
+			return math.MinInt64
+		}
 		return int64(n)
 	case int64:
 		return n

@@ -407,3 +407,22 @@ func TestSetCleansText(t *testing.T) {
 		t.Fatalf("cut: %d %v %d", len(after.Reason), utf8.ValidString(after.Reason), len(after.By))
 	}
 }
+
+// A read of another request that ends during the write must not hide the change.
+func TestRememberOwnChange(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	s := &Store{}
+	s.remember(State{Seq: 1}, t0.Add(50*time.Millisecond)) // the old mode, read later
+	s.remember(State{Seq: 2}, t0)                          // the change, with the time of its start
+	if s.last.Seq != 2 {
+		t.Fatalf("the change is lost: %+v", s.last)
+	}
+	s.remember(State{Seq: 1}, t0.Add(-time.Second)) // a slow read from before the change
+	if s.last.Seq != 2 {
+		t.Fatalf("an old read replaced the change: %+v", s.last)
+	}
+	s.remember(State{}, t0.Add(time.Minute)) // a new read: the state object was deleted
+	if s.last.Seq != 0 {
+		t.Fatalf("a deleted state stays: %+v", s.last)
+	}
+}
